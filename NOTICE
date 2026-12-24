@@ -1,0 +1,13 @@
+PES2011 Recomp
+Copyright (C) 2026 Yotakon
+Licencia GPL-3.0 (ver LICENSE).
+
+La licencia cubre el código de este port. No cubre Pro Evolution Soccer 2011 ni su contenido, que son
+propiedad de Konami; este proyecto no está afiliado a Konami ni autorizado por ella. La app no incluye
+archivos del juego: cada usuario usa su propia copia.
+
+Componentes de terceros:
+- psprecomp (third_party/psprecomp): MIT.
+- pspdecrypt y libkirk (third_party/pspdecrypt): GPL-3.0.
+- Renderizador GE y base del host: PES6-RECOMP-PSP, derivado de PES6ANDROIDPORT: GPL-3.0.
+- android_native_app_glue (Android NDK): Apache-2.0.

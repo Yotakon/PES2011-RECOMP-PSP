@@ -13,6 +13,8 @@ Detalle y pendientes en [`docs/estado.md`](docs/estado.md).
 
 ## Licencia
 
+Avisos y componentes de terceros en [`NOTICE`](NOTICE).
+
 GPL-3.0 (`LICENSE`). `third_party/psprecomp` conserva su licencia MIT y viene de la copia
 modificada en [PES6-RECOMP-PSP](https://github.com/Yotakon/PES6-RECOMP-PSP), que es un fork de
 [PES6ANDROIDPORT](https://github.com/haveniiii/PES6ANDROIDPORT).

@@ -50,6 +50,12 @@ jobs:
           persist-credentials: false
           path: build/firma
 
+      - name: Clave de firma
+        run: |
+          P=$(cat build/firma/firma/pes2011-release.pass)
+          echo "::add-mask::$P"
+          echo "KS_PASS=$P" >> "$GITHUB_ENV"
+
       - name: Herramientas
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -75,7 +81,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           CMAKE_C_COMPILER_LAUNCHER: ccache
-          KEYSTORE: ${{ github.workspace }}/build/firma/ci/debug.keystore
+          KEYSTORE: ${{ github.workspace }}/build/firma/firma/pes2011-release.jks
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34" "build-tools;34.0.0" >/dev/null
           set -o pipefail
@@ -85,7 +91,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           CMAKE_C_COMPILER_LAUNCHER: ccache
-          KEYSTORE: ${{ github.workspace }}/build/firma/ci/debug.keystore
+          KEYSTORE: ${{ github.workspace }}/build/firma/firma/pes2011-release.jks
         run: |
           rm -rf build/android/arm64-v8a/CMakeFiles
           set -o pipefail
@@ -116,7 +122,7 @@ jobs:
           gh release view android-dev >/dev/null 2>&1 ||
             gh release create android-dev --prerelease --latest=false --target "$GITHUB_SHA" --title "PES 2011 Recomp (desarrollo)" --notes "$NOTAS"
           gh release edit android-dev --notes "$NOTAS"
-          gh release upload android-dev build/android/PES2011-Recomp-arm64-v8a.apk --clobber
+          gh release upload android-dev build/android/PES2011-Recomp-arm64-v8a.apk LICENSE NOTICE --clobber
 
       - name: Subir registros y capturas
         if: always()
