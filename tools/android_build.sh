@@ -17,7 +17,8 @@ cmake -S runtime/android -B "$OUT/$ABI" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-30
 ninja -C "$OUT/$ABI" -j"${JOBS:-2}" pes2011
 "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip -o "$OUT/pkg/lib/$ABI/libpes2011.so" "$OUT/$ABI/libpes2011.so"
-"$BT/aapt2" link -o "$OUT/base.apk" -I "$JAR" --manifest runtime/android/AndroidManifest.xml
+"$BT/aapt2" link -o "$OUT/base.apk" -I "$JAR" --manifest runtime/android/AndroidManifest.xml \
+    --replace-version --version-code "${VNUM:-1}" --version-name "0.${VNUM:-1}-alfa"
 (cd "$OUT/pkg" && zip -qr ../base.apk lib assets)
 "$BT/zipalign" -f -p 4 "$OUT/base.apk" "$OUT/aligned.apk"
 APK="$OUT/PES2011-Recomp-$ABI.apk"

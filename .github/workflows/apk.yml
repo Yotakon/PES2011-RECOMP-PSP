@@ -3,7 +3,7 @@ name: APK Android
 # Compila la app (Vulkan) desde este repo. Los datos para recompilar se bajan del repo privado PES-PSP
 # con el secreto PRIVATE_REPO_TOKEN. El APK no lleva archivos del juego (la app saca el EBOOT de la ISO
 # del jugador). Si la prueba en emulador pasa, el APK se publica en la release
-# "alfa" de este repo, junto a los registros y capturas.
+# "v0.N-alfa" de este repo; registros y capturas van a la release "registros".
 on:
   workflow_dispatch:
   push:
@@ -49,6 +49,13 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
           path: build/firma
+
+      - name: Número de versión (0.x)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name' | sed -n 's/^v0\.\([0-9]*\)-alfa$/\1/p' | sort -n | tail -1)
+          echo "VNUM=$(( ${N:-0} + 1 ))" >> "$GITHUB_ENV"
 
       - name: Clave de firma
         run: |
@@ -119,10 +126,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTAS="APK Android arm64 (Vulkan), commit ${GITHUB_SHA::7}. Versión Alfa: llega a los menús iniciales. No incluye el juego: copia tu ISO de PES 2011 (ULUS10553) en /sdcard/PES2011Recomp/PES2011.iso."
-          gh release view alfa >/dev/null 2>&1 ||
-            gh release create alfa --prerelease --latest=false --target "$GITHUB_SHA" --title "PES 2011 Recomp Alfa" --notes "$NOTAS"
-          gh release edit alfa --notes "$NOTAS"
-          gh release upload alfa build/android/PES2011-Recomp-arm64-v8a.apk LICENSE NOTICE --clobber
+          APK="PES2011-Recomp-0.$VNUM-alfa-arm64.apk"
+          cp build/android/PES2011-Recomp-arm64-v8a.apk "$APK"
+          gh release create "v0.$VNUM-alfa" "$APK" LICENSE NOTICE --prerelease --target "$GITHUB_SHA" --title "PES 2011 Recomp 0.$VNUM Alfa" --notes "$NOTAS"
 
       - name: Subir registros y capturas
         if: always()
@@ -131,6 +137,6 @@ jobs:
         run: |
           mkdir -p build/prueba
           echo "${{ job.status }} ${GITHUB_SHA::7} run ${{ github.run_id }}" > build/prueba/estado.txt
-          gh release view alfa >/dev/null 2>&1 ||
-            gh release create alfa --prerelease --latest=false --target "$GITHUB_SHA" --title "PES 2011 Recomp Alfa" --notes "En preparación."
-          find build/prueba -type f -print0 | xargs -0 -r sh -c 'gh release upload alfa "$@" --clobber' sh
+          gh release view registros >/dev/null 2>&1 ||
+            gh release create registros --prerelease --latest=false --target "$GITHUB_SHA" --title "Registros de la última compilación" --notes "Capturas y registros de la prueba automática. No es una versión del juego."
+          find build/prueba -type f -print0 | xargs -0 -r sh -c 'gh release upload registros "$@" --clobber' sh
