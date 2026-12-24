@@ -49,15 +49,27 @@ def main():
         if len(data) < 0x40 + code + dsz or any(data[0x40:0x80]) or code < 0x40:
             sys.exit("%s: cabecera inesperada (len=0x%X code=0x%X data=0x%X)" % (ov_name, len(data), code, dsz))
         code -= 0x40
-        image = data[0x80:0x40 + code + dsz]
+        image = data[0x80:0x80 + code + dsz]
+        # Constructores (cabecera +0x18..+0x1C: tabla de punteros). En game.ovl y netlib.ovl apuntan a
+        # funciones puestas después de "code": esa zona, hasta la tabla, también es código.
+        ctor, ctor_end = struct.unpack_from("<2I", data, 0x18)
+        outside = [w for a in range(ctor, ctor_end, 4)
+                   for w in [struct.unpack_from("<I", data, a - load)[0]] if w >= load + 0x80 + code]
+        init, init_size = 0, 0
+        if outside:
+            init, init_size = min(outside), ctor - min(outside)
+            if init_size <= 0 or max(outside) >= ctor:
+                sys.exit("%s: constructores en un sitio inesperado" % ov_name)
+            with open(os.path.join(out, ov_name + ".init"), "wb") as f:
+                f.write(data[init - load:ctor - load])
         with open(os.path.join(out, ov_name), "wb") as f:
             f.write(image)
-        manifest.append((ov_id, ov_name, load, code, dsz, bss))
+        manifest.append((ov_id, ov_name, load, code, dsz, bss, init, init_size))
     manifest.sort()
     with open(os.path.join(out, "overlays.tsv"), "w") as f:
-        f.write("id\tname\tload_addr\tcode_size\tdata_size\tbss_size\tend_addr\tslot\timage_size\n")
-        for i, n, load, code, dsz, bss in manifest:
-            f.write("0x%02X\t%s\t0x%08X\t0x%06X\t0x%06X\t0x%06X\t0\t0\t0x%X\n" % (i, n, load, code, dsz, bss, code + dsz))
+        f.write("id\tname\tload_addr\tcode_size\tdata_size\tbss_size\tend_addr\tslot\timage_size\tinit_addr\tinit_size\n")
+        for i, n, load, code, dsz, bss, init, isz in manifest:
+            f.write("0x%02X\t%s\t0x%08X\t0x%06X\t0x%06X\t0x%06X\t0\t0\t0x%X\t0x%08X\t0x%X\n" % (i, n, load, code, dsz, bss, code + dsz, init, isz))
     print("%d overlays; sin cabecera MWo3: %s" % (len(manifest), skipped or "ninguno"))
 
 

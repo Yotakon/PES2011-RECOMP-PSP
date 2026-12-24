@@ -13,6 +13,17 @@ import ovl_recomp
 LO, HI = 0x08804000, 0x08AA767C   # .text del ELF
 
 
+def pair(refs, w, i):
+    """Direcciones que salen de un `lui` en w[i] y un `addiu`/`ori` sobre ese registro poco después."""
+    rt = (w[i] >> 16) & 31
+    for y in w[i + 1:i + 17]:
+        if y >> 26 in (0x09, 0x0D) and (y >> 21) & 31 == rt:
+            low = y & 0xFFFF
+            if y >> 26 == 0x09:
+                low -= (low & 0x8000) << 1
+            refs.add((((w[i] & 0xFFFF) << 16) + low) & 0xFFFFFFFF)
+
+
 def main():
     refs = set(ovl_recomp.external_refs())
     for o in ovl_recomp.read_manifest():
@@ -24,12 +35,15 @@ def main():
             if x >> 26 == 2:                                  # j
                 refs.add(0x08000000 | ((x & 0x03FFFFFF) << 2))
             elif x >> 26 == 0x0F:                             # lui + addiu/ori
-                rt = (x >> 16) & 31
-                for y in w[i + 1:i + 5]:
-                    if y >> 26 in (0x09, 0x0D) and (y >> 21) & 31 == rt:
-                        low = y & 0xFFFF
-                        refs.add((((x & 0xFFFF) << 16) + low - ((low & 0x8000) << 1)) & 0xFFFFFFFF)
-                        break
+                pair(refs, w, i)
+    # El propio ELF también construye punteros a función así, y el análisis no sigue todas las parejas.
+    with open(os.environ["EBOOT"], "rb") as f:
+        elf = f.read()
+    _, off, _, _, filesz = struct.unpack_from("<IIIII", elf, struct.unpack_from("<I", elf, 28)[0])
+    w = struct.unpack_from("<%dI" % (filesz // 4), elf, off)
+    for i, x in enumerate(w):
+        if x >> 26 == 0x0F:
+            pair(refs, w, i)
     for a in sorted(refs):
         if LO <= a < HI and not a & 3:
             print("%08X" % a)

@@ -1,5 +1,6 @@
 /* psprecomp — address → function dispatch. See include/psprecomp/dispatch.h. */
 
+#include <psprecomp/cpu.h>
 #include "psprecomp/dispatch.h"
 
 #include <stdio.h>
@@ -167,7 +168,10 @@ static void default_miss(uint32_t addr) {
             "function.\n"
             "  Either discovery missed it, or it is data being called as code.\n",
             addr);
+    fprintf(stderr, "  ra=0x%08X a0=0x%08X a1=0x%08X v0=0x%08X s0=0x%08X s1=0x%08X s2=0x%08X s3=0x%08X sp=0x%08X\n",
+            psp_cpu.r[31], psp_cpu.r[4], psp_cpu.r[5], psp_cpu.r[2], psp_cpu.r[16], psp_cpu.r[17], psp_cpu.r[18], psp_cpu.r[19], psp_cpu.r[29]);
     psp_miss_context();
+    fflush(stderr);
     abort();
 }
 
