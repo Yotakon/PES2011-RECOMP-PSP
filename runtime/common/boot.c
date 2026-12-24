@@ -62,7 +62,7 @@ void pes2011_run(void) {
 
 /* El anfitrión presenta desde cada espera de vblank, y varios hilos del juego esperan vblank. Si
  * presentar tarda más que un fotograma, sin este freno el juego casi no avanza (pantalla en negro).
- * Tras presentar en `c` µs no se vuelve a presentar hasta que el juego haya tenido 3·c para sí. */
+ * Solo si presentar tardó más de un fotograma (`c` µs) se espera 3·c antes de volver a presentar. */
 static uint64_t present_start, present_next;
 
 static uint64_t host_usec(void) {
@@ -80,5 +80,6 @@ int pes2011_present_due(void) {
 
 void pes2011_present_done(void) {
     const uint64_t now = host_usec();
-    present_next = now + 3 * (now - present_start);
+    const uint64_t cost = now - present_start;
+    present_next = cost > 16683 ? now + 3 * cost : 0;   /* a ritmo normal no se salta nada */
 }
