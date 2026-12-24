@@ -1,0 +1,18 @@
+# PES2011-RECOMP-PSP
+
+Recompilación estática de Pro Evolution Soccer 2011 (PSP, ULUS10553) a código nativo.
+
+**Estado: arranque inicial en escritorio (Linux). No muestra imagen ni es jugable.**
+
+```sh
+tools/build.sh ULUS10553_EBOOT.BIN ULUS10553.iso
+```
+
+El EBOOT debe estar descifrado. El repositorio no contiene datos del juego.
+Detalle y pendientes en [`docs/estado.md`](docs/estado.md).
+
+## Licencia
+
+GPL-3.0 (`LICENSE`). `third_party/psprecomp` conserva su licencia MIT y viene de la copia
+modificada en [PES6-RECOMP-PSP](https://github.com/Yotakon/PES6-RECOMP-PSP), que es un fork de
+[PES6ANDROIDPORT](https://github.com/haveniiii/PES6ANDROIDPORT).

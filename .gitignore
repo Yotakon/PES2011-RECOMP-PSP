@@ -1,0 +1,9 @@
+# Datos del juego y derivados: nunca se suben
+*.iso
+*.cso
+*.elf
+*.BIN
+*.cpk
+/build/
+*.o
+*.log
