@@ -1,12 +1,12 @@
 /* Host Android: NativeActivity sin Java. El juego corre en su propio hilo; cada vblank se presenta el
  * fotograma con Vulkan. Mando físico y botones táctiles. ISO en /sdcard/PES2011Recomp/. */
-#include <android/asset_manager.h>
 #include <android/input.h>
 #include <android/keycodes.h>
 #include <android/log.h>
 #include <android/native_window.h>
 #include <android_native_app_glue.h>
 #include <psprecomp/hle.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,10 +15,12 @@
 #include <unistd.h>
 #include "boot.h"
 #include "ge.h"
+#include "iso_eboot.h"
 #include "no_iso.h"
 
 #define ROOT "/sdcard/PES2011Recomp"
 #define ISO  ROOT "/PES2011.iso"
+#define ELF  ROOT "/EBOOT.elf"            /* se saca de la ISO; el APK no lleva datos del juego */
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "pes2011", __VA_ARGS__)
 
 extern void (*psp_display_on_vblank)(void);
@@ -112,13 +114,15 @@ static void on_vblank(void) {
 
 static void *game_thread(void *arg) {
     struct android_app *app = arg;
-    AAsset *a = AAssetManager_open(app->activity->assetManager, "EBOOT.BIN", AASSET_MODE_BUFFER);
-    if (!a || pes2011_boot(AAsset_getBuffer(a), (size_t)AAsset_getLength(a), ROOT)) {
+    static unsigned char elf[4u << 20];
+    FILE *f = fopen(ELF, "rb");
+    const size_t n = f ? fread(elf, 1, sizeof elf, f) : 0;
+    if (f) fclose(f);
+    if (pes2011_boot(elf, n, ROOT)) {
         LOG("no se pudo cargar el EBOOT");
         ANativeActivity_finish(app->activity);
         return NULL;
     }
-    AAsset_close(a);
     pthread_mutex_lock(&g_lock);
     apply_window();
     const int bad = !g_cur || vk_start();
@@ -157,23 +161,34 @@ static void ask_storage(struct android_app *app) {
     (*vm)->DetachCurrentThread(vm);
 }
 
+static void show_message(const unsigned char *bits) {   /* la interfaz es quien dibuja */
+    pthread_mutex_lock(&g_lock);
+    apply_window();
+    if (g_cur && !vk_start()) {
+        for (int i = 0; i < 480 * 272; i++) g_frame[i] = (bits[i / 8] >> (7 - i % 8)) & 1 ? 0xFFFFFFFFu : 0xFF000000u;
+        pes6_ge_gl_present_pixels(g_frame, g_w, g_h);
+        pes6_vk_swap();
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
 static void start(struct android_app *app) {
     if (g_running || !g_want) return;
     mkdir(ROOT, 0775);
     freopen(ROOT "/log.txt", "w", stderr);
     setvbuf(stderr, NULL, _IOLBF, 0);
-    if (access(ISO, R_OK)) {                          /* sin ISO: la interfaz es quien dibuja */
-        pthread_mutex_lock(&g_lock);
-        apply_window();
-        if (!vk_start()) {
-            for (int i = 0; i < 480 * 272; i++) g_frame[i] = (NO_ISO[i / 8] >> (7 - i % 8)) & 1 ? 0xFFFFFFFFu : 0xFF000000u;
-            pes6_ge_gl_present_pixels(g_frame, g_w, g_h);
-            pes6_vk_swap();
-        }
-        pthread_mutex_unlock(&g_lock);
+    if (access(ISO, R_OK)) {
+        show_message(NO_ISO);
         static int asked;
         if (!asked++) ask_storage(app);
         return;
+    }
+    if (!pes6_iso_eboot_valid(ELF)) {
+        const int fd = open(ISO, O_RDONLY);
+        const int rc = fd < 0 ? ISO_EBOOT_READ : pes6_iso_eboot(fd, ELF);
+        if (fd >= 0) close(fd);
+        fprintf(stderr, "[iso] %s\n", pes6_iso_eboot_message(rc));
+        if (rc != ISO_EBOOT_OK) { show_message(BAD_ISO); return; }
     }
     g_running = 1;
     setenv("PES6_DISC_ISO", ISO, 1);

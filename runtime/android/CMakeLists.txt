@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
-project(pes2011 C)
+project(pes2011 C CXX)
+set(PD "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/pspdecrypt")
 set(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 set(GEN "${ROOT}/build/gen")
 set(GEN_OVL "${ROOT}/build/gen_ovl")
@@ -11,10 +12,17 @@ file(GLOB OVL CONFIGURE_DEPENDS "${GEN_OVL}/ovl_*_funcs_part*.c")
 set(GLUE "${ANDROID_NDK}/sources/android/native_app_glue")
 add_library(pes2011 SHARED main.c ${GLUE}/android_native_app_glue.c
     ${ROOT}/runtime/common/boot.c ${ROOT}/runtime/common/ge.c ${ROOT}/runtime/common/inner.c
-    ${ROOT}/runtime/common/png.c ${ROOT}/runtime/desktop/overlays.c
+    ${ROOT}/runtime/common/png.c ${ROOT}/runtime/common/iso_eboot.c
+    ${PD}/PrxDecrypter.cpp ${PD}/pspdecrypt_shim.cpp ${PD}/libkirk/kirk_engine.c ${PD}/libkirk/AES.c
+    ${PD}/libkirk/SHA1.c ${PD}/libkirk/bn.c ${PD}/libkirk/ec.c
+    ${ROOT}/runtime/desktop/overlays.c
     ${GEN}/pes2011_funcs.c ${GEN}/pes2011_imports.c ${GEN_OVL}/overlays_registry.c ${OVL})
 target_include_directories(pes2011 PRIVATE ${ROOT}/runtime/common ${ROOT}/runtime/desktop ${GEN} ${GEN_OVL} ${GLUE})
 target_compile_options(pes2011 PRIVATE -O1 -w)
+set_target_properties(pes2011 PROPERTIES CXX_STANDARD 17)
+# El EBOOT.elf que sale de la ISO de ULUS10553 (tamaño y FNV-1a 64): debe ser el que se recompiló.
+set_source_files_properties(${ROOT}/runtime/common/iso_eboot.c PROPERTIES COMPILE_DEFINITIONS
+    "PES6_EBOOT_SIZE=3146744;PES6_EBOOT_FNV=0xD4E8EE4A5FD4F877ull")
 target_compile_definitions(pes2011 PRIVATE PES6_HAVE_GL=1 PES6_USE_VK=1)
 # GE en Vulkan: shaders -> SPIR-V -> cabecera C
 file(GLOB GLSLC_DIRS LIST_DIRECTORIES true "${ANDROID_NDK}/shader-tools/*")

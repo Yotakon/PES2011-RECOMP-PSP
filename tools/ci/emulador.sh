@@ -28,4 +28,5 @@ sleep 20; shot 2-tras-x
 "$ADB" shell input swipe 1142 619 1142 619 600
 sleep 40; shot 3-mas-tarde
 "$ADB" pull /sdcard/PES2011Recomp/log.txt "$OUT/log-juego.log" || true
-"$ADB" shell pidof $PKG > "$OUT/vivo.txt" || echo muerto > "$OUT/vivo.txt"
+"$ADB" shell pidof $PKG > "$OUT/vivo.txt" || { echo muerto > "$OUT/vivo.txt"; exit 1; }
+grep -q ge_vk "$OUT/log-juego.log"

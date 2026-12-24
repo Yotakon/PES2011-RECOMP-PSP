@@ -1,9 +1,9 @@
 name: APK Android
 
-# Compila la app (Vulkan) desde este repo. Los datos del juego se bajan del repo privado PES-PSP con
-# el secreto PRIVATE_REPO_TOKEN (Contents: lectura y escritura sobre Yotakon/PES-PSP). El APK lleva el
-# EBOOT y código recompilado del juego, así que NO se publica aquí: se sube a la release privada
-# "pes2011-android-dev" de PES-PSP, junto con las capturas de la prueba en emulador.
+# Compila la app (Vulkan) desde este repo. Los datos para recompilar se bajan del repo privado PES-PSP
+# con el secreto PRIVATE_REPO_TOKEN. El APK no lleva archivos del juego (la app saca el EBOOT de la ISO
+# del jugador). Si la prueba en emulador pasa, el APK se publica en la release
+# "android-dev" de este repo, junto a los registros y capturas.
 on:
   workflow_dispatch:
   push:
@@ -11,7 +11,7 @@ on:
     paths: ['.github/workflows/apk.yml', 'runtime/**', 'tools/**', 'third_party/**']
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: apk
@@ -22,8 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
-      DATOS: Yotakon/PES-PSP
-      REL: pes2011-android-dev
+      DATOS: Yotakon/PES-PSP      # solo lectura: ISO, ejecutable, OVER.cpk y clave de firma
     steps:
       - name: Comprobar secreto
         env:
@@ -42,6 +41,14 @@ jobs:
             ULUS10553_EBOOT.BIN
             OVER.cpk
           sparse-checkout-cone-mode: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Yotakon/PES-PSP
+          ref: apk-pes2011
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: build/firma
 
       - name: Herramientas
         run: |
@@ -68,28 +75,21 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           CMAKE_C_COMPILER_LAUNCHER: ccache
+          KEYSTORE: ${{ github.workspace }}/build/firma/ci/debug.keystore
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34" "build-tools;34.0.0" >/dev/null
           set -o pipefail
-          JOBS=$(nproc) ABI=arm64-v8a tools/android_build.sh build/datos/ULUS10553_EBOOT.BIN 2>&1 | tee build/prueba/build-arm64-v8a.log
-
-      - name: Subir APK (release privada)
-        env:
-          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-        run: |
-          gh release view $REL -R $DATOS >/dev/null 2>&1 ||
-            gh release create $REL -R $DATOS --prerelease --latest=false \
-              --title "PES 2011 Android (desarrollo)" --notes "APK de prueba para uso propio. No distribuir."
-          gh release upload $REL build/android/PES2011-Recomp-arm64-v8a.apk --clobber -R $DATOS
+          JOBS=$(nproc) ABI=arm64-v8a tools/android_build.sh 2>&1 | tee build/prueba/build-arm64-v8a.log
 
       - name: APK x86_64 (para el emulador)
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           CMAKE_C_COMPILER_LAUNCHER: ccache
+          KEYSTORE: ${{ github.workspace }}/build/firma/ci/debug.keystore
         run: |
-          rm -rf build/android/arm64-v8a
+          rm -rf build/android/arm64-v8a/CMakeFiles
           set -o pipefail
-          JOBS=$(nproc) ABI=x86_64 tools/android_build.sh build/datos/ULUS10553_EBOOT.BIN 2>&1 | tee build/prueba/build-x86_64.log
+          JOBS=$(nproc) ABI=x86_64 tools/android_build.sh 2>&1 | tee build/prueba/build-x86_64.log
 
       - uses: actions/cache/save@v4
         if: always()
@@ -108,14 +108,23 @@ jobs:
           mkdir -p build/prueba
           bash tools/ci/emulador.sh build/android/PES2011-Recomp-x86_64.apk "$RUNNER_TEMP/ULUS10553.iso" "$PWD/build/prueba"
 
-      - name: Subir resultados (release privada)
+      - name: Publicar APK (release de este repo)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTAS="APK Android arm64 (Vulkan), commit ${GITHUB_SHA::7}. En desarrollo: llega a los menús iniciales. No incluye el juego: copia tu ISO de PES 2011 (ULUS10553) en /sdcard/PES2011Recomp/PES2011.iso."
+          gh release view android-dev >/dev/null 2>&1 ||
+            gh release create android-dev --prerelease --latest=false --target "$GITHUB_SHA" --title "PES 2011 Recomp (desarrollo)" --notes "$NOTAS"
+          gh release edit android-dev --notes "$NOTAS"
+          gh release upload android-dev build/android/PES2011-Recomp-arm64-v8a.apk --clobber
+
+      - name: Subir registros y capturas
         if: always()
         env:
-          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p build/prueba
           echo "${{ job.status }} ${GITHUB_SHA::7} run ${{ github.run_id }}" > build/prueba/estado.txt
-          gh release view $REL -R $DATOS >/dev/null 2>&1 ||
-            gh release create $REL -R $DATOS --prerelease --latest=false \
-              --title "PES 2011 Android (desarrollo)" --notes "APK de prueba para uso propio. No distribuir."
-          find build/prueba -type f -print0 | xargs -0 -r sh -c 'gh release upload "$REL" "$@" --clobber -R "$DATOS"' sh
+          gh release view android-dev >/dev/null 2>&1 ||
+            gh release create android-dev --prerelease --latest=false --target "$GITHUB_SHA" --title "PES 2011 Recomp (desarrollo)" --notes "En preparación."
+          find build/prueba -type f -print0 | xargs -0 -r sh -c 'gh release upload android-dev "$@" --clobber' sh
