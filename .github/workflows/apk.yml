@@ -120,7 +120,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTAS="APK Android arm64 (Vulkan), commit ${GITHUB_SHA::7}. Versión Alfa en desarrollo: arranque y menús iniciales, todavía no se puede jugar. No incluye el juego: copia tu ISO de PES 2011 (ULUS10553) en /sdcard/PES2011Recomp/PES2011.iso."
+          # Notas: los cambios de esta versión (NOTAS.md, ver AGENTS.md) y cómo se usa.
+          NOTAS="$(cat NOTAS.md)
+
+          APK Android arm64 (Vulkan), commit ${GITHUB_SHA::7}. Versión Alfa en desarrollo. No incluye el juego: carga tu ISO de PES 2011 (ULUS10553) en Administrar datos."
           APK="PES2011-Recomp-0.$VNUM-alfa-arm64.apk"
           cp build/android/PES2011-Recomp-arm64-v8a.apk "$APK"
           gh release create "v0.$VNUM-alfa" "$APK" LICENSE NOTICE --prerelease --target "$GITHUB_SHA" --title "PES 2011 Recomp 0.$VNUM Alfa" --notes "$NOTAS"

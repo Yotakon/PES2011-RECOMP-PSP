@@ -1,10 +1,18 @@
-/* Menú principal antes del juego, sobre el fondo del autor (res/drawable-nodpi/launcher_bg.jpg):
- * el logo y las casillas (dos columnas a la izquierda) van en la imagen; aquí solo el resalte (el verde del menú de partidas), la barra de
- * ayuda y lo que hace cada casilla. Coordenadas: las de la imagen, 1672x941. */
+/* Menú principal antes del juego, en dos capas: la foto (launcher_bg, 2200x941) pegada a la derecha y la
+ * interfaz (launcher_ui: logo y casillas) pegada a la izquierda; el botón de actualizar también va a la
+ * derecha. Alto lógico 941; el ancho (dw) es el de la pantalla, mínimo 1672. */
 package com.yotakon.pes2011recomp;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.graphics.Rect;
+import java.io.File;
+import java.io.FileOutputStream;
+import android.content.pm.PackageInstaller;
+import android.provider.Settings;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -13,11 +21,27 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+
+import android.os.Environment;
+import java.io.ByteArrayOutputStream;
+import java.io.RandomAccessFile;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public final class LauncherActivity extends Activity {
     private static final int GREEN = 0xFF18C64A;
@@ -28,24 +52,543 @@ public final class LauncherActivity extends Activity {
         { 36, 252 }, { 436, 252 }, { 36, 402 }, { 436, 402 },
         { 36, 552 }, { 436, 552 }, { 36, 702 }, { 436, 702 },
     };
-    private static final int START = 0, INFO = 6, EXIT = 7;
-    private static final String[] NAME_ES = { "Iniciar juego", "Ajustes del juego", "Controles", "Gráficos",
+    private static final int START = 0, SETTINGS = 1, CONTROLS = 2, GRAPHICS = 3, DATA = 5, INFO = 6, EXIT = 7, UPDATER = 8;            /* 8: botón de actualización, abajo a la derecha */
+    private static final String[] NAME_ES = { "Iniciar juego", "Audio", "Controles", "Gráficos",
                                               "Mods", "Administrar datos", "Información", "Salir" };
-    private static final String[] NAME_EN = { "Start game", "Game settings", "Controls", "Graphics",
+    private static final String[] NAME_EN = { "Start game", "Audio", "Controls", "Graphics",
                                               "Mods", "Manage data", "Information", "Exit" };
 
     private int selected = START;
     private boolean es;
+    private MenuView view;
+
+    /* ---- pantalla de información y botón de actualización ---- */
+    private static final String RELEASES =
+            "https://api.github.com/repos/Yotakon/PES2011-RECOMP-PSP/releases?per_page=30";
+    private static final float[] UPDATE = { -356, 852, -26, 916 };
+    private boolean checking;
+    private enum Screen { MENU, SOUND, INFO, GRAPHICS, CONTROLS, DATA, FILES }
+    private Screen screen = Screen.MENU;
+    private int armed = -1;                       /* casilla ya tocada: el segundo toque entra */
+    private float dw = W;                         /* ancho lógico de la pantalla */
+    private String status = "", apkUrl, apkVersion;
+    private long apkSize;
+    private int percent = -1;                     /* >= 0 mientras se descarga */
+    private static final String INSTALLED = "com.yotakon.pes2011recomp.INSTALACION";
+
+    private String version() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Exception ignored) { return ""; }
+    }
+
+    /* "0.12-alfa" o "v0.12-alfa" -> mayor*100000+menor; -1 si no es una versión. */
+    private static long number(String tag) {
+        final Matcher m = Pattern.compile("^v?(\\d+)\\.(\\d+)(-alfa)?$").matcher(tag);
+        return m.matches() ? Long.parseLong(m.group(1)) * 100000 + Long.parseLong(m.group(2)) : -1;
+    }
+
+    private void update() {
+        if (apkUrl != null) { download(); return; }
+        if (checking) return;
+        checking = true;
+        status = es ? "Buscando..." : "Checking...";
+        view.invalidate();
+        new Thread(() -> {
+            String text, url = null, found = null;
+            long size = 0;
+            try {
+                final HttpURLConnection c = (HttpURLConnection) new URL(RELEASES).openConnection();
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(10000);
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                if (c.getResponseCode() != 200) throw new java.io.IOException("HTTP " + c.getResponseCode());
+                final ByteArrayOutputStream body = new ByteArrayOutputStream();
+                try (InputStream in = c.getInputStream()) {
+                    final byte[] buf = new byte[8192];
+                    for (int n; (n = in.read(buf)) > 0; ) body.write(buf, 0, n);
+                }
+                final JSONArray list = new JSONArray(body.toString("UTF-8"));
+                long best = number(version());
+                for (int i = 0; i < list.length(); i++) {
+                    final JSONObject r = list.getJSONObject(i);
+                    final long n = number(r.getString("tag_name"));
+                    if (n <= best || r.optBoolean("draft")) continue;
+                    final JSONArray assets = r.getJSONArray("assets");
+                    for (int k = 0; k < assets.length(); k++) {
+                        final JSONObject a = assets.getJSONObject(k);
+                        if (!a.getString("name").endsWith(".apk")) continue;
+                        best = n;
+                        url = a.getString("browser_download_url");
+                        size = a.getLong("size");
+                        found = r.getString("tag_name").substring(1);
+                    }
+                }
+                text = found == null ? (es ? "Ya tienes la última versión." : "You have the latest version.")
+                                     : (es ? "Hay una versión nueva: " : "New version available: ") + found;
+            } catch (Exception e) {
+                text = es ? "No se pudo consultar. Revisa la conexión." : "Could not check. Check your connection.";
+            }
+            final String t = text, u = url, v = found;
+            final long z = size;
+            runOnUiThread(() -> { status = t; apkUrl = u; apkVersion = v; apkSize = z; checking = false; view.invalidate(); });
+        }).start();
+    }
+
+    /* Descarga el APK dentro de la app, directo a una sesión del instalador de Android. */
+    private void download() {
+        if (percent >= 0) return;
+        if (!getPackageManager().canRequestPackageInstalls()) {   /* permiso de Android, una sola vez */
+            status = es ? "Permite instalar desde esta app y vuelve a pulsar." : "Allow installs from this app, then press again.";
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            view.invalidate();
+            return;
+        }
+        percent = 0;
+        status = es ? "Descargando la versión " + apkVersion + "..." : "Downloading version " + apkVersion + "...";
+        view.invalidate();
+        final String url = apkUrl;
+        final long total = apkSize;
+        new Thread(() -> {
+            final PackageInstaller installer = getPackageManager().getPackageInstaller();
+            int id = -1;
+            try {
+                final PackageInstaller.SessionParams params =
+                        new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setAppPackageName(getPackageName());
+                id = installer.createSession(params);
+                try (PackageInstaller.Session session = installer.openSession(id)) {
+                    final HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(20000);
+                    if (c.getResponseCode() != 200) throw new java.io.IOException("HTTP " + c.getResponseCode());
+                    long done = 0;
+                    try (InputStream in = c.getInputStream(); OutputStream out = session.openWrite("apk", 0, total)) {
+                        final byte[] buf = new byte[65536];
+                        for (int n; (n = in.read(buf)) > 0; ) {
+                            out.write(buf, 0, n);
+                            done += n;
+                            final int now = (int) (done * 100 / total);
+                            if (now != percent) runOnUiThread(() -> { percent = now; view.invalidate(); });
+                        }
+                        session.fsync(out);
+                    }
+                    if (done != total) throw new java.io.IOException("descarga incompleta");
+                    final Intent result = new Intent(INSTALLED).setPackage(getPackageName());
+                    session.commit(PendingIntent.getBroadcast(this, id, result,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
+                }
+                runOnUiThread(() -> { percent = -1; status = es ? "Confirma la instalación." : "Confirm the install."; view.invalidate(); });
+            } catch (Exception e) {
+                if (id >= 0) try { installer.abandonSession(id); } catch (Exception ignored) { }
+                runOnUiThread(() -> {
+                    percent = -1;
+                    status = es ? "No se pudo descargar. Pulsa para reintentar." : "Download failed. Press to retry.";
+                    view.invalidate();
+                });
+            }
+        }).start();
+    }
+
+    /* Respuesta del instalador: pide la confirmación del usuario o dice por qué falló. */
+    private final BroadcastReceiver installResult = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            final int code = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+            if (code == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                startActivity((Intent) intent.getParcelableExtra(Intent.EXTRA_INTENT));
+            } else if (code != PackageInstaller.STATUS_SUCCESS) {
+                status = (es ? "No se instaló: " : "Not installed: ")
+                        + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                view.invalidate();
+            }
+        }
+    };
+
+    @Override protected void onDestroy() {
+        unregisterReceiver(installResult);
+        super.onDestroy();
+    }
+
+    /* ---- paneles propios: cada uno es una lista de botones (zona, texto, acción) ---- */
+    private static final class Item {
+        final float[] r; final String label; final boolean chosen, twice; final Runnable action;
+        Item(float[] r, String label, boolean chosen, boolean twice, Runnable action) {
+            this.r = r; this.label = label; this.chosen = chosen; this.twice = twice; this.action = action;
+        }
+    }
+    private final List<Item> items = new ArrayList<>();
+    private int focus;
+    private int scaleChoice;                      /* 0: automática; 1..4 */
+    private int fullChoice;                       /* 0: original; 1: pantalla completa */
+    private int controlsChoice;                   /* 0: ocultar con mando; 1: visibles; 2: ocultos */
+    private int volume = 100, mono;               /* volumen general 0..100; 1: salida mono */
+
+    private static final String DEFAULT_ISO = "/sdcard/PES2011Recomp/PES2011.iso";
+    private static final int ROWS = 7;
+    private String iso = DEFAULT_ISO, isoNote = "";
+    private File folder;                          /* null: lista de almacenamientos */
+    private final List<File> entries = new ArrayList<>();
+    private int first;                            /* primera fila visible del explorador */
+
+    private SharedPreferences prefs() { return getSharedPreferences("graficos", MODE_PRIVATE); }
+
+    /* Lo guardado; el formato, si no se ha elegido, pantalla completa en móviles más anchos que 16:9. */
+    private void loadChoices() {
+        final Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();
+        final long wide = Math.max(b.width(), b.height()), tall = Math.min(b.width(), b.height());
+        final SharedPreferences pref = prefs();
+        scaleChoice = pref.getInt("escala", 0);
+        fullChoice = pref.getInt("completa", wide * 9 > tall * 16 ? 1 : 0);
+        controlsChoice = pref.getInt("tactiles", 0);
+        iso = pref.getString("iso", DEFAULT_ISO);
+        volume = pref.getInt("volumen", 100);
+        mono = pref.getInt("mono", 0);
+    }
+
+    /* El juego lee estos archivos al arrancar. */
+    private void write(String name, String text) {
+        try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), name))) {
+            out.write(text.getBytes("UTF-8"));
+        } catch (java.io.IOException ignored) { }
+    }
+
+    private void saveChoices() {
+        prefs().edit().putInt("escala", scaleChoice).putInt("completa", fullChoice)
+                .putInt("tactiles", controlsChoice).putString("iso", iso)
+                .putInt("volumen", volume).putInt("mono", mono).apply();
+        write("graficos.txt", "escala=" + scaleChoice + " completa=" + fullChoice + "\n");
+        write("controles.txt", "tactiles=" + controlsChoice + "\n");
+        write("iso.txt", iso + "\n");
+        write("sonido.txt", "volumen=" + volume + " mono=" + mono + "\n");
+        view.invalidate();
+    }
+
+    /* Una ISO de PES 2011 (ULUS10553): sistema ISO 9660 con UMD_DATA.BIN = "ULUS-10553|...". */
+    private static boolean isPes2011(File f) {
+        try (RandomAccessFile in = new RandomAccessFile(f, "r")) {
+            final byte[] sector = new byte[2048];
+            in.seek(16 * 2048);
+            in.readFully(sector);
+            if (!new String(sector, 1, 5, "US-ASCII").equals("CD001")) return false;
+            final byte[] dir = new byte[(int) Math.min(le32(sector, 166), 65536)];
+            in.seek(le32(sector, 158) * 2048L);
+            in.readFully(dir);
+            for (int i = 0; i + 33 < dir.length && dir[i] != 0; i += dir[i] & 255) {
+                if (!new String(dir, i + 33, dir[i + 32] & 255, "US-ASCII").startsWith("UMD_DATA.BIN")) continue;
+                final byte[] id = new byte[10];
+                in.seek(le32(dir, i + 2) * 2048L);
+                in.readFully(id);
+                return new String(id, "US-ASCII").equals("ULUS-10553");
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    private static long le32(byte[] b, int i) {
+        return (b[i] & 255L) | (b[i + 1] & 255L) << 8 | (b[i + 2] & 255L) << 16 | (b[i + 3] & 255L) << 24;
+    }
+
+    private boolean ready() { return Environment.isExternalStorageManager() && isPes2011(new File(iso)); }
+
+    private void open(Screen next) {
+        screen = next;
+        focus = 0;
+        armed = -1;
+        view.invalidate();
+    }
+
+    private void back() { open(screen == Screen.FILES ? Screen.DATA : Screen.MENU); }
+
+    /* dir == null: las raíces, memoria interna y tarjetas. */
+    private void list(File dir) {
+        folder = dir;
+        entries.clear();
+        first = 0;
+        if (dir == null) {
+            for (File f : getExternalFilesDirs(null)) {
+                if (f == null) continue;
+                final String path = f.getAbsolutePath();
+                final int cut = path.indexOf("/Android/");
+                if (cut > 0) entries.add(new File(path.substring(0, cut)));
+            }
+        } else {
+            final File[] found = dir.listFiles(f -> !f.getName().startsWith(".")
+                    && (f.isDirectory() || f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".iso")));
+            if (found != null) {
+                Arrays.sort(found, (a, b) -> a.isDirectory() != b.isDirectory() ? (a.isDirectory() ? -1 : 1)
+                        : a.getName().compareToIgnoreCase(b.getName()));
+                entries.addAll(Arrays.asList(found));
+            }
+        }
+        open(Screen.FILES);
+    }
+
+    private boolean isRoot(File dir) {
+        for (File f : getExternalFilesDirs(null))
+            if (f != null && f.getAbsolutePath().startsWith(dir.getAbsolutePath() + "/Android/")) return true;
+        return false;
+    }
+
+    private void pick(File f) {
+        if (f.isDirectory()) { list(f); return; }
+        if (!isPes2011(f)) {
+            isoNote = f.getName() + t(" no es PES 2011 (ULUS10553).", " is not PES 2011 (ULUS10553).");
+        } else {
+            iso = f.getAbsolutePath();
+            isoNote = t("ISO cargada. Ya puedes iniciar el juego.", "ISO loaded. You can start the game.");
+            new File("/sdcard/PES2011Recomp/EBOOT.elf").delete();     /* se vuelve a sacar de la ISO elegida */
+            saveChoices();
+        }
+        open(Screen.DATA);
+    }
+
+    private static float[] rect(float x, float y, float w, float h) { return new float[] { x, y, x + w, y + h }; }
+
+    private void add(float[] r, String label, boolean chosen, boolean twice, Runnable action) {
+        items.add(new Item(r, label, chosen, twice, action));
+    }
+
+    private String t(String spanish, String english) { return es ? spanish : english; }
+
+    private void title(Canvas c, Paint p, String name, String note) {
+        line(c, p, name, 132, 54, 0xFFE7E7E7, true);
+        line(c, p, note, 166, 24, 0xFF9C9C9C, false);
+    }
+
+    /* Dibuja el panel abierto y arma sus botones. */
+    private void drawPanel(Canvas c, Paint p) {
+        final int white = 0xFFE7E7E7, dim = 0xFF9C9C9C;
+        final String later = t("Se aplica al iniciar el juego.", "Applied when the game starts.");
+        items.clear();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF212121);
+        c.drawRoundRect(236, 60, 1436, 881, 22, 22, p);
+        p.setColor(GREEN);
+        c.drawRect(286, 178, 1386, 182, p);
+        if (screen == Screen.SOUND) {
+            title(c, p, "AUDIO", later);
+            line(c, p, t("Volumen general", "Master volume"), 258, 30, GREEN, true);
+            for (int i = 0; i < 5; i++) {
+                final int v = i * 25;
+                add(rect(286 + i * 224, 290, 204, 74), v + "%", volume == v, false, () -> { volume = v; saveChoices(); });
+            }
+            line(c, p, t("Salida de audio", "Audio output"), 468, 30, GREEN, true);
+            add(rect(286, 500, 540, 74), t("Estéreo", "Stereo"), mono == 0, false, () -> { mono = 0; saveChoices(); });
+            add(rect(846, 500, 540, 74), "Mono", mono == 1, false, () -> { mono = 1; saveChoices(); });
+            line(c, p, t("El idioma se elige dentro del juego.", "The language is chosen inside the game."), 616, 24, dim, false);
+        } else if (screen == Screen.INFO) {
+            drawInfo(c, p);
+        } else if (screen == Screen.GRAPHICS) {
+            title(c, p, t("GRÁFICOS", "GRAPHICS"), later);
+            line(c, p, t("Resolución interna", "Internal resolution"), 258, 30, GREEN, true);
+            for (int i = 0; i < 5; i++) {
+                final int v = i;
+                add(rect(286 + i * 224, 290, 204, 74), i == 0 ? "Auto" : i + "x", scaleChoice == i, false,
+                        () -> { scaleChoice = v; saveChoices(); });
+            }
+            line(c, p, scaleChoice == 0 ? t("Auto: según el alto de la pantalla, hasta 3x.", "Auto: from the screen height, up to 3x.")
+                    : (480 * scaleChoice) + " x " + (272 * scaleChoice)
+                      + (scaleChoice == 4 ? t("  (puede bajar la fluidez)", "  (may lower the frame rate)") : ""), 406, 24, dim, false);
+            line(c, p, t("Formato de la imagen", "Picture format"), 468, 30, GREEN, true);
+            add(rect(286, 500, 540, 74), "Original (PSP)", fullChoice == 0, false, () -> { fullChoice = 0; saveChoices(); });
+            add(rect(846, 500, 540, 74), t("Pantalla completa", "Full screen"), fullChoice == 1, false,
+                    () -> { fullChoice = 1; saveChoices(); });
+            line(c, p, fullChoice == 1 ? t("La imagen llena la pantalla; si es más ancha que 16:9, se estira.",
+                                            "The picture fills the screen; wider than 16:9, it is stretched.")
+                    : t("Como el juego original, con bordes negros donde sobre pantalla.",
+                        "As the original game, with black bars on spare screen."), 616, 24, dim, false);
+        } else if (screen == Screen.CONTROLS) {
+            title(c, p, t("CONTROLES", "CONTROLS"), later);
+            line(c, p, t("Botones táctiles en pantalla", "On-screen touch buttons"), 258, 30, GREEN, true);
+            final String[] names = { t("Ocultar con mando", "Hide with gamepad"), t("Siempre visibles", "Always shown"),
+                                     t("Siempre ocultos", "Always hidden") };
+            for (int i = 0; i < 3; i++) {
+                final int v = i;
+                add(rect(286 + i * 372, 290, 356, 74), names[i], controlsChoice == i, false,
+                        () -> { controlsChoice = v; saveChoices(); });
+            }
+            line(c, p, controlsChoice == 0 ? t("Se ocultan al conectar un mando y vuelven al desconectarlo.",
+                                               "Hidden while a gamepad is connected.")
+                    : controlsChoice == 1 ? t("Visibles aunque haya un mando.", "Shown even with a gamepad.")
+                    : t("Solo se puede jugar con mando.", "A gamepad is needed to play."), 406, 24, dim, false);
+        } else if (screen == Screen.DATA) {
+            final boolean access = Environment.isExternalStorageManager();
+            final boolean ok = access && isPes2011(new File(iso));
+            title(c, p, t("ADMINISTRAR DATOS", "MANAGE DATA"), t("La app no incluye el juego.", "The app does not include the game."));
+            line(c, p, t("Tu copia del juego", "Your copy of the game"), 258, 30, GREEN, true);
+            line(c, p, ok ? iso : t("No hay ninguna ISO de PES 2011 cargada.", "No PES 2011 ISO loaded."), 306, 26, white, false);
+            line(c, p, !access ? t("Android exige permitir el acceso a archivos antes de leer la ISO.",
+                                   "Android requires file access before the ISO can be read.")
+                    : !isoNote.isEmpty() ? isoNote : ok ? t("PES 2011 (ULUS10553), lista.", "PES 2011 (ULUS10553), ready.")
+                    : t("Pulsa CARGAR ISO y elige tu archivo .iso.", "Press LOAD ISO and choose your .iso file."), 350, 24, dim, false);
+            if (access)
+                add(rect(286, 400, 540, 74), t("CARGAR ISO", "LOAD ISO"), true, false, () -> list(null));
+            else
+                add(rect(286, 400, 540, 74), t("PERMITIR ACCESO", "ALLOW ACCESS"), true, false,
+                        () -> startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                Uri.parse("package:" + getPackageName()))));
+        } else if (screen == Screen.FILES) {
+            title(c, p, t("CARGAR ISO", "LOAD ISO"), folder == null ? t("Almacenamiento", "Storage") : folder.getAbsolutePath());
+            float y = 198;
+            if (folder != null) {
+                add(rect(286, y, 1100, 62), t("\u2191  Subir", "\u2191  Up"), false, true,
+                        () -> list(isRoot(folder) ? null : folder.getParentFile()));
+                y += 70;
+            }
+            final int rows = folder == null ? ROWS : ROWS - 1;
+            first = Math.max(0, Math.min(first, entries.size() - rows));
+            for (int i = first; i < Math.min(entries.size(), first + rows); i++, y += 70) {
+                final File f = entries.get(i);
+                add(rect(286, y, 1100, 62), folder == null ? f.getAbsolutePath()
+                        : f.isDirectory() ? f.getName() + "/" : f.getName(), false, true, () -> pick(f));
+            }
+            if (entries.isEmpty()) line(c, p, t("No hay carpetas ni archivos .iso aquí.", "No folders or .iso files here."), y + 40, 26, dim, false);
+        }
+        add(rect(620, 776, 432, 74), t("VOLVER", "BACK"), false, false, this::back);
+        focus = Math.max(0, Math.min(focus, items.size() - 1));
+        for (int i = 0; i < items.size(); i++) {
+            final Item it = items.get(i);
+            final float[] r = it.r;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(it.chosen ? GREEN : 0xFF181818);
+            c.drawRoundRect(r[0], r[1], r[2], r[3], 14, 14, p);
+            if (i == focus) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(5);
+                p.setColor(it.chosen ? 0xFFFFFFFF : GREEN);
+                c.drawRoundRect(r[0] - 5, r[1] - 5, r[2] + 5, r[3] + 5, 17, 17, p);
+                p.setStyle(Paint.Style.FILL);
+            }
+            p.setColor(it.chosen ? 0xFF101010 : 0xFFE7E7E7);
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            p.setTextSize(28);
+            final float room = r[2] - r[0] - 30, w = p.measureText(it.label);
+            if (w > room) p.setTextScaleX(room / w);
+            p.setTextAlign(Paint.Align.CENTER);
+            c.drawText(it.label, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2 + 10, p);
+            p.setTextAlign(Paint.Align.LEFT);
+            p.setTextScaleX(1);
+        }
+    }
+
+    /* Mando: izquierda/derecha dentro de la fila; arriba/abajo a la fila vecina (o desplaza la lista). */
+    private void move(int dx, int dy) {
+        if (items.isEmpty()) return;
+        if (screen == Screen.FILES && dy != 0) {
+            final int rows = folder == null ? ROWS : ROWS - 1;
+            if (dy > 0 && focus == items.size() - 2 && first + rows < entries.size()) { first++; return; }
+            if (dy < 0 && focus == (folder == null ? 0 : 1) && first > 0) { first--; return; }
+        }
+        final float[] a = items.get(focus).r;
+        int best = -1;
+        float score = Float.MAX_VALUE;
+        for (int i = 0; i < items.size(); i++) {
+            final float[] b = items.get(i).r;
+            final float x = (b[0] + b[2] - a[0] - a[2]) / 2, y = (b[1] + b[3] - a[1] - a[3]) / 2;
+            if (dx != 0 ? Math.abs(y) > 1 || x * dx <= 0 : y * dy <= 1) continue;
+            final float d = dx != 0 ? Math.abs(x) : Math.abs(y) * 10 + Math.abs(x) / 100;
+            if (d < score) { score = d; best = i; }
+        }
+        if (best >= 0) focus = best;
+    }
+
+    private void line(Canvas c, Paint p, String text, float y, float size, int color, boolean bold) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(color);
+        p.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        p.setTextSize(size);
+        p.setTextScaleX(1);
+        final float w = p.measureText(text);
+        if (w > 1100) p.setTextScaleX(1100 / w);   /* nunca se sale del panel */
+        c.drawText(text, 286, y, p);
+        p.setTextScaleX(1);
+    }
+
+    private void drawInfo(Canvas c, Paint p) {
+        final int white = 0xFFE7E7E7, dim = 0xFF9C9C9C;
+        line(c, p, "PES 2011 RECOMP", 132, 54, white, true);
+        line(c, p, (es ? "Versión " : "Version ") + version(), 166, 24, dim, false);
+        line(c, p, es ? "El proyecto" : "The project", 232, 30, GREEN, true);
+        line(c, p, es ? "Recompilación estática no oficial de Pro Evolution Soccer 2011 (PSP) para Android, con Vulkan."
+                      : "Unofficial static recompilation of Pro Evolution Soccer 2011 (PSP) for Android, on Vulkan.", 278, 26, white, false);
+        line(c, p, es ? "Versión Alfa: la 1.0 será la primera con el juego original completo."
+                      : "Alpha: 1.0 will be the first with the complete original game.", 318, 26, white, false);
+        line(c, p, es ? "Necesita tu propia copia (ULUS10553): se carga en Administrar datos."
+                      : "Needs your own copy (ULUS10553): load it in Manage data.", 358, 26, white, false);
+        line(c, p, es ? "Agradecimientos" : "Thanks", 424, 30, GREEN, true);
+        line(c, p, es ? "sp00nznet, creador de psprecomp, la herramienta de recompilación que usamos (MIT)."
+                      : "sp00nznet, author of psprecomp, the recompilation toolkit we use (MIT).", 470, 26, white, true);
+        line(c, p, es ? "haveniiii (PES6ANDROIDPORT) y PES6-RECOMP-PSP: base del host y del renderizador."
+                      : "haveniiii (PES6ANDROIDPORT) and PES6-RECOMP-PSP: host and renderer base.", 510, 26, white, false);
+        line(c, p, es ? "FFmpeg (video y sonido), pspdecrypt y libkirk, y la letra Montserrat."
+                      : "FFmpeg (video and sound), pspdecrypt and libkirk, and the Montserrat typeface.", 550, 26, white, false);
+        line(c, p, es ? "Código (GPL-3.0): github.com/Yotakon/PES2011-RECOMP-PSP"
+                      : "Source (GPL-3.0): github.com/Yotakon/PES2011-RECOMP-PSP", 630, 24, dim, false);
+        line(c, p, es ? "PES es propiedad de Konami. Proyecto no afiliado ni autorizado por Konami."
+                      : "PES belongs to Konami. This project is not affiliated with or endorsed by Konami.", 664, 24, dim, false);
+    }
+
+    /* Píldora abajo a la derecha: su texto es el estado de la búsqueda. */
+    private void drawUpdate(Canvas c, Paint p) {
+        final float[] r = { dw + UPDATE[0], UPDATE[1], dw + UPDATE[2], UPDATE[3] };
+        final float cx = r[0] + 40, cy = (r[1] + r[3]) / 2;
+        if (apkUrl != null) {                       /* versión nueva: halo verde que late (1,4 s) */
+            final double t = System.currentTimeMillis() % 1400 / 1400.0;
+            final float k = (float) (0.5 - 0.5 * Math.cos(2 * Math.PI * t));
+            p.setStyle(Paint.Style.STROKE);
+            p.setColor(GREEN);
+            for (int i = 4; i >= 1; i--) {
+                p.setAlpha((int) ((25 + 75 * k) * (5 - i) / 4));
+                p.setStrokeWidth(i * (6 + 6 * k));
+                c.drawRoundRect(r[0], r[1], r[2], r[3], 32, 32, p);
+            }
+            p.setAlpha(255);
+            view.postInvalidateDelayed(40);
+        }
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF181818);
+        c.drawRoundRect(r[0], r[1], r[2], r[3], 32, 32, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(selected == UPDATER ? 7 : 3);
+        p.setColor(GREEN);
+        c.drawRoundRect(r[0], r[1], r[2], r[3], 32, 32, p);
+        p.setStrokeWidth(5);                                   /* flecha de descarga */
+        c.drawLine(cx, cy - 15, cx, cy + 8, p);
+        c.drawLine(cx - 10, cy, cx, cy + 11, p);
+        c.drawLine(cx + 10, cy, cx, cy + 11, p);
+        c.drawLine(cx - 13, cy + 19, cx + 13, cy + 19, p);
+        final String label = checking ? (es ? "Buscando..." : "Checking...")
+                : percent >= 0 ? (es ? "Descargando " : "Downloading ") + percent + "%"
+                : apkUrl != null ? (es ? "Actualizar " : "Update ") + apkVersion
+                : (es ? "Buscar actualización" : "Check for updates");
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFEBEBEB);
+        p.setTypeface(Typeface.DEFAULT_BOLD);
+        p.setTextSize(25);
+        final float w = p.measureText(label);
+        if (w > 244) p.setTextScaleX(244 / w);
+        c.drawText(label, r[0] + 68, cy + 9, p);
+        p.setTextScaleX(1);
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         es = "es".equals(java.util.Locale.getDefault().getLanguage());
-        final MenuView view = new MenuView(this);
+        view = new MenuView(this);
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
         setContentView(view);
         view.requestFocus();
+        loadChoices();
+        saveChoices();
+        registerReceiver(installResult, new IntentFilter(INSTALLED), Context.RECEIVER_NOT_EXPORTED);
+        update();                                 /* al abrir: si hay versión nueva, el botón brilla */
+        if (!ready()) open(Screen.DATA);          /* sin ISO, lo primero es pedirla */
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        view.invalidate();                        /* al volver de dar un permiso */
     }
 
     @Override public void onWindowFocusChanged(boolean focus) {
@@ -57,36 +600,40 @@ public final class LauncherActivity extends Activity {
 
     private void activate(int item) {
         if (item == START) {
-            startActivity(new Intent(this, android.app.NativeActivity.class));
+            if (ready()) startActivity(new Intent(this, android.app.NativeActivity.class));
+            else open(Screen.DATA);
         } else if (item == EXIT) {
             finishAffinity();
+        } else if (item == SETTINGS) {
+            open(Screen.SOUND);
         } else if (item == INFO) {
-            String version = "";
-            try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-            catch (Exception ignored) { }
-            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("PES 2011 Recomp " + version)
-                    .setMessage(es ? "Recompilación no oficial para Android. Necesita tu propia ISO en "
-                                   + "/sdcard/PES2011Recomp/PES2011.iso"
-                                   : "Unofficial Android recompilation. It needs your own ISO at "
-                                   + "/sdcard/PES2011Recomp/PES2011.iso")
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show();
+            open(Screen.INFO);
+        } else if (item == GRAPHICS) {
+            open(Screen.GRAPHICS);
+        } else if (item == CONTROLS) {
+            open(Screen.CONTROLS);
+        } else if (item == DATA) {
+            isoNote = "";
+            open(Screen.DATA);
+        } else if (item == UPDATER) {
+            update();
         }
         /* las demás casillas todavía no hacen nada: la barra de ayuda lo dice */
     }
 
     private String help() {
+        if (selected == UPDATER)                       /* el resultado de la búsqueda se lee aquí */
+            return !status.isEmpty() ? status : es ? "Pulsa \u2715 o toca dos veces: buscar actualización." : "Press \u2715 or tap twice: check for updates.";
         final String name = (es ? NAME_ES : NAME_EN)[selected];
-        if (selected == START) return es ? "Pulsa \u2715 o toca para iniciar el juego." : "Press \u2715 or tap to start the game.";
-        if (selected == INFO || selected == EXIT) return (es ? "Pulsa \u2715 o toca: " : "Press \u2715 or tap: ") + name + ".";
+        if (selected == START) return es ? "Pulsa \u2715 o toca dos veces para jugar." : "Press \u2715 or tap twice to play.";
+        if (selected != 4) return (es ? "Pulsa \u2715 o toca dos veces: " : "Press \u2715 or tap twice: ") + name + ".";
         return name + (es ? ": todavía no disponible." : ": not available yet.");
     }
 
     private final class MenuView extends View {
-        private final Bitmap back;
+        private final Bitmap back, ui;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private float scale, left, top;
+        private float scale, top;
 
         MenuView(Context context) {
             super(context);
@@ -94,18 +641,21 @@ public final class LauncherActivity extends Activity {
             o.inScaled = false;
             back = BitmapFactory.decodeResource(getResources(),
                     getResources().getIdentifier("launcher_bg", "drawable", getPackageName()), o);
+            ui = BitmapFactory.decodeResource(getResources(),
+                    getResources().getIdentifier("launcher_ui", "drawable", getPackageName()), o);
         }
 
         @Override protected void onDraw(Canvas c) {
             scale = Math.min(getWidth() / W, getHeight() / H);
-            left = (getWidth() - W * scale) / 2;
+            dw = getWidth() / scale;
             top = (getHeight() - H * scale) / 2;
             c.drawColor(0xFF070B16);
-            c.translate(left, top);
+            c.translate(0, top);
             c.scale(scale, scale);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0xFFFFFFFF);
-            c.drawBitmap(back, null, new android.graphics.RectF(0, 0, W, H), paint);
+            c.drawBitmap(back, null, new android.graphics.RectF(dw - 2200, 0, dw, H), paint);   /* derecha */
+            c.drawBitmap(ui, null, new android.graphics.RectF(0, 0, 880, H), paint);            /* izquierda */
 
             /* barra de ayuda: el texto de la casilla */
             paint.setColor(0xFFE7E7E7);
@@ -113,6 +663,8 @@ public final class LauncherActivity extends Activity {
             paint.setTextSize(27);
             c.drawText(help(), 64, 900, paint);
 
+            drawUpdate(c, paint);
+            if (selected != UPDATER) {
             final float[] q = TILE[selected];
             final Path p = new Path();
             p.addRoundRect(q[0], q[1], q[0] + TW, q[1] + TH, 14, 14, Path.Direction.CW);
@@ -124,31 +676,99 @@ public final class LauncherActivity extends Activity {
             paint.setColor(GREEN);
             paint.setStrokeWidth(7);
             c.drawPath(p, paint);
+            }
+            if (screen != Screen.MENU) {              /* panel centrado sobre el menú atenuado */
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xD0000000);
+                c.drawRect(0, 0, dw, H, paint);
+                c.translate((dw - W) / 2, 0);
+                drawPanel(c, paint);
+            }
         }
 
         private int tileAt(float x, float y) {
-            final float px = (x - left) / scale, py = (y - top) / scale;
+            final float px = x / scale, py = (y - top) / scale;
             for (int i = 0; i < TILE.length; i++) {
                 final float[] q = TILE[i];
                 if (px >= q[0] && px <= q[0] + TW && py >= q[1] && py <= q[1] + TH) return i;
             }
+            if (px >= dw + UPDATE[0] && px <= dw + UPDATE[2] && py >= UPDATE[1] && py <= UPDATE[3]) return UPDATER;
             return -1;
         }
 
+        private int down = -1;
+        private float downY;
+        private boolean scrolled;
+
+        private int itemAt(MotionEvent e) {
+            final float x = e.getX() / scale - (dw - W) / 2, y = (e.getY() - top) / scale;
+            for (int i = 0; i < items.size(); i++) {
+                final float[] r = items.get(i).r;
+                if (x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]) return i;
+            }
+            return -1;
+        }
+
+        /* Un toque selecciona; en las casillas y en el explorador, el segundo entra. */
         @Override public boolean onTouchEvent(MotionEvent e) {
-            final int item = tileAt(e.getX(), e.getY());
-            if (item < 0) return true;
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { selected = item; invalidate(); }
-            else if (e.getActionMasked() == MotionEvent.ACTION_UP && item == selected) activate(item);
+            final int action = e.getActionMasked();
+            if (screen == Screen.MENU) {
+                final int item = tileAt(e.getX(), e.getY());
+                if (action == MotionEvent.ACTION_DOWN) down = item;
+                else if (action == MotionEvent.ACTION_UP && item >= 0 && item == down) {
+                    selected = item;
+                    invalidate();
+                    if (armed == item) { armed = -1; activate(item); }
+                    else armed = item;
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_DOWN) {
+                down = itemAt(e);
+                downY = e.getY();
+                scrolled = false;
+            } else if (action == MotionEvent.ACTION_MOVE && screen == Screen.FILES) {
+                final int rows = (int) ((downY - e.getY()) / (70 * scale));      /* arrastrar desplaza la lista */
+                if (rows != 0) {
+                    first = Math.max(0, first + rows);
+                    downY = e.getY();
+                    scrolled = true;
+                    armed = -1;
+                    invalidate();
+                }
+            } else if (action == MotionEvent.ACTION_UP && !scrolled) {
+                final int hit = itemAt(e);
+                if (hit < 0 || hit != down) return true;
+                final Item it = items.get(hit);
+                focus = hit;
+                invalidate();
+                if (!it.twice || armed == hit) { armed = -1; it.action.run(); }
+                else armed = hit;
+            }
             return true;
         }
 
         @Override public boolean onKeyDown(int code, KeyEvent e) {
+            final boolean ok = code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_ENTER
+                    || code == KeyEvent.KEYCODE_DPAD_CENTER;
+            armed = -1;
+            if (screen != Screen.MENU) {
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT) move(-1, 0);
+                else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) move(1, 0);
+                else if (code == KeyEvent.KEYCODE_DPAD_UP) move(0, -1);
+                else if (code == KeyEvent.KEYCODE_DPAD_DOWN) move(0, 1);
+                else if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B) back();
+                else if (ok) { if (e.getRepeatCount() == 0 && !items.isEmpty()) items.get(focus).action.run(); }
+                else return super.onKeyDown(code, e);
+                invalidate();
+                return true;
+            }
             switch (code) {
-            case KeyEvent.KEYCODE_DPAD_LEFT:
-            case KeyEvent.KEYCODE_DPAD_RIGHT: selected ^= 1; break;
-            case KeyEvent.KEYCODE_DPAD_UP:    selected = (selected + 6) % 8; break;
-            case KeyEvent.KEYCODE_DPAD_DOWN:  selected = (selected + 2) % 8; break;
+            /* el botón de actualización queda a la derecha de "Salir" */
+            case KeyEvent.KEYCODE_DPAD_LEFT:  selected = selected == UPDATER ? EXIT : selected ^ 1; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: selected = selected == EXIT ? UPDATER : selected == UPDATER ? INFO : selected ^ 1; break;
+            case KeyEvent.KEYCODE_DPAD_UP:    selected = selected == UPDATER ? EXIT : (selected + 6) % 8; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN:  selected = selected == UPDATER ? 1 : (selected + 2) % 8; break;
             case KeyEvent.KEYCODE_BUTTON_A:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_DPAD_CENTER:

@@ -30,7 +30,8 @@
 #include "ui_layout.h"
 
 #define ROOT "/sdcard/PES2011Recomp"
-#define ISO  ROOT "/PES2011.iso"
+#define ISO  ROOT "/PES2011.iso"           /* la de siempre; "Administrar datos" puede elegir otra */
+static char g_iso[1024] = ISO;
 #define ELF  ROOT "/EBOOT.elf"            /* se saca de la ISO; el APK no lleva datos del juego */
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "pes2011", __VA_ARGS__)
 
@@ -86,6 +87,11 @@ typedef struct { float x, y, u, v, r, g, b, shape, pressed, aspect; } ov_vert;
 
 static void draw_controls(void);
 
+/* Botones táctiles, según "Controles": 0 se ocultan con un mando conectado, 1 siempre visibles,
+ * 2 ocultos. */
+static int g_controls_mode;
+static atomic_int g_hide;
+
 /* Aplica un cambio de ventana pedido por la interfaz. Con g_lock tomado. */
 static void apply_window(void) {
     if (g_want == g_cur) return;
@@ -95,13 +101,33 @@ static void apply_window(void) {
     pthread_cond_broadcast(&g_cond);
 }
 
+/* Lo elegido en "Gráficos" del menú (LauncherActivity). Sin elección: resolución según el alto de la
+ * pantalla (hasta 3x) y pantalla completa si es más ancha que 16:9. */
+static void graphics_prefs(int *scale, int *full) {
+    *scale = g_h / 272;
+    *scale = *scale > 3 ? 3 : *scale < 1 ? 1 : *scale;
+    *full = (int64_t)g_w * 9 > (int64_t)g_h * 16;
+    char path[512];
+    snprintf(path, sizeof path, "%s/graficos.txt", g_app->activity->internalDataPath);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    int s = 0, c = -1;
+    if (fscanf(f, "escala=%d completa=%d", &s, &c) == 2) {
+        if (s >= 1 && s <= 4) *scale = s;
+        if (c == 0 || c == 1) *full = c;
+    }
+    fclose(f);
+}
+
 static int vk_start(void) {
     if (g_vk) return 0;
     pes6_vk_set_window(g_cur);
-    int scale = g_h / 272;
-    scale = scale > 3 ? 3 : scale < 1 ? 1 : scale;
+    int scale, full;
+    graphics_prefs(&scale, &full);
     if (pes6_ge_gl_enable(scale)) { LOG("Vulkan no arrancó"); return -1; }
     pes6_ge_gl_configure(scale, 0, 1);
+    pes6_ge_gl_set_stretch(full);
+    LOG("[graficos] resolución %dx, %s", scale, full ? "pantalla completa" : "formato original");
     g_vk = 1;
     return 0;
 }
@@ -162,6 +188,19 @@ static void wait_window(void) {
 static AAudioStream *g_audio;
 static atomic_int g_audio_lost;          /* Android cerró la salida (auriculares): abrir otra */
 
+/* "Ajustes del juego": volumen general (0..100) y salida mono, sobre la mezcla final. */
+static atomic_int g_volume = 100, g_mono;
+
+static void apply_sound(int16_t *pcm, int32_t frames) {
+    const int volume = atomic_load(&g_volume), mono = atomic_load(&g_mono);
+    for (int32_t i = 0; i < frames; i++) {
+        int l = pcm[2 * i], r = pcm[2 * i + 1];
+        if (mono) l = r = (l + r) / 2;
+        pcm[2 * i] = (int16_t)(l * volume / 100);
+        pcm[2 * i + 1] = (int16_t)(r * volume / 100);
+    }
+}
+
 static aaudio_data_callback_result_t on_audio(AAudioStream *s, void *user, void *data, int32_t frames) {
     (void)s; (void)user;
     pes6_audio_pull((int16_t *)data, frames);
@@ -169,6 +208,7 @@ static aaudio_data_callback_result_t on_audio(AAudioStream *s, void *user, void 
     const int16_t *pcm = data;
     for (int i = 0; i < frames * 2; i++) { const int v = pcm[i] < 0 ? -pcm[i] : pcm[i]; if (v > peak) peak = v; }
     if ((count += frames) >= 44100 * 5) { LOG("[audio] pico %d de 32767", peak); peak = count = 0; }
+    apply_sound(data, frames);                       /* después: el pico es el del juego */
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
@@ -299,6 +339,7 @@ static void ui_font(void) {
 }
 
 static void draw_controls(void) {
+    if (atomic_load(&g_hide)) return;
     const float k = (float)g_h / 272.0f;
     ui_font();
     g_nui = 0;
@@ -504,6 +545,10 @@ static void *watchdog(void *arg) {
         fprintf(stderr, "[rendimiento] %.1f fps del juego, %.1f imágenes/s, %.1f ms por imagen\n",
                 (double)(flips - flips0) / 15.0, (double)n / 15.0, n ? (double)(g_present_usec - usec0) / 1000.0 / (double)n : 0.0);
         flips0 = flips; presents0 = g_presents; usec0 = g_present_usec;
+        static unsigned cuts0;                    /* canal de sonido que se quedó sin datos */
+        const unsigned cuts = pes6_audio_underruns();
+        fprintf(stderr, "[audio] cortes: %u en 15 s, %u en total\n", cuts - cuts0, cuts);
+        cuts0 = cuts;
         psp_threadman_dump(stderr);
         psp_hle_dump_recent(stderr);
         pes6_ge_report(stderr);
@@ -579,26 +624,85 @@ static void show_message(const unsigned char *bits) {   /* la interfaz es quien 
     pthread_mutex_unlock(&g_lock);
 }
 
+/* Una línea de un archivo que deja el menú (LauncherActivity) en la carpeta interna de la app. */
+static int menu_file(const char *name, char *line, size_t size) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", g_app->activity->internalDataPath, name);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    const int ok = fgets(line, (int)size, f) != NULL;
+    fclose(f);
+    if (ok) line[strcspn(line, "\r\n")] = 0;
+    return ok && line[0];
+}
+
+static void menu_choices(void) {
+    char line[1024];
+    snprintf(g_iso, sizeof g_iso, "%s", menu_file("iso.txt", line, sizeof line) ? line : ISO);
+    g_controls_mode = 0;
+    if (menu_file("controles.txt", line, sizeof line)) sscanf(line, "tactiles=%d", &g_controls_mode);
+    int volume = 100, mono = 0;
+    if (menu_file("sonido.txt", line, sizeof line)) sscanf(line, "volumen=%d mono=%d", &volume, &mono);
+    atomic_store(&g_volume, volume < 0 ? 0 : volume > 100 ? 100 : volume);
+    atomic_store(&g_mono, mono == 1);
+}
+
+/* ¿Hay un mando? Se pregunta a Android (InputDevice); el teclado virtual no cuenta. */
+static int gamepad_connected(struct android_app *app) {
+    JNIEnv *e;              /* se pide cada vez: ask_storage suelta este hilo */
+    if ((*app->activity->vm)->AttachCurrentThread(app->activity->vm, &e, NULL) != JNI_OK) return 0;
+    if ((*e)->PushLocalFrame(e, 64)) return 0;
+    int found = 0;
+    const jclass c = (*e)->FindClass(e, "android/view/InputDevice");
+    const jintArray ids = (*e)->CallStaticObjectMethod(e, c, (*e)->GetStaticMethodID(e, c, "getDeviceIds", "()[I"));
+    const jmethodID get = (*e)->GetStaticMethodID(e, c, "getDevice", "(I)Landroid/view/InputDevice;");
+    const jmethodID sources = (*e)->GetMethodID(e, c, "getSources", "()I");
+    const jmethodID virt = (*e)->GetMethodID(e, c, "isVirtual", "()Z");
+    const jsize n = ids ? (*e)->GetArrayLength(e, ids) : 0;
+    for (jsize i = 0; i < n && !found; i++) {
+        jint id = 0;
+        (*e)->GetIntArrayRegion(e, ids, i, 1, &id);
+        const jobject d = (*e)->CallStaticObjectMethod(e, c, get, id);
+        if (!d) continue;
+        found = !(*e)->CallBooleanMethod(e, d, virt) &&
+                ((*e)->CallIntMethod(e, d, sources) & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD;
+        (*e)->DeleteLocalRef(e, d);
+    }
+    if ((*e)->ExceptionCheck(e)) (*e)->ExceptionClear(e);
+    (*e)->PopLocalFrame(e, NULL);
+    return found;
+}
+
+static void update_hidden(struct android_app *app) {
+    static uint64_t last;
+    const uint64_t now = host_usec();
+    if (last && now - last < 1000000) return;
+    last = now;
+    atomic_store(&g_hide, g_controls_mode == 2 || (g_controls_mode == 0 && gamepad_connected(app)));
+}
+
 static void start(struct android_app *app) {
     if (g_running || !g_want) return;
     mkdir(ROOT, 0775);
     freopen(ROOT "/log.txt", "w", stderr);
     setvbuf(stderr, NULL, _IOLBF, 0);
-    if (access(ISO, R_OK)) {
+    menu_choices();
+    if (access(g_iso, R_OK)) {
         show_message(NO_ISO);
         static int asked;
         if (!asked++) ask_storage(app);
         return;
     }
     if (!pes6_iso_eboot_valid(ELF)) {
-        const int fd = open(ISO, O_RDONLY);
+        const int fd = open(g_iso, O_RDONLY);
         const int rc = fd < 0 ? ISO_EBOOT_READ : pes6_iso_eboot(fd, ELF);
         if (fd >= 0) close(fd);
         fprintf(stderr, "[iso] %s\n", pes6_iso_eboot_message(rc));
         if (rc != ISO_EBOOT_OK) { show_message(BAD_ISO); return; }
     }
     g_running = 1;
-    setenv("PES6_DISC_ISO", ISO, 1);
+    setenv("PES6_DISC_ISO", g_iso, 1);
+    setenv("PES6_AUDIO_LOG", "1", 1);             /* cada corte de sonido queda en log.txt, con su momento */
     if (!access(ROOT "/volcar_video", F_OK)) setenv("PES6_MPEG_DUMP", ROOT, 1);   /* prueba del CI */
     pthread_attr_t at;
     pthread_t th;
@@ -686,6 +790,11 @@ static int32_t on_input(struct android_app *app, AInputEvent *ev) {
     }
     g_touch = 0;
     int nub_held = 0;
+    if (atomic_load(&g_hide)) {                   /* sin botones en pantalla no se toca nada */
+        g_nub_id = -1;
+        update_pad();
+        return 1;
+    }
     for (size_t p = 0; p < AMotionEvent_getPointerCount(ev); p++) {
         if (what == AMOTION_EVENT_ACTION_CANCEL ||
             ((what == AMOTION_EVENT_ACTION_UP || what == AMOTION_EVENT_ACTION_POINTER_UP) && p == up)) continue;
@@ -724,7 +833,8 @@ void android_main(struct android_app *app) {
     for (;;) {
         int events;
         struct android_poll_source *src;
-        if (ALooper_pollOnce(-1, NULL, &events, (void **)&src) >= 0 && src) src->process(app, src);
+        if (ALooper_pollOnce(1000, NULL, &events, (void **)&src) >= 0 && src) src->process(app, src);
+        update_hidden(app);
         if (app->destroyRequested) _exit(0);      /* los hilos del juego no se pueden detener */
     }
 }

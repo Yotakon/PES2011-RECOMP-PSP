@@ -54,6 +54,7 @@ int pes6_ge_capture_depth(const char *path);
 int  pes6_ge_gl_enable(int scale);
 void pes6_ge_gl_raster(int on);                     /* 0: software raster, GL presents only */
 void pes6_ge_gl_configure(int scale, int smooth_textures, int smooth_present);
+void pes6_ge_gl_set_stretch(int on);   /* 1: la imagen llena la pantalla */
 /* Vulkan: times the slot's vertex ring had to wait for the GPU (mid-frame wrap) and had to grow. */
 void pes6_ge_vb_stats(unsigned *wrap, unsigned *grow);
 int  pes6_ge_gl_present(uint32_t display_addr, int win_w, int win_h);

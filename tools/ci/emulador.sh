@@ -10,11 +10,17 @@ yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-too
 echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n t -k "$IMG" --force
 printf 'disk.dataPartition.size=8G\nhw.ramSize=4096\nhw.lcd.width=1280\nhw.lcd.height=720\nhw.lcd.density=240\n' >> "$ANDROID_AVD_HOME/t.avd/config.ini"
 "$SDK/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$OUT/emulator.log" 2>&1 &
-ADB=$SDK/platform-tools/adb
+REAL_ADB=$SDK/platform-tools/adb
+# Ninguna orden de adb puede quedarse colgada: a los 7 min falla y se recogen los registros.
+ADB=$RUNNER_TEMP/adb
+printf '#!/bin/sh\nexec timeout 420 "%s" "$@"\n' "$REAL_ADB" > "$ADB"
+chmod +x "$ADB"
 trap '"$ADB" logcat -d 2>/dev/null | grep -E "pes2011|ge_vk|DEBUG|AndroidRuntime" | tail -150 > "$OUT/logcat.txt" || true; "$ADB" emu kill || true' EXIT
 "$ADB" wait-for-device
 timeout 600 bash -c "until [ \"\$($ADB shell getprop sys.boot_completed | tr -d '\r')\" = 1 ]; do sleep 5; done"
 "$ADB" shell settings put secure immersive_mode_confirmations confirmed
+# Registro en vivo: queda aunque el emulador se cuelgue después.
+"$REAL_ADB" logcat -v time | grep --line-buffered -E "pes2011|ge_vk|DEBUG|AndroidRuntime|ANR " > "$OUT/logcat-vivo.txt" &
 "$ADB" install -r "$APK"
 "$ADB" shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
 "$ADB" shell mkdir -p /sdcard/PES2011Recomp

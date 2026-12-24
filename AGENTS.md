@@ -19,3 +19,10 @@ Mejorar, depurar y avanzar la recompilación estática de Pro Evolution Soccer 6
 - **No satures el contexto con logs:** Al compilar o generar el APK, redirige toda la salida a `/tmp/build.log` (`> /tmp/build.log 2>&1`) y muestra únicamente las últimas 40 líneas (`tail -n 40 /tmp/build.log`) si ocurre un error.
 - **Sin bucles de espera largos:** Nunca ejecutes bucles tipo `seq 1 180` esperando procesos; ejecuta comandos síncronos o consulta el estado directamente una sola vez.
 - **Higiene de Git:** Antes de hacer commit o generar notas de versión, revisa `git diff` y `git status` para asegurar que no se incluyan binarios temporales ni logs.
+
+## Notas de versión y commits (regla de compilación)
+1. **Resultado final, no historial:** cada versión describe cómo queda respecto a la última publicada. Los pasos intermedios, revertidos o descartados no se mencionan.
+2. **Una línea por apartado** (Menú, Audio, Gráficos, Controles, Datos, Actualizaciones, Juego, Diagnóstico). Varios cambios sobre lo mismo se funden en una sola frase; ej.: "Posición del menú de sonido ajustada".
+3. **Antes de compilar**, reescribe `NOTAS.md` (no acumules versiones anteriores): `apk.yml` lo publica como notas de la release.
+4. **Un commit por entrega:** une los commits locales sin subir en uno, con el mismo criterio.
+5. No presentes como comprobado lo que no se haya probado.

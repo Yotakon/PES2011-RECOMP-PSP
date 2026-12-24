@@ -420,6 +420,7 @@ static struct {
     int on, scale, ready;
     int wide, wide_max;
     int smooth_tex, smooth_present;
+    int stretch;                     /* la imagen llena la ventana en vez de conservar su forma */
     VkInstance inst;
     VkPhysicalDevice phys;
     VkDevice dev;
@@ -1651,6 +1652,8 @@ void pes6_ge_gl_configure(int scale, int smooth_textures, int smooth_present) {
             smooth_textures ? "smoothed" : "sharp", smooth_present ? "smoothly" : "sharp");
 }
 
+void pes6_ge_gl_set_stretch(int on) { G.stretch = !!on; }
+
 void pes6_ge_gl_set_wide_max(int max) {
     max = max < 480 ? 480 : max > 1024 ? 1024 : max & ~1;
     if (max == G.wide_max) return;
@@ -2579,10 +2582,11 @@ static void vk_present_picture(gl_target *t, const uint32_t *rgba, int w, int h,
     vkCmdClearColorImage(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT };
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
-    /* letterbox to the picture's shape */
+    /* letterbox to the picture's shape, unless the host asked to fill the window */
     const int ww = G.rot ? G.lg_w : (int)G.sc_ext.width, wh = G.rot ? G.lg_h : (int)G.sc_ext.height;
     int bw = ww, bh = (int)((long long)ww * sh / sw);
     if (bh > wh) { bh = wh; bw = (int)((long long)wh * sw / sh); }
+    if (G.stretch) { bw = ww; bh = wh; }
     const int bx = (ww - bw) / 2, by = (wh - bh) / 2;
     VkImageBlit blit = { 0 };
     blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; blit.srcSubresource.layerCount = 1;
