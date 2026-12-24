@@ -7,6 +7,9 @@ set(GEN_OVL "${ROOT}/build/gen_ovl")
 if(NOT EXISTS "${GEN}/pes2011_funcs.c" OR NOT EXISTS "${GEN_OVL}/overlays_registry.c")
     message(FATAL_ERROR "falta el código recompilado: tools/gen.sh")
 endif()
+# Las mismas opciones que el port de PES 6 para el código recompilado: -O2, y -fwrapv y
+# -fno-strict-aliasing para que el compilador no explote un UB que en MIPS no existe.
+add_compile_options(-w -O2 -foptimize-sibling-calls -fwrapv -fno-strict-aliasing)
 add_subdirectory("${ROOT}/third_party/psprecomp" psprecomp EXCLUDE_FROM_ALL)
 file(GLOB OVL CONFIGURE_DEPENDS "${GEN_OVL}/ovl_*_funcs_part*.c")
 set(GLUE "${ANDROID_NDK}/sources/android/native_app_glue")
@@ -19,7 +22,6 @@ add_library(pes2011 SHARED main.c ${GLUE}/android_native_app_glue.c
     ${ROOT}/runtime/desktop/overlays.c
     ${GEN}/pes2011_funcs.c ${GEN}/pes2011_imports.c ${GEN_OVL}/overlays_registry.c ${OVL})
 target_include_directories(pes2011 PRIVATE ${ROOT}/runtime/common ${ROOT}/runtime/desktop ${GEN} ${GEN_OVL} ${GLUE})
-target_compile_options(pes2011 PRIVATE -O1 -w)
 set_target_properties(pes2011 PROPERTIES CXX_STANDARD 17)
 # El EBOOT.elf que sale de la ISO de ULUS10553 (tamaño y FNV-1a 64): debe ser el que se recompiló.
 set_source_files_properties(${ROOT}/runtime/common/iso_eboot.c PROPERTIES COMPILE_DEFINITIONS

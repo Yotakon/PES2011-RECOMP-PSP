@@ -1,9 +1,8 @@
 name: APK Android
 
-# Compila la app (Vulkan) desde este repo. Los datos para recompilar se bajan del repo privado PES-PSP
-# con el secreto PRIVATE_REPO_TOKEN. El APK no lleva archivos del juego (la app saca el EBOOT de la ISO
-# del jugador). Si la prueba en emulador pasa, el APK se publica en la release
-# "v0.N-alfa" de este repo; registros y capturas van a la release "registros".
+# Compila la app arm64 (Vulkan) y la publica en la release "v0.N-alfa". Los datos para recompilar se
+# bajan del repo privado PES-PSP con el secreto PRIVATE_REPO_TOKEN. El APK no lleva archivos del juego.
+# La prueba en emulador va aparte (emulador.yml) y no retrasa la publicación.
 on:
   workflow_dispatch:
   push:
@@ -30,6 +29,7 @@ jobs:
         run: '[ -n "$T" ] || { echo "::error::falta el secreto PRIVATE_REPO_TOKEN en este repo"; exit 1; }'
 
       - uses: actions/checkout@v4
+
       - uses: actions/checkout@v4
         with:
           repository: Yotakon/PES-PSP
@@ -76,8 +76,8 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
-          key: ccache-pes2011-
-          restore-keys: ccache-pes2011-
+          key: ccache-pes2011-arm64-v8a-
+          restore-keys: ccache-pes2011-arm64-v8a-
 
       - name: Recompilar a C
         run: |
@@ -89,15 +89,14 @@ jobs:
         with:
           path: |
             build/ffmpeg-arm64-v8a
-            build/ffmpeg-x86_64
-          key: ffmpeg-${{ hashFiles('tools/android_ffmpeg.sh') }}
+          key: ffmpeg-arm64-v8a-${{ hashFiles('tools/android_ffmpeg.sh') }}
 
       - name: FFmpeg (videos)
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           mkdir -p build/prueba
-          for abi in arm64-v8a x86_64; do
+          for abi in arm64-v8a; do
             ABI=$abi tools/android_ffmpeg.sh > build/prueba/ffmpeg-$abi.log 2>&1 || { tail -40 build/prueba/ffmpeg-$abi.log; exit 1; }
           done
 
@@ -111,32 +110,11 @@ jobs:
           set -o pipefail
           JOBS=$(nproc) ABI=arm64-v8a tools/android_build.sh 2>&1 | tee build/prueba/build-arm64-v8a.log
 
-      - name: APK x86_64 (para el emulador)
-        env:
-          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-          CMAKE_C_COMPILER_LAUNCHER: ccache
-          KEYSTORE: ${{ github.workspace }}/build/firma/firma/pes2011-release.jks
-        run: |
-          rm -rf build/android/arm64-v8a/CMakeFiles
-          set -o pipefail
-          JOBS=$(nproc) ABI=x86_64 tools/android_build.sh 2>&1 | tee build/prueba/build-x86_64.log
-
       - uses: actions/cache/save@v4
         if: always()
         with:
           path: ~/.ccache
-          key: ccache-pes2011-${{ github.run_id }}
-
-      - name: Probar en emulador
-        timeout-minutes: 30
-        env:
-          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          gh release download 2011 --pattern ULUS10553.iso --dir "$RUNNER_TEMP" -R $DATOS
-          mkdir -p build/prueba
-          bash tools/ci/emulador.sh build/android/PES2011-Recomp-x86_64.apk "$RUNNER_TEMP/ULUS10553.iso" "$PWD/build/prueba"
+          key: ccache-pes2011-arm64-v8a-${{ github.run_id }}
 
       - name: Publicar APK (release de este repo)
         env:
@@ -153,9 +131,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p build/prueba
-          echo "${{ job.status }} ${GITHUB_SHA::7} run ${{ github.run_id }}" > build/prueba/estado.txt
+          echo "${{ job.status }} ${GITHUB_SHA::7} run ${{ github.run_id }}" > build/prueba/estado-apk.txt
+          mv build/prueba/gen.log build/prueba/gen-apk.log 2>/dev/null || true
           gh release view registros >/dev/null 2>&1 ||
-            gh release create registros --prerelease --latest=false --target "$GITHUB_SHA" --title "Registros de la última compilación" --notes "Capturas y registros de la prueba automática. No es una versión del juego."
+            gh release create registros --prerelease --latest=false --target "$GITHUB_SHA" --title "Registros de la última compilación" --notes "Capturas y registros de la prueba automática. No es una versión del juego." || true
           # De uno en uno: un archivo que falle no debe dejar sin subir los demás.
           find build/prueba -type f -size +0 | sort | while read -r f; do
             gh release upload registros "$f" --clobber || echo "::warning::no se subió $f"
