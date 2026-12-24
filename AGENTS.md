@@ -3,6 +3,10 @@
 ## Objetivo
 Mejorar, depurar y avanzar la recompilación estática de Pro Evolution Soccer 6 (PSP / MIPS Allegrex) manteniendo el código limpio, compilable y sin regresiones en lo ya funcional.
 
+## Reglas generales
+- Todos los procesos se realizarán sin aproximaciones, sin heurísticas ni invenciones.
+- Responder siempre de forma concisa y directo al grano: máximo 3 viñetas cortas cuando aplique, sin introducciones, saludos innecesarios ni conclusiones; priorizar datos o pasos concretos sin relleno.
+
 ## Flujo de análisis y código (MIPS -> C/C++)
 1. **Antes de editar, ubica con precisión:** Usa `grep` o `glob` para localizar la dirección de memoria (`0x08...`), función recompilada o syscall `sce*` antes de leer archivos extensos.
 2. **Fidelidad al binario PSP:**
