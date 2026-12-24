@@ -108,9 +108,7 @@ public final class LauncherActivity extends Activity {
             paint.setColor(0xFFFFFFFF);
             c.drawBitmap(back, null, new android.graphics.RectF(0, 0, W, H), paint);
 
-            /* barra de ayuda: se tapa el texto de la guía y se escribe el de la casilla */
-            paint.setColor(0xFF0C1222);
-            c.drawRect(105, 855, 1215, 904, paint);
+            /* barra de ayuda: el texto de la casilla */
             paint.setColor(0xFFE7E7E7);
             paint.setTypeface(Typeface.DEFAULT);
             paint.setTextSize(30);
