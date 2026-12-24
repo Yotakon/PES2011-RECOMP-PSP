@@ -60,7 +60,9 @@ jobs:
           restore-keys: ccache-pes2011-
 
       - name: Recompilar a C
-        run: tools/gen.sh build/datos/ULUS10553_EBOOT.BIN build/datos/OVER.cpk > /tmp/gen.log 2>&1 || { tail -40 /tmp/gen.log; exit 1; }
+        run: |
+          mkdir -p build/prueba
+          tools/gen.sh build/datos/ULUS10553_EBOOT.BIN build/datos/OVER.cpk > build/prueba/gen.log 2>&1 || { tail -40 build/prueba/gen.log; exit 1; }
 
       - name: APK arm64-v8a
         env:
@@ -68,7 +70,8 @@ jobs:
           CMAKE_C_COMPILER_LAUNCHER: ccache
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34" "build-tools;34.0.0" >/dev/null
-          JOBS=$(nproc) ABI=arm64-v8a tools/android_build.sh build/datos/ULUS10553_EBOOT.BIN
+          set -o pipefail
+          JOBS=$(nproc) ABI=arm64-v8a tools/android_build.sh build/datos/ULUS10553_EBOOT.BIN 2>&1 | tee build/prueba/build-arm64-v8a.log
 
       - name: Subir APK (release privada)
         env:
@@ -85,7 +88,8 @@ jobs:
           CMAKE_C_COMPILER_LAUNCHER: ccache
         run: |
           rm -rf build/android/arm64-v8a
-          JOBS=$(nproc) ABI=x86_64 tools/android_build.sh build/datos/ULUS10553_EBOOT.BIN
+          set -o pipefail
+          JOBS=$(nproc) ABI=x86_64 tools/android_build.sh build/datos/ULUS10553_EBOOT.BIN 2>&1 | tee build/prueba/build-x86_64.log
 
       - uses: actions/cache/save@v4
         if: always()
@@ -104,9 +108,14 @@ jobs:
           mkdir -p build/prueba
           bash tools/ci/emulador.sh build/android/PES2011-Recomp-x86_64.apk "$RUNNER_TEMP/ULUS10553.iso" "$PWD/build/prueba"
 
-      - name: Subir resultados de la prueba (release privada)
+      - name: Subir resultados (release privada)
         if: always()
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
-          [ -d build/prueba ] && gh release upload $REL build/prueba/*.png build/prueba/*.txt build/prueba/*.log --clobber -R $DATOS || true
+          mkdir -p build/prueba
+          echo "${{ job.status }} ${GITHUB_SHA::7} run ${{ github.run_id }}" > build/prueba/estado.txt
+          gh release view $REL -R $DATOS >/dev/null 2>&1 ||
+            gh release create $REL -R $DATOS --prerelease --latest=false \
+              --title "PES 2011 Android (desarrollo)" --notes "APK de prueba para uso propio. No distribuir."
+          find build/prueba -type f -print0 | xargs -0 -r sh -c 'gh release upload "$REL" "$@" --clobber -R "$DATOS"' sh
