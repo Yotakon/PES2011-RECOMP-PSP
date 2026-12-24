@@ -1,0 +1,31 @@
+#!/bin/bash
+# emulador.sh APK ISO SALIDA: arranca un AVD (Vulkan por SwiftShader), instala, captura y pulsa X.
+set -euxo pipefail
+APK=$1 ISO=$2 OUT=$3 PKG=com.yotakon.pes2011recomp
+SDK=$ANDROID_HOME
+export ANDROID_AVD_HOME=$RUNNER_TEMP/avd
+mkdir -p "$ANDROID_AVD_HOME"
+IMG="system-images;android-30;google_apis;x86_64"
+yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$IMG" >/dev/null || true
+echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n t -k "$IMG" --force
+printf 'disk.dataPartition.size=8G\nhw.ramSize=4096\nhw.lcd.width=1280\nhw.lcd.height=720\nhw.lcd.density=240\n' >> "$ANDROID_AVD_HOME/t.avd/config.ini"
+"$SDK/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$OUT/emulator.log" 2>&1 &
+ADB=$SDK/platform-tools/adb
+trap '"$ADB" logcat -d 2>/dev/null | grep -E "pes2011|ge_vk|DEBUG|AndroidRuntime" | tail -150 > "$OUT/logcat.txt" || true; "$ADB" emu kill || true' EXIT
+"$ADB" wait-for-device
+timeout 600 bash -c "until [ \"\$($ADB shell getprop sys.boot_completed | tr -d '\r')\" = 1 ]; do sleep 5; done"
+"$ADB" shell settings put secure immersive_mode_confirmations confirmed
+"$ADB" install -r "$APK"
+"$ADB" shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
+"$ADB" shell mkdir -p /sdcard/PES2011Recomp
+"$ADB" push "$ISO" /sdcard/PES2011Recomp/PES2011.iso
+"$ADB" shell am start -n $PKG/android.app.NativeActivity
+shot() { "$ADB" exec-out screencap -p > "$OUT/$1.png"; }
+sleep 60; shot 1-arranque
+# X táctil: x = ancho - 52k, y = 234k, con k = alto/272 (pantalla 1280x720)
+"$ADB" shell input swipe 1142 619 1142 619 600
+sleep 20; shot 2-tras-x
+"$ADB" shell input swipe 1142 619 1142 619 600
+sleep 40; shot 3-mas-tarde
+"$ADB" pull /sdcard/PES2011Recomp/log.txt "$OUT/log-juego.log" || true
+"$ADB" shell pidof $PKG > "$OUT/vivo.txt" || echo muerto > "$OUT/vivo.txt"

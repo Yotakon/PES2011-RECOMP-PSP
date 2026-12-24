@@ -1,0 +1,112 @@
+name: APK Android
+
+# Compila la app (Vulkan) desde este repo. Los datos del juego se bajan del repo privado PES-PSP con
+# el secreto PRIVATE_REPO_TOKEN (Contents: lectura y escritura sobre Yotakon/PES-PSP). El APK lleva el
+# EBOOT y código recompilado del juego, así que NO se publica aquí: se sube a la release privada
+# "pes2011-android-dev" de PES-PSP, junto con las capturas de la prueba en emulador.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/apk.yml', 'runtime/**', 'tools/**', 'third_party/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      DATOS: Yotakon/PES-PSP
+      REL: pes2011-android-dev
+    steps:
+      - name: Comprobar secreto
+        env:
+          T: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: '[ -n "$T" ] || { echo "::error::falta el secreto PRIVATE_REPO_TOKEN en este repo"; exit 1; }'
+
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Yotakon/PES-PSP
+          ref: PES2011PSP
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: build/datos
+          sparse-checkout: |
+            ULUS10553_EBOOT.BIN
+            OVER.cpk
+          sparse-checkout-cone-mode: false
+
+      - name: Herramientas
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build clang zlib1g-dev ccache
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with: { ndk-version: r27c, add-to-path: false }
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: ccache-pes2011-
+          restore-keys: ccache-pes2011-
+
+      - name: Recompilar a C
+        run: tools/gen.sh build/datos/ULUS10553_EBOOT.BIN build/datos/OVER.cpk > /tmp/gen.log 2>&1 || { tail -40 /tmp/gen.log; exit 1; }
+
+      - name: APK arm64-v8a
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          JOBS=$(nproc) ABI=arm64-v8a tools/android_build.sh build/datos/ULUS10553_EBOOT.BIN
+
+      - name: Subir APK (release privada)
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          gh release view $REL -R $DATOS >/dev/null 2>&1 ||
+            gh release create $REL -R $DATOS --prerelease --latest=false \
+              --title "PES 2011 Android (desarrollo)" --notes "APK de prueba para uso propio. No distribuir."
+          gh release upload $REL build/android/PES2011-Recomp-arm64-v8a.apk --clobber -R $DATOS
+
+      - name: APK x86_64 (para el emulador)
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+        run: |
+          rm -rf build/android/arm64-v8a
+          JOBS=$(nproc) ABI=x86_64 tools/android_build.sh build/datos/ULUS10553_EBOOT.BIN
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ~/.ccache
+          key: ccache-pes2011-${{ github.run_id }}
+
+      - name: Probar en emulador
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          gh release download 2011 --pattern ULUS10553.iso --dir "$RUNNER_TEMP" -R $DATOS
+          mkdir -p build/prueba
+          bash tools/ci/emulador.sh build/android/PES2011-Recomp-x86_64.apk "$RUNNER_TEMP/ULUS10553.iso" "$PWD/build/prueba"
+
+      - name: Subir resultados de la prueba (release privada)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          [ -d build/prueba ] && gh release upload $REL build/prueba/*.png build/prueba/*.txt build/prueba/*.log --clobber -R $DATOS || true

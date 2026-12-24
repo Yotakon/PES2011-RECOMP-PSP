@@ -23,7 +23,7 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - `runtime/android/`: NativeActivity con GE en Vulkan (`runtime/common/ge_vk.c`, de PES6-RECOMP-PSP),
   botones táctiles y mando. ISO en `/sdcard/PES2011Recomp/PES2011.iso`; el EBOOT va dentro del APK,
   así que **el APK no se distribuye**.
-- Se compila con `tools/gen.sh` y `tools/android_build.sh` (CI en el repo privado PES-PSP).
+- Se compila con `tools/gen.sh` y `tools/android_build.sh` (`.github/workflows/apk.yml`; necesita el secreto `PRIVATE_REPO_TOKEN`).
   Sin probar todavía en un dispositivo real.
 
 ## Pendiente
