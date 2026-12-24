@@ -16,7 +16,7 @@
 #define BTN_CROSS  0x4000u
 #define BTN_SQUARE 0x8000u
 
-/* the panel, in units from its top left; same gold/black look as the pre-game menu */
+/* the panel, in units from its top left; colores de PES 2011 */
 #define PW 360.0f
 #define PH 226.0f
 #define ROW_Y 28.0f
@@ -156,14 +156,15 @@ int pes6_savemenu_tap(pes6_savemenu *m, float x, float y, int w, int h) {
     return SM_OPEN;
 }
 
-/* The pre-game menu's palette and lettering: Montserrat (ui_font.h) through ov_ui_text, which
- * also knows the button icons (codes 1..8: square, triangle, circle, cross, arrows). */
-static const float GOLD_HI[3]  = { 0.980f, 0.902f, 0.157f };
-static const float GOLD_LO[3]  = { 0.745f, 0.588f, 0.078f };
-static const float GOLD_TXT[3] = { 0.941f, 0.843f, 0.196f };
-static const float GOLD_INK[3] = { 0.000f, 0.000f, 0.000f };
-static const float CREAM[3]    = { 0.980f, 0.941f, 0.745f };
-static const float DIM[3]      = { 0.470f, 0.420f, 0.180f };
+/* Colores de PES 2011, leídos de su pantalla de idioma (captura del renderizador): selección =
+ * marco verde sobre fila oscura y letra blanca. Letra Montserrat (ui_font.h). */
+#define RGB(r, g, b) { (r) / 255.0f, (g) / 255.0f, (b) / 255.0f }
+static const float GREEN[3] = RGB(24, 198, 74);
+static const float PANEL[3] = RGB(33, 33, 33);
+static const float ROW[3]   = RGB(24, 24, 24);
+static const float EDGE[3]  = RGB(16, 16, 16);
+static const float WHITE[3] = RGB(231, 231, 231);
+static const float DIM[3]   = RGB(156, 156, 156);
 
 static void box(const ml_dev_ui *ui, float x, float y, float w, float h, const float *c, float a) {
     ui->rect(x, y, w, h, c[0], c[1], c[2], a);
@@ -175,18 +176,11 @@ static void frame(const ml_dev_ui *ui, float x, float y, float w, float h, float
     box(ui, x + w - t, y, t, h, c, a);
 }
 
-/* The main menu's selection pill (gold_bar in launcher.c): gold when focused, black with a
- * gold edge otherwise. */
+/* Fila o botón: con el foco, el marco verde del juego. */
 static void pill(const ml_dev_ui *ui, float x, float y, float w, float h, float u, int focus) {
-    if (focus) {
-        box(ui, x - 2 * u, y - 2 * u, w + 4 * u, h + 4 * u, GOLD_HI, 0.28f);      /* soft glow */
-        box(ui, x, y, w, h, GOLD_LO, 1.0f);
-        box(ui, x, y, w, h * 0.58f, GOLD_HI, 1.0f);                               /* lit top half */
-        frame(ui, x, y, w, h, 1.0f * u, (const float[]){ 1.0f, 0.961f, 0.588f }, 0.90f);
-    } else {
-        box(ui, x, y, w, h, (const float[]){ 0.031f, 0.031f, 0.020f }, 0.78f);
-        frame(ui, x, y, w, h, 1.0f * u, GOLD_LO, 0.55f);
-    }
+    box(ui, x, y, w, h, ROW, 1.0f);
+    if (focus) frame(ui, x, y, w, h, 3.0f * u, GREEN, 1.0f);
+    else       frame(ui, x, y, w, h, 1.0f * u, EDGE, 1.0f);
 }
 
 static const float *a_icon(const ml_dev_ui *ui, const char *s, float x, float y, float cap, const float *c, float a) {
@@ -216,7 +210,7 @@ static void button(const ml_dev_ui *ui, const float *X, float x0, float y0, floa
                    const char *label, int focus, int on) {
     const float x = x0 + X[i] * u, y = y0 + BT_Y * u, w = BT_W * u, h = BT_H * u;
     pill(ui, x, y, w, h, u, focus);
-    const float *ink = focus ? GOLD_INK : on ? GOLD_TXT : DIM;
+    const float *ink = focus || on ? WHITE : DIM;
     const float cap = 10.0f * u;
     centred(ui, x + w * 0.5f, y + (h - cap) * 0.5f, cap, label, ink, on || focus ? 1.0f : 0.45f);
 }
@@ -226,8 +220,8 @@ static void hints(const ml_dev_ui *ui, float W, float H, float u, const char *a,
     const float cap = 7.0f * u, gap = 22.0f * u, right = W - 24.0f * u, top = H - 21.0f * u;
     const float wa = a ? text_w(ui, a, cap) : 0, wb = b ? text_w(ui, b, cap) : 0;
     float x = right - wa - wb - (a && b ? gap : 0);
-    if (a) { a_icon(ui, a, x, top, cap, GOLD_TXT, 1.0f); x += wa + gap; }
-    if (b) a_icon(ui, b, x, top, cap, GOLD_TXT, 1.0f);
+    if (a) { a_icon(ui, a, x, top, cap, WHITE, 1.0f); x += wa + gap; }
+    if (b) a_icon(ui, b, x, top, cap, WHITE, 1.0f);
 }
 
 void pes6_savemenu_draw(const pes6_savemenu *m, const ml_dev_ui *ui) {
@@ -238,17 +232,17 @@ void pes6_savemenu_draw(const pes6_savemenu *m, const ml_dev_ui *ui) {
     const float title_cap = 12.0f * u, label_cap = 10.0f * u, date_cap = 7.0f * u, help_cap = 7.0f * u;
 
     ui->rect(0, 0, W, H, 0, 0, 0, 0.60f);                /* the game behind, held and dimmed */
-    box(ui, x - u, y - u, (PW + 2) * u, (PH + 2) * u, (const float[]){ 0.42f, 0.35f, 0.07f }, 0.90f);
-    box(ui, x, y, PW * u, PH * u, (const float[]){ 0.035f, 0.032f, 0.020f }, 0.98f);
-    box(ui, x, y, PW * u, 1.2f * u, GOLD_LO, 0.9f);
+    box(ui, x - u, y - u, (PW + 2) * u, (PH + 2) * u, EDGE, 1.0f);
+    box(ui, x, y, PW * u, PH * u, PANEL, 0.98f);
+    box(ui, x, y, PW * u, 1.2f * u, GREEN, 1.0f);
 
     const char *title = m->kind == SM_LOAD ? L("LOAD GAME", "CARGAR PARTIDA") :
                         m->kind == SM_SAVE ? L("SAVE GAME", "GUARDAR PARTIDA") : L("DELETE SAVE", "BORRAR PARTIDA");
-    text_cut(ui, x + 12 * u, y + 6 * u, title_cap, title, (PW - 24) * u, CREAM, 1.0f);
+    text_cut(ui, x + 12 * u, y + 6 * u, title_cap, title, (PW - 24) * u, WHITE, 1.0f);
 
     if (!m->rows) {
         centred(ui, x + PW * 0.5f * u, y + 108 * u, help_cap,
-                L("NO SAVED GAMES", "NO HAY PARTIDAS"), GOLD_TXT, 0.9f);
+                L("NO SAVED GAMES", "NO HAY PARTIDAS"), WHITE, 0.9f);
     }
     const int start = first_row(m);
     for (int line = 0; line < VIS && start + line < m->rows; line++) {
@@ -257,14 +251,14 @@ void pes6_savemenu_draw(const pes6_savemenu *m, const ml_dev_ui *ui) {
         const float ry = y + (ROW_Y + line * ROW_H) * u;
         const int lit = i == m->sel;
         pill(ui, x + 6 * u, ry, (PW - 12) * u, (ROW_H - 1.0f) * u, u, lit);
-        const float *ink = lit ? GOLD_INK : CREAM;
+        const float *ink = WHITE;
         const float ty = ry + (ROW_H - 1.0f - label_cap) * 0.5f - 0.2f * u;
         char text[64];
         snprintf(text, sizeof text, "%d", m->row[i] + 1);
-        a_icon(ui, text, x + 12 * u, ty, label_cap, lit ? GOLD_INK : GOLD_TXT, 1.0f);
+        a_icon(ui, text, x + 12 * u, ty, label_cap, WHITE, 1.0f);
         if (!s->used) {
             text_cut(ui, x + 36 * u, ty, label_cap, L("NEW SAVE", "NUEVA PARTIDA"), (PW - 48) * u,
-                     lit ? GOLD_INK : GOLD_TXT, 1.0f);
+                     WHITE, 1.0f);
             continue;
         }
         char title_s[48];
@@ -279,13 +273,13 @@ void pes6_savemenu_draw(const pes6_savemenu *m, const ml_dev_ui *ui) {
         text_cut(ui, x + 36 * u, ty, label_cap, title_s, (PW - 48) * u - dw - 10 * u, ink, 1.0f);
         if (date[0])
             a_icon(ui, date, x + (PW - 12) * u - dw, ry + (ROW_H - 1.0f - date_cap) * 0.5f + 0.4f * u,
-                   date_cap, lit ? GOLD_INK : GOLD_TXT, lit ? 0.9f : 0.78f);
+                   date_cap, WHITE, lit ? 0.9f : 0.78f);
     }
 
     if (m->confirm) {
         const char *msg = m->confirm == 1 ? L("OVERWRITE THIS SAVE", "REEMPLAZAR ESTA PARTIDA") :
                                               L("DELETE THIS SAVE", "BORRAR ESTA PARTIDA");
-        centred(ui, x + PW * 0.5f * u, y + 180 * u, help_cap, msg, CREAM, 1.0f);
+        centred(ui, x + PW * 0.5f * u, y + 180 * u, help_cap, msg, WHITE, 1.0f);
         const char *no = "NO", *yes = L("YES", "SI");
         button(ui, BT_X, x, y, u, 0, no, m->yes == 0, 1);
         button(ui, BT_X, x, y, u, 2, yes, m->yes != 0, 1);
@@ -309,6 +303,6 @@ void pes6_savemenu_draw(const pes6_savemenu *m, const ml_dev_ui *ui) {
     centred(ui, x + PW * 0.5f * u, y + 180 * u, help_cap,
             m->kind == SM_LOAD ? L("Choose a saved game", "Elige una partida guardada") :
             m->kind == SM_SAVE ? L("Choose a slot or a new save", "Elige una ranura o una nueva partida") :
-                                 L("Choose a save to delete", "Elige una partida para borrar"), GOLD_TXT, 0.85f);
+                                 L("Choose a save to delete", "Elige una partida para borrar"), WHITE, 0.85f);
     hints(ui, W, H, u, L("\x05\x06 Select", "\x05\x06 Seleccionar"), L("\x04 Confirm", "\x04 Confirmar"));
 }
