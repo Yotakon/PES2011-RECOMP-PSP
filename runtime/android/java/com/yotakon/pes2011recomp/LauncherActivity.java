@@ -1,5 +1,5 @@
-/* Menú principal antes del juego, sobre la guía gráfica del autor (res/drawable-nodpi/launcher_bg.jpg):
- * las casillas van en la imagen; aquí solo el resalte (el verde del menú de partidas), la barra de
+/* Menú principal antes del juego, sobre el fondo del autor (res/drawable-nodpi/launcher_bg.jpg):
+ * el logo y las casillas (dos columnas a la izquierda) van en la imagen; aquí solo el resalte (el verde del menú de partidas), la barra de
  * ayuda y lo que hace cada casilla. Coordenadas: las de la imagen, 1672x941. */
 package com.yotakon.pes2011recomp;
 
@@ -22,12 +22,11 @@ import android.view.WindowManager;
 public final class LauncherActivity extends Activity {
     private static final int GREEN = 0xFF18C64A;
     private static final float W = 1672, H = 941;
-    /* esquinas de cada casilla: arriba izquierda, arriba derecha, abajo derecha, abajo izquierda */
+    /* casillas en dos columnas: {x, y} de la esquina superior izquierda; miden TW x TH */
+    private static final float TW = 386, TH = 136;
     private static final float[][] TILE = {
-        { 68, 321, 438, 321, 426, 555, 52, 555 },     { 475, 322, 826, 322, 822, 555, 458, 555 },
-        { 858, 322, 1215, 322, 1214, 555, 855, 555 }, { 1251, 322, 1612, 322, 1612, 555, 1248, 555 },
-        { 55, 583, 429, 583, 429, 806, 54, 806 },     { 463, 583, 826, 583, 827, 806, 461, 806 },
-        { 859, 583, 1219, 583, 1219, 806, 858, 806 }, { 1251, 583, 1619, 583, 1619, 806, 1251, 806 },
+        { 36, 252 }, { 436, 252 }, { 36, 402 }, { 436, 402 },
+        { 36, 552 }, { 436, 552 }, { 36, 702 }, { 436, 702 },
     };
     private static final int START = 0, INFO = 6, EXIT = 7;
     private static final String[] NAME_ES = { "Iniciar juego", "Ajustes del juego", "Controles", "Gráficos",
@@ -111,14 +110,12 @@ public final class LauncherActivity extends Activity {
             /* barra de ayuda: el texto de la casilla */
             paint.setColor(0xFFE7E7E7);
             paint.setTypeface(Typeface.DEFAULT);
-            paint.setTextSize(30);
-            c.drawText(help(), 126, 889, paint);
+            paint.setTextSize(27);
+            c.drawText(help(), 64, 900, paint);
 
             final float[] q = TILE[selected];
             final Path p = new Path();
-            p.moveTo(q[0], q[1]);
-            for (int i = 2; i < 8; i += 2) p.lineTo(q[i], q[i + 1]);
-            p.close();
+            p.addRoundRect(q[0], q[1], q[0] + TW, q[1] + TH, 14, 14, Path.Direction.CW);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeJoin(Paint.Join.ROUND);
             paint.setColor(0x5018C64A);
@@ -133,7 +130,7 @@ public final class LauncherActivity extends Activity {
             final float px = (x - left) / scale, py = (y - top) / scale;
             for (int i = 0; i < TILE.length; i++) {
                 final float[] q = TILE[i];
-                if (px >= Math.min(q[0], q[6]) && px <= Math.max(q[2], q[4]) && py >= q[1] && py <= q[5]) return i;
+                if (px >= q[0] && px <= q[0] + TW && py >= q[1] && py <= q[1] + TH) return i;
             }
             return -1;
         }
@@ -148,10 +145,10 @@ public final class LauncherActivity extends Activity {
 
         @Override public boolean onKeyDown(int code, KeyEvent e) {
             switch (code) {
-            case KeyEvent.KEYCODE_DPAD_LEFT:  selected = selected / 4 * 4 + (selected + 3) % 4; break;
-            case KeyEvent.KEYCODE_DPAD_RIGHT: selected = selected / 4 * 4 + (selected + 1) % 4; break;
-            case KeyEvent.KEYCODE_DPAD_UP:
-            case KeyEvent.KEYCODE_DPAD_DOWN:  selected = (selected + 4) % 8; break;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT: selected ^= 1; break;
+            case KeyEvent.KEYCODE_DPAD_UP:    selected = (selected + 6) % 8; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN:  selected = (selected + 2) % 8; break;
             case KeyEvent.KEYCODE_BUTTON_A:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_DPAD_CENTER:
