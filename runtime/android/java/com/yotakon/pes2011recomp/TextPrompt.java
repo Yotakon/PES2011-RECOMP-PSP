@@ -3,48 +3,120 @@
 package com.yotakon.pes2011recomp;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
+import android.app.Dialog;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 public final class TextPrompt {
     private static native void done(boolean ok, String text);
 
     private static boolean answered;
 
+    /* Colores del menú de partidas (savemenu.c). */
+    private static final int GREEN = 0xFF18C64A, PANEL = 0xFF212121, ROW = 0xFF181818, EDGE = 0xFF101010,
+                             WHITE = 0xFFE7E7E7, DIM = 0xFF9C9C9C;
+
+    /* Un panel arriba del todo, bajo: en horizontal el teclado del teléfono ocupa dos tercios de la
+     * pantalla y lo que se escribe tiene que quedar a la vista. */
     public static void show(final Activity activity, final String title, final String initial, final int max) {
         activity.runOnUiThread(() -> {
             answered = false;
+            final boolean es = "es".equals(java.util.Locale.getDefault().getLanguage());
+            final float dp = activity.getResources().getDisplayMetrics().density;
+            final Dialog dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen);
+
+            final TextView head = new TextView(activity);
+            head.setText(title.isEmpty() ? (es ? "Nombre" : "Name") : title);
+            head.setTextColor(WHITE);
+            head.setTextSize(15);
+            head.setSingleLine(true);
+            head.setTypeface(Typeface.DEFAULT_BOLD);
+
             final EditText field = new EditText(activity);
             field.setSingleLine(true);
             field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
             field.setFilters(filters(max));
-            field.setTextColor(0xFF000000);                /* some phones draw a white field: dark letters */
-            field.setBackgroundColor(0xFFFFFFFF);
+            field.setTextColor(WHITE);
+            field.setTextSize(18);
+            field.setHighlightColor(0x8018C64A);
+            field.setBackground(box(ROW, GREEN, 2 * dp, 4 * dp));
+            field.setPadding((int) (10 * dp), 0, (int) (10 * dp), 0);
             field.setText(initial);
             field.setSelectAllOnFocus(true);
 
-            final AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle(title.isEmpty() ? ("es".equals(java.util.Locale.getDefault().getLanguage()) ? "Nombre" : "Name") : title)
-                    .setView(field)
-                    .setPositiveButton(android.R.string.ok, (d, w) -> answer(true, field.getText().toString().trim(), initial))
-                    .setNegativeButton(android.R.string.cancel, (d, w) -> answer(false, initial, initial))
-                    .setOnCancelListener(d -> answer(false, initial, initial))
-                    .create();
+            final TextView cancel = button(activity, es ? "CANCELAR" : "CANCEL", EDGE, DIM, dp);
+            final TextView accept = button(activity, es ? "ACEPTAR" : "OK", GREEN, WHITE, dp);
+            cancel.setOnClickListener(v -> { answer(false, initial, initial); dialog.dismiss(); });
+            accept.setOnClickListener(v -> { answer(true, field.getText().toString().trim(), initial); dialog.dismiss(); });
             field.setOnEditorActionListener((v, id, ev) -> {
-                if (id != EditorInfo.IME_ACTION_DONE) return false;
-                dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+                final boolean enter = ev != null && ev.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                        && ev.getAction() == KeyEvent.ACTION_DOWN;
+                if (id != EditorInfo.IME_ACTION_DONE && !enter) return false;
+                accept.performClick();
                 return true;
             });
-            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            dialog.setOnCancelListener(d -> answer(false, initial, initial));
+
+            final LinearLayout row = new LinearLayout(activity);
+            row.addView(field, new LinearLayout.LayoutParams(0, (int) (44 * dp), 1));
+            for (TextView b : new TextView[] { cancel, accept }) {
+                final LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (108 * dp), (int) (44 * dp));
+                lp.leftMargin = (int) (8 * dp);
+                row.addView(b, lp);
+            }
+
+            final LinearLayout panel = new LinearLayout(activity);
+            panel.setOrientation(LinearLayout.VERTICAL);
+            panel.setBackground(box(PANEL, GREEN, 1.5f * dp, 6 * dp));
+            panel.setPadding((int) (12 * dp), (int) (6 * dp), (int) (12 * dp), (int) (10 * dp));
+            panel.addView(head);
+            final LinearLayout.LayoutParams below = new LinearLayout.LayoutParams(-1, -2);
+            below.topMargin = (int) (6 * dp);
+            panel.addView(row, below);
+
+            final FrameLayout root = new FrameLayout(activity);
+            root.setBackgroundColor(0x99000000);
+            final int width = Math.min((int) (640 * dp), activity.getResources().getDisplayMetrics().widthPixels);
+            final FrameLayout.LayoutParams top = new FrameLayout.LayoutParams(width, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            top.topMargin = (int) (8 * dp);
+            root.addView(panel, top);
+
+            dialog.setContentView(root);
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
             dialog.show();
             field.requestFocus();
         });
+    }
+
+    private static GradientDrawable box(int fill, int edge, float stroke, float radius) {
+        final GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setStroke(Math.round(stroke), edge);
+        d.setCornerRadius(radius);
+        return d;
+    }
+
+    private static TextView button(Activity activity, String label, int edge, int ink, float dp) {
+        final TextView b = new TextView(activity);
+        b.setText(label);
+        b.setTextColor(ink);
+        b.setTextSize(14);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(box(ROW, edge, 2 * dp, 4 * dp));
+        return b;
     }
 
     /* Latin-1 imprimible, hasta `max` caracteres. */
