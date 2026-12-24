@@ -66,6 +66,31 @@ void main() {
     c = mix(c, vec3(1.0), n); al = max(al, n * mix(0.26, 0.85, pressed));
     o = vec4(c, al); return; }
   vec2 p = uv; float aa = fwidth(uv.y) * 1.3;
+  if (shape <= 4 || (shape >= 23 && shape <= 28)) {   /* los botones de la PSP (runtime/android/main.c) */
+    float body = length(p) - 1.0, ink = 1e9, w = 0.06, edge = 0.07, fa = 0.65;
+    vec3 fill = vec3(0.055, 0.063, 0.078), mark = col;
+    if (shape >= 1 && shape <= 4) ink = gface(shape, p);
+    else if (shape == 23 || shape == 24) {     /* L y R: barra; asp = ancho / alto */
+      body = box(p, vec2(asp - 0.846, 0.154)) - 0.846; ink = gletter(shape - 23, p); edge = 0.09; w = 0.07; }
+    else if (shape == 25) {                    /* tecla de la cruceta, en punta hacia el centro; asp = dirección */
+      int dir = int(asp + 0.5); vec2 r = dir == 1 ? vec2(p.y, -p.x) : dir == 2 ? -p : dir == 3 ? vec2(-p.y, p.x) : p;
+      vec2 m = vec2(abs(r.x), r.y);
+      body = max(max(m.x - 0.686, abs(m.y) - 1.0),
+                 max(dot(m, vec2(0.640, 0.768)) - 0.768, dot(m, vec2(0.707, -0.707)) - 1.07));
+      ink = max(r.y + 0.143, dot(vec2(m.x, r.y + 0.657), vec2(0.832, -0.555))); w = 0.0; }
+    else if (shape == 26) { body = box(p, vec2(asp - 1.0, 0.0)) - 1.0; edge = 0.18; }   /* SELECT y START */
+    else if (shape == 27) { edge = 0.05; fa = 0.45; }                                   /* base del stick */
+    else {                                     /* mando del stick, con sus anillos */
+      float l = length(p); fill = vec3(0.17, 0.19, 0.22); fa = 0.85; mark = vec3(0.60, 0.62, 0.66);
+      ink = min(abs(l - 0.684), min(abs(l - 0.421), abs(l - 0.158))); w = 0.02; }
+    fill = mix(fill, vec3(0.094, 0.776, 0.290), pressed * 0.75);   /* el verde del menú */
+    float in1 = 1.0 - smoothstep(-aa, aa, body);
+    float rim = 1.0 - smoothstep(-aa, aa, abs(body + edge * 0.5) - edge * 0.5);
+    vec3 c = mix(fill, vec3(0.80, 0.82, 0.85), rim);
+    float al = mix(fa, 0.90, rim) * in1;
+    float m1 = (1.0 - smoothstep(w - aa, w + aa, ink)) * in1;
+    c = mix(c, mark, m1); al = max(al, m1);
+    o = vec4(c, al); return; }
   bool pill = shape == 7 || shape == 8 || shape == 18;
   vec2 q = vec2(p.x * asp, p.y);
   float body = pill ? box(q, vec2(asp - 1.0, 0.0)) - 1.0 : length(p) - 1.0;

@@ -79,8 +79,8 @@ public final class LauncherActivity extends Activity {
 
     private String help() {
         final String name = (es ? NAME_ES : NAME_EN)[selected];
-        if (selected == START) return es ? "Pulsa A o toca para iniciar el juego." : "Press A or tap to start the game.";
-        if (selected == INFO || selected == EXIT) return (es ? "Pulsa A o toca: " : "Press A or tap: ") + name + ".";
+        if (selected == START) return es ? "Pulsa \u2715 o toca para iniciar el juego." : "Press \u2715 or tap to start the game.";
+        if (selected == INFO || selected == EXIT) return (es ? "Pulsa \u2715 o toca: " : "Press \u2715 or tap: ") + name + ".";
         return name + (es ? ": todavía no disponible." : ": not available yet.");
     }
 

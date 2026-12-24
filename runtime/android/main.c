@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -58,34 +59,30 @@ static atomic_int g_tap, g_back;                  /* toque y botón Atrás, para
 static float g_tap_x, g_tap_y;
 static struct android_app *g_app;
 
-/* Botones táctiles en unidades PSP (alto 272); x < 0 cuenta desde la derecha.
- * shape y dir son los de shaders/ov.frag. */
-static const struct { int x, y, r; uint32_t bit; int shape, dir; } BTN[] = {
-    { 52, 170, 17, PSP_UP, 11, 0 },      { 52, 234, 17, PSP_DOWN, 11, 2 },
-    { 20, 202, 17, PSP_LEFT, 11, 3 },    { 84, 202, 17, PSP_RIGHT, 11, 1 },
-    { -52, 170, 17, PSP_TRIANGLE, 1, 0 }, { -52, 234, 17, PSP_CROSS, 3, 0 },
-    { -84, 202, 17, PSP_SQUARE, 4, 0 },   { -20, 202, 17, PSP_CIRCLE, 2, 0 },
-    { 30, 24, 18, PSP_L, 5, 1 },         { -30, 24, 18, PSP_R, 6, 1 },
-    { 30, 100, 12, PSP_SELECT, 7, 0 },   { -30, 100, 12, PSP_START, 8, 0 },
+/* Botones táctiles con la forma de los de la PSP, en unidades PSP (alto 272); x < 0 cuenta desde la
+ * derecha. hw x hh son los medios lados; shape es el de shaders/ov.frag; prm es la proporción hw/hh
+ * o, en la cruceta, la dirección. */
+static const struct { float x, y, hw, hh; uint32_t bit; int shape; float prm; } BTN[] = {
+    { 56, 86.5f, 17.5f, 17.5f, PSP_UP, 25, 0 },    { 56, 137.5f, 17.5f, 17.5f, PSP_DOWN, 25, 2 },
+    { 30.5f, 112, 17.5f, 17.5f, PSP_LEFT, 25, 3 }, { 81.5f, 112, 17.5f, 17.5f, PSP_RIGHT, 25, 1 },
+    { -58, 102, 18.5f, 18.5f, PSP_TRIANGLE, 1, 1 }, { -58, 174, 18.5f, 18.5f, PSP_CROSS, 3, 1 },
+    { -94, 138, 18.5f, 18.5f, PSP_SQUARE, 4, 1 },   { -22, 138, 18.5f, 18.5f, PSP_CIRCLE, 2, 1 },
+    { 45, 21, 37, 13, PSP_L, 23, 37.0f / 13.0f },   { -45, 21, 37, 13, PSP_R, 24, 37.0f / 13.0f },
+    { -80, 246, 19, 6, PSP_SELECT, 26, 19.0f / 6.0f }, { -32, 246, 19, 6, PSP_START, 26, 19.0f / 6.0f },
 };
 #define NBTN ((int)(sizeof BTN / sizeof BTN[0]))
 
+/* Stick analógico: base, radio del mando y el dedo que lo tiene (-1: ninguno). */
+#define NUB_X 56.0f
+#define NUB_Y 210.0f
+#define NUB_R 27.0f
+#define NUB_KNOB 19.0f
+static int32_t g_nub_id = -1;
+static float g_nub_x, g_nub_y;                    /* -1..1 */
+
 typedef struct { float x, y, u, v, r, g, b, shape, pressed, aspect; } ov_vert;
 
-static void draw_controls(void) {
-    static const float C[6][2] = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
-    static ov_vert v[NBTN * 6];
-    const float k = (float)g_h / 272.0f;
-    for (int i = 0; i < NBTN; i++) {
-        const float cx = BTN[i].x < 0 ? (float)g_w + BTN[i].x * k : BTN[i].x * k, cy = BTN[i].y * k;
-        const float r = BTN[i].r * k * 1.08f;
-        for (int j = 0; j < 6; j++)
-            v[i * 6 + j] = (ov_vert){ cx + C[j][0] * r, cy + C[j][1] * r, C[j][0] * 1.08f, C[j][1] * 1.08f,
-                                      1, 1, 1, (float)BTN[i].shape, (g_touch & BTN[i].bit) ? 1.0f : 0.0f,
-                                      (float)BTN[i].dir };
-    }
-    pes6_vk_overlay(v, NBTN * 6, g_w, g_h);
-}
+static void draw_controls(void);
 
 /* Aplica un cambio de ventana pedido por la interfaz. Con g_lock tomado. */
 static void apply_window(void) {
@@ -107,7 +104,11 @@ static int vk_start(void) {
     return 0;
 }
 
-static void update_pad(void) { psp_ctrl_set(g_touch | g_keys | g_hat | g_stick, g_ax, g_ay); }
+static void update_pad(void) {
+    const uint8_t x = g_nub_id >= 0 ? (uint8_t)(128 + (int)(g_nub_x * 127.0f)) : g_ax;
+    const uint8_t y = g_nub_id >= 0 ? (uint8_t)(128 + (int)(g_nub_y * 127.0f)) : g_ay;
+    psp_ctrl_set(g_touch | g_keys | g_hat | g_stick, x, y);
+}
 
 /* Se presenta una vez por fotograma entregado por el juego (cambio de framebuffer). */
 static uint64_t g_last_present, g_presents, g_present_usec;
@@ -224,6 +225,49 @@ static void ui_font(void) {
     pes6_vk_overlay_font(a, UI_W, UI_ATLAS_H);
     free(a);
     done = 1;
+}
+
+static void draw_controls(void) {
+    const float k = (float)g_h / 272.0f;
+    ui_font();
+    g_nui = 0;
+    for (int i = 0; i < NBTN + 2; i++) {
+        float x, y, hw, hh, prm;
+        int shape, pressed;
+        if (i < NBTN) {
+            x = BTN[i].x; y = BTN[i].y; hw = BTN[i].hw; hh = BTN[i].hh; prm = BTN[i].prm;
+            shape = BTN[i].shape;
+            pressed = (g_touch & BTN[i].bit) != 0;
+        } else {                                  /* 27: base del stick; 28: su mando */
+            const float move = i == NBTN ? 0.0f : NUB_R - NUB_KNOB;
+            x = NUB_X + (g_nub_id >= 0 ? g_nub_x * move : 0.0f);
+            y = NUB_Y + (g_nub_id >= 0 ? g_nub_y * move : 0.0f);
+            hw = hh = i == NBTN ? NUB_R : NUB_KNOB; prm = 1;
+            shape = i == NBTN ? 27 : 28;
+            pressed = g_nub_id >= 0;
+        }
+        const float cx = x < 0 ? (float)g_w + x * k : x * k, cy = y * k;
+        const float px = hw * k * 1.08f, py = hh * k * 1.08f, u = 1.08f * hw / hh, v = 1.08f;
+        ui_quad(cx - px, cy - py, 2 * px, 2 * py, -u, -v, u, v, 0.886f, 0.898f, 0.922f, (float)shape, prm);
+        for (int j = g_nui - 6; j < g_nui; j++) g_ui[j].pressed = pressed ? 1.0f : 0.0f;
+    }
+    for (int i = 0; i < NBTN; i++) {
+        if (BTN[i].shape != 26) continue;
+        const char *s = BTN[i].bit == PSP_SELECT ? "SELECT" : "START";
+        const float cap = 6.0f * k;
+        const float cx = (float)g_w + BTN[i].x * k;
+        ui_text(cx - 0.5f * ui_width(s, cap), 261.0f * k - 0.5f * cap, cap, s, 0.886f, 0.898f, 0.922f, 1.0f);
+    }
+    pes6_vk_overlay(g_ui, g_nui, g_w, g_h);
+}
+
+/* Dedo sobre el stick: su posición respecto al centro, recortada al círculo. */
+static void nub_move(float x, float y, float k) {
+    float dx = (x - NUB_X * k) / (NUB_R * k), dy = (y - NUB_Y * k) / (NUB_R * k);
+    const float l = sqrtf(dx * dx + dy * dy);
+    if (l > 1.0f) { dx /= l; dy /= l; }
+    g_nub_x = dx;
+    g_nub_y = dy;
 }
 
 static uint32_t buttons_now(void) { return g_touch | g_keys | g_hat | g_stick; }
@@ -563,17 +607,37 @@ static int32_t on_input(struct android_app *app, AInputEvent *ev) {
         g_tap_y = AMotionEvent_getY(ev, 0);
         atomic_store(&g_tap, 1);
     }
+    if (what == AMOTION_EVENT_ACTION_DOWN) g_nub_id = -1;
+    if ((what == AMOTION_EVENT_ACTION_DOWN || what == AMOTION_EVENT_ACTION_POINTER_DOWN) && g_nub_id < 0) {
+        const float dx = AMotionEvent_getX(ev, up) - NUB_X * k, dy = AMotionEvent_getY(ev, up) - NUB_Y * k;
+        const float r = NUB_R * k * 1.2f;
+        if (dx * dx + dy * dy <= r * r) g_nub_id = AMotionEvent_getPointerId(ev, up);
+    }
     g_touch = 0;
+    int nub_held = 0;
     for (size_t p = 0; p < AMotionEvent_getPointerCount(ev); p++) {
         if (what == AMOTION_EVENT_ACTION_CANCEL ||
             ((what == AMOTION_EVENT_ACTION_UP || what == AMOTION_EVENT_ACTION_POINTER_UP) && p == up)) continue;
         const float x = AMotionEvent_getX(ev, p), y = AMotionEvent_getY(ev, p);
+        if (AMotionEvent_getPointerId(ev, p) == g_nub_id) {
+            nub_move(x, y, k);
+            nub_held = 1;
+            continue;
+        }
         for (int i = 0; i < NBTN; i++) {
             const float cx = BTN[i].x < 0 ? (float)g_w + BTN[i].x * k : BTN[i].x * k;
-            const float dx = x - cx, dy = y - BTN[i].y * k, r = BTN[i].r * k * 1.3f;
-            if (dx * dx + dy * dy <= r * r) g_touch |= BTN[i].bit;
+            const float dx = fabsf(x - cx), dy = fabsf(y - BTN[i].y * k);
+            int hit;
+            if (BTN[i].hw > BTN[i].hh) {          /* barras y píldoras: rectángulo */
+                hit = dx <= BTN[i].hw * k * 1.15f && dy <= fmaxf(BTN[i].hh * 1.3f, 12.0f) * k;
+            } else {
+                const float r = BTN[i].hh * k * 1.3f;
+                hit = dx * dx + dy * dy <= r * r;
+            }
+            if (hit) g_touch |= BTN[i].bit;
         }
     }
+    if (!nub_held) g_nub_id = -1;
     update_pad();
     return 1;
 }
