@@ -162,6 +162,16 @@ static uint64_t g_audio_blocks;
 
 uint64_t psp_audio_blocks(void) { return g_audio_blocks; }
 
+/* sceAudioOutput2* (PES2011): one dedicated channel, paced like the others. */
+static uint32_t g_output2_samples;
+static void hle_Output2Reserve(void) { g_output2_samples = psp_arg(0); psp_ret(SCE_KERNEL_ERROR_OK); }
+static void hle_Output2Release(void) { g_output2_samples = 0; psp_ret(SCE_KERNEL_ERROR_OK); }
+static void hle_Output2Blocking(void) {
+    g_audio_blocks++;
+    psp_thread_sleep_usec((uint64_t)g_output2_samples * 1000000ull / 44100ull);
+    psp_ret(g_output2_samples);
+}
+
 static void hle_ChReserve(void) {
     /* (channel, samplecount, format) -- channel -1 means "any". */
     int32_t ch = (int32_t)psp_arg(0);
@@ -668,6 +678,14 @@ static void hle_GetSystemTime(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
+/* The 64-bit and low-word forms of the same clock (PES2011). */
+static void hle_GetSystemTimeWide(void) {
+    uint64_t t = psp_time_usec();
+    psp_cpu.r[PSP_REG_V1] = (uint32_t)(t >> 32);
+    psp_ret((uint32_t)t);
+}
+static void hle_GetSystemTimeLow(void) { psp_ret((uint32_t)psp_time_usec()); }
+
 /* sceKernelSysClock2USec(SceKernelSysClock *clk, u32 *sec, u32 *usec). */
 static void hle_SysClock2USec(void) {
     uint32_t p = psp_arg(0), ps = psp_arg(1), pu = psp_arg(2);
@@ -714,6 +732,11 @@ static void hle_KernelMemset(void) {
 static void hle_scePowerRegisterCallback(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
 
 void psp_misc_register(void) {
+    psp_hle_register(0x01562BA3, "sceAudio", "sceAudioOutput2Reserve", hle_Output2Reserve);
+    psp_hle_register(0x43196845, "sceAudio", "sceAudioOutput2Release", hle_Output2Release);
+    psp_hle_register(0x2D53F36E, "sceAudio", "sceAudioOutput2OutputBlocking", hle_Output2Blocking);
+    psp_hle_register(0x82BC5777, "ThreadManForUser", "sceKernelGetSystemTimeWide", hle_GetSystemTimeWide);
+    psp_hle_register(0x369ED59D, "ThreadManForUser", "sceKernelGetSystemTimeLow", hle_GetSystemTimeLow);
     psp_hle_register(0xA14F40B2, "sceSuspendForUser", "sceKernelVolatileMemTryLock", hle_VolatileMemLock);
     psp_hle_register(0x1839852A, "Kernel_Library", "sceKernelMemcpy", hle_KernelMemcpy);
     psp_hle_register(0xA089ECA4, "Kernel_Library", "sceKernelMemset", hle_KernelMemset);

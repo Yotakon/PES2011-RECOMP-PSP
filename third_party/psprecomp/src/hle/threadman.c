@@ -726,7 +726,7 @@ static void hle_WaitSema(void) {
 #define MAX_MUTEXES 256
 #define MUTEX_RECURSIVE 0x200u
 
-typedef struct { uint32_t uid, attr, owner, workarea; int32_t level; int used; } psp_mutex;
+typedef struct { uint32_t uid, attr, owner; int32_t level; int used; } psp_mutex;
 static psp_mutex g_mutex[MAX_MUTEXES];
 
 static void mutex_unverified(const char *what, uint32_t a) {
@@ -758,13 +758,6 @@ static psp_mutex *find_mutex(uint32_t uid) {
     return NULL;
 }
 
-/* lwmutex workarea: lockLevel, lockThread, attr, numWaitThreads, uid, pad[3] */
-static void mutex_sync(const psp_mutex *m) {
-    if (!m->workarea) return;
-    psp_write32(m->workarea + 0, (uint32_t)m->level);
-    psp_write32(m->workarea + 4, m->level ? m->owner : 0);
-}
-
 static void mutex_lock(psp_mutex *m, int32_t count, uint32_t timeout_ptr) {
     if (!g_current) mutex_unverified("lock without thread", m->uid);
     if (count <= 0 || (count > 1 && !(m->attr & MUTEX_RECURSIVE))) mutex_unverified("lock count", (uint32_t)count);
@@ -780,7 +773,6 @@ static void mutex_lock(psp_mutex *m, int32_t count, uint32_t timeout_ptr) {
     }
     m->owner = g_current->uid;
     m->level += count;
-    mutex_sync(m);
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
@@ -788,7 +780,6 @@ static void mutex_unlock(psp_mutex *m, int32_t count) {
     if (!g_current || m->owner != g_current->uid || count <= 0 || m->level < count)
         mutex_unverified("unlock", m->uid);
     m->level -= count;
-    mutex_sync(m);
     if (!m->level) { m->owner = 0; wake_waiters(m->uid, WAIT_MUTEX); }
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
@@ -811,28 +802,61 @@ static void hle_UnlockMutex(void) { mutex_unlock(find_mutex(psp_arg(0)), (int32_
 static void hle_CreateLwMutex(void) {    /* workarea, name, attr, count, option */
     uint32_t wa = psp_arg(0);
     psp_mutex *m = new_mutex(psp_arg(2), (int32_t)psp_arg(3));
-    m->workarea = wa;
     for (int i = 0; i < 32; i += 4) psp_write32(wa + i, 0);
+    psp_write32(wa, (uint32_t)m->level);
+    psp_write32(wa + 4, m->level ? m->owner : 0);
     psp_write32(wa + 8, m->attr);
     psp_write32(wa + 16, m->uid);
-    mutex_sync(m);
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
-static psp_mutex *lw(uint32_t wa) { return find_mutex(psp_read32(wa + 16)); }
+/* A lightweight mutex lives in its guest workarea: lock and unlock act on those
+ * words and only uid == -1 (deleted) is rejected, so a zeroed workarea that was
+ * never created can be locked (the PES 2011 boot does, before creating it). */
+static void lw_check(uint32_t wa, int32_t count) {
+    if (!g_current) mutex_unverified("lwmutex without thread", wa);
+    if (psp_read32(wa + 16) == 0xFFFFFFFFu) mutex_unverified("deleted lwmutex", wa);
+    if (count <= 0 || (count > 1 && !(psp_read32(wa + 8) & MUTEX_RECURSIVE)))
+        mutex_unverified("lwmutex count", (uint32_t)count);
+}
 static void hle_DeleteLwMutex(void) {
     uint32_t wa = psp_arg(0);
-    psp_mutex *m = lw(wa);
+    psp_mutex *m = find_mutex(psp_read32(wa + 16));
     for (int i = 0; i < MAX_THREADS; i++)
-        if (g_thread[i].used && g_thread[i].wait_kind == WAIT_MUTEX && g_thread[i].wait_id == m->uid)
-            mutex_unverified("delete with waiters", m->uid);
+        if (g_thread[i].used && g_thread[i].wait_kind == WAIT_MUTEX && g_thread[i].wait_id == wa)
+            mutex_unverified("delete with waiters", wa);
     m->used = 0;
     psp_write32(wa + 0, 0);
     psp_write32(wa + 4, 0xFFFFFFFFu);
     psp_write32(wa + 16, 0xFFFFFFFFu);
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
-static void hle_LockLwMutex(void)   { mutex_lock(lw(psp_arg(0)), (int32_t)psp_arg(1), psp_arg(2)); }
-static void hle_UnlockLwMutex(void) { mutex_unlock(lw(psp_arg(0)), (int32_t)psp_arg(1)); }
+static void hle_LockLwMutex(void) {
+    uint32_t wa = psp_arg(0), timeout_ptr = psp_arg(2);
+    int32_t count = (int32_t)psp_arg(1);
+    lw_check(wa, count);
+    while (psp_read32(wa) && psp_read32(wa + 4) != g_current->uid) {
+        if (timeout_ptr) mutex_unverified("contended lwmutex with timeout", wa);
+        g_current->wait_kind = WAIT_MUTEX;
+        g_current->wait_id = wa;
+        g_current->state = TH_BLOCKED;
+        yield_to_base();
+        lw_check(wa, count);
+    }
+    if (psp_read32(wa) && !(psp_read32(wa + 8) & MUTEX_RECURSIVE)) mutex_unverified("recursive lwmutex lock", wa);
+    psp_write32(wa, psp_read32(wa) + (uint32_t)count);
+    psp_write32(wa + 4, g_current->uid);
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
+static void hle_UnlockLwMutex(void) {
+    uint32_t wa = psp_arg(0);
+    int32_t count = (int32_t)psp_arg(1);
+    lw_check(wa, count);
+    int32_t level = (int32_t)psp_read32(wa);
+    if (psp_read32(wa + 4) != g_current->uid || level < count) mutex_unverified("lwmutex unlock", wa);
+    psp_write32(wa, (uint32_t)(level - count));
+    if (level == count) { psp_write32(wa + 4, 0); wake_waiters(wa, WAIT_MUTEX); }
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
 
 /* ---- event flags --------------------------------------------------------- */
 
@@ -1084,7 +1108,10 @@ static void hle_ReferEventFlagStatus(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
+static void hle_WaitEventFlagCB(void) { psp_callbacks_run(); hle_WaitEventFlag(); }
+
 void psp_threadman_register(void) {
+    psp_hle_register(0x328C546A, "ThreadManForUser", "sceKernelWaitEventFlagCB", hle_WaitEventFlagCB);
     psp_hle_register(0xB7D098C6, "ThreadManForUser", "sceKernelCreateMutex", hle_CreateMutex);
     psp_hle_register(0xF8170FBE, "ThreadManForUser", "sceKernelDeleteMutex", hle_DeleteMutex);
     psp_hle_register(0x5BF4DD27, "ThreadManForUser", "sceKernelLockMutexCB", hle_LockMutexCB);

@@ -7,3 +7,6 @@
 /build/
 *.o
 *.log
+__pycache__/
+*.ppm
+*.png

@@ -2,13 +2,13 @@
 
 Recompilación estática de Pro Evolution Soccer 2011 (PSP, ULUS10553) a código nativo.
 
-**Estado: arranque inicial en escritorio (Linux). No muestra imagen ni es jugable.**
+**Estado: en escritorio (Linux) llega a la selección de idioma. Todavía no es jugable.**
 
 ```sh
-tools/build.sh ULUS10553_EBOOT.BIN ULUS10553.iso
+tools/build.sh ULUS10553_EBOOT.BIN ULUS10553.iso OVER.cpk
 ```
 
-El EBOOT debe estar descifrado. El repositorio no contiene datos del juego.
+El EBOOT debe estar descifrado y `OVER.cpk` es el de la ISO. El repositorio no contiene datos del juego.
 Detalle y pendientes en [`docs/estado.md`](docs/estado.md).
 
 ## Licencia

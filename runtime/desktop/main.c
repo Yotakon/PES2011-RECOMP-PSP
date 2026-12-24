@@ -9,6 +9,8 @@
 #include <string.h>
 #include <unistd.h>
 #include "pes2011_funcs.h"
+#include "overlays.h"
+#include "ge.h"
 
 #define ENTRY 0x08A37EF8u   /* allegrexrecomp info */
 #define GP    0x08B099E0u
@@ -45,6 +47,12 @@ static void on_end(int sig) {
     psp_trace_dump();
     psp_threadman_dump(stderr);
     psp_hle_dump_recent(stderr);
+    fprintf(stderr, "vblanks=%llu flips=%llu io_bytes=%llu fb=0x%08X\n",
+            (unsigned long long)psp_display_vblanks(), (unsigned long long)psp_display_flips(),
+            (unsigned long long)psp_io_bytes_read(), psp_display_framebuffer());
+    pes6_ge_report(stderr);
+    fprintf(stderr, "capture=%d\n", pes6_ge_capture("run/fb.ppm", psp_display_framebuffer(),
+            psp_display_stride(), psp_display_format()));
     _exit(sig == SIGALRM ? 0 : 1);
 }
 
@@ -52,6 +60,8 @@ int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: %s EBOOT.elf [seconds]\n", argv[0]); return 2; }
     if (psp_mem_init() || load_elf(argv[1])) { fprintf(stderr, "load failed\n"); return 1; }
     psp_hle_init();
+    pes6_overlays_init();
+    pes6_ge_init();
     psp_io_set_root("run");
     psp_sysmem_set_range((module_end + 0xFFu) & ~0xFFu, 0);
     psp_cpu_reset();

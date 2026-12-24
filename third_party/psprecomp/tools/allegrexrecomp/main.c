@@ -925,7 +925,7 @@ static int cmd_emit_ovl(const char *path, const char *base_s, const char *code_s
      * table. Seeding just those, rather than every such address, covers the
      * code without shattering functions that are already whole. */
     int ngap = 0, rc = 0;
-    for (int pass = 0; pass < 8; pass++) {
+    for (;;) {   /* until no gap is left: a pass limit freed the analysis while still adding */
         memset(&an, 0, sizeof an);
         an.code = b.data;
         an.base = base;
