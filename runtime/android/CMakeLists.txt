@@ -16,6 +16,7 @@ set(GLUE "${ANDROID_NDK}/sources/android/native_app_glue")
 add_library(pes2011 SHARED main.c ${GLUE}/android_native_app_glue.c
     ${ROOT}/runtime/common/boot.c ${ROOT}/runtime/common/ge.c ${ROOT}/runtime/common/inner.c
     ${ROOT}/runtime/common/png.c ${ROOT}/runtime/common/mpeg.c ${ROOT}/runtime/common/h264.c ${ROOT}/runtime/common/at3.c
+    ${ROOT}/runtime/common/audio.c ${ROOT}/runtime/common/atrac.c
     ${ROOT}/runtime/common/iso_eboot.c ${ROOT}/runtime/common/savemenu.c ${ROOT}/runtime/common/osk.c
     ${PD}/PrxDecrypter.cpp ${PD}/pspdecrypt_shim.cpp ${PD}/libkirk/kirk_engine.c ${PD}/libkirk/AES.c
     ${PD}/libkirk/SHA1.c ${PD}/libkirk/bn.c ${PD}/libkirk/ec.c
@@ -44,7 +45,7 @@ add_custom_command(OUTPUT "${SPV}/ge_vk_spv.h"
 add_custom_target(ge_shaders DEPENDS "${SPV}/ge_vk_spv.h")
 add_dependencies(pes2011 ge_shaders)
 target_include_directories(pes2011 PRIVATE "${SPV}")
-target_link_libraries(pes2011 PRIVATE psprecomp android log dl m z)
+target_link_libraries(pes2011 PRIVATE psprecomp android aaudio log dl m z)
 target_link_options(pes2011 PRIVATE -u ANativeActivity_onCreate -Wl,-Bsymbolic)
 
 # Videos: FFmpeg estático (tools/android_ffmpeg.sh). Es obligatorio: sin él salen en negro.

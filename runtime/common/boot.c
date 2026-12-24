@@ -1,4 +1,6 @@
 #include "boot.h"
+#include "atrac.h"
+#include "audio.h"
 #include <psprecomp/cpu.h>
 #include <psprecomp/dispatch.h>
 #include <psprecomp/hle.h>
@@ -41,6 +43,8 @@ int pes2011_boot(const unsigned char *elf, size_t size, const char *root) {
     uint32_t module_end = 0;
     if (psp_mem_init() || load_elf(elf, size, &module_end)) return -1;
     psp_hle_init();
+    pes6_audio_init();               /* canales de sonido con salida real (audio.c) */
+    pes6_atrac_init();               /* música ATRAC3plus */
     pes6_mpeg_init();
     pes6_osk_init();                 /* sustituye al teclado automático del toolkit */
     pes6_overlays_init();

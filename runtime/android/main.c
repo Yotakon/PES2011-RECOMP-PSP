@@ -1,5 +1,6 @@
 /* Host Android: NativeActivity sin Java. El juego corre en su propio hilo; cada vblank se presenta el
  * fotograma con Vulkan. Mando físico y botones táctiles. ISO en /sdcard/PES2011Recomp/. */
+#include <aaudio/AAudio.h>
 #include <android/input.h>
 #include <android/keycodes.h>
 #include <android/log.h>
@@ -15,6 +16,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "audio.h"
 #include "boot.h"
 #include <jni.h>
 #include <stdatomic.h>
@@ -155,7 +157,75 @@ static void wait_window(void) {
     pthread_mutex_unlock(&g_lock);
 }
 
+/* ---- salida de sonido (AAudio), como en PES6-RECOMP-PSP ------------------ */
+
+static AAudioStream *g_audio;
+static atomic_int g_audio_lost;          /* Android cerró la salida (auriculares): abrir otra */
+
+static aaudio_data_callback_result_t on_audio(AAudioStream *s, void *user, void *data, int32_t frames) {
+    (void)s; (void)user;
+    pes6_audio_pull((int16_t *)data, frames);
+    static int peak, count;                  /* cada 5 s, el pico: dice si sale sonido */
+    const int16_t *pcm = data;
+    for (int i = 0; i < frames * 2; i++) { const int v = pcm[i] < 0 ? -pcm[i] : pcm[i]; if (v > peak) peak = v; }
+    if ((count += frames) >= 44100 * 5) { LOG("[audio] pico %d de 32767", peak); peak = count = 0; }
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+
+static void on_audio_error(AAudioStream *s, void *user, aaudio_result_t error) {
+    (void)s; (void)user;
+    LOG("[audio] salida perdida: %s", AAudio_convertResultToText(error));
+    atomic_store(&g_audio_lost, 1);      /* no se puede cerrar desde aquí: lo hace audio_watch */
+}
+
+static void audio_start(void) {
+    AAudioStreamBuilder *b = NULL;
+    atomic_store(&g_audio_lost, 0);
+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) { atomic_store(&g_audio_lost, 1); return; }
+    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
+    AAudioStreamBuilder_setChannelCount(b, 2);
+    AAudioStreamBuilder_setSampleRate(b, 44100);
+    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setDataCallback(b, on_audio, NULL);
+    AAudioStreamBuilder_setErrorCallback(b, on_audio_error, NULL);
+    AAudioStream *stream = NULL;
+    aaudio_result_t r = AAudioStreamBuilder_openStream(b, &stream);
+    AAudioStreamBuilder_delete(b);
+    if (r == AAUDIO_OK) {
+        const int32_t burst = AAudioStream_getFramesPerBurst(stream);
+        if (burst > 0) AAudioStream_setBufferSizeInFrames(stream, burst * 4);
+        pes6_audio_flush();
+        r = AAudioStream_requestStart(stream);
+        if (r == AAUDIO_OK) {
+            g_audio = stream;
+            pes6_audio_set_sink(1);
+            LOG("[audio] salida abierta: %d Hz, ráfaga %d", AAudioStream_getSampleRate(stream), burst);
+            return;
+        }
+        AAudioStream_close(stream);
+    }
+    LOG("[audio] no se pudo abrir la salida: %s", AAudio_convertResultToText(r));
+    atomic_store(&g_audio_lost, 1);
+}
+
+static void audio_stop(void) {
+    pes6_audio_set_sink(0);
+    if (g_audio) { AAudioStream_requestStop(g_audio); AAudioStream_close(g_audio); g_audio = NULL; }
+}
+
+/* Abre la salida al arrancar y la reabre si se perdió (como mucho una vez por segundo). */
+static void audio_watch(void) {
+    static uint64_t last;
+    if (g_audio && !atomic_load(&g_audio_lost)) return;
+    const uint64_t now = host_usec();
+    if (last && now - last < 1000000u) return;
+    last = now;
+    audio_stop();
+    audio_start();
+}
+
 static void on_flip(void) {
+    audio_watch();
     wait_window();
     present();
 }
@@ -163,6 +233,7 @@ static void on_flip(void) {
 /* Sin fotogramas nuevos (pantalla fija) solo se refresca cada 0,1 s: presentar en cada espera de
  * vblank, con varios hilos esperando, deja al juego sin tiempo en una GPU lenta. */
 static void on_vblank(void) {
+    audio_watch();
     wait_window();
     if (host_usec() - g_last_present >= 100000) present();
 }
