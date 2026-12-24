@@ -1,8 +1,1 @@
-- Menú principal: adaptación a pantallas anchas y navegación táctil ajustada.
-- Actualizaciones: búsqueda, nota de cambios e instalación desde la propia app.
-- Audio: opciones de volumen y salida.
-- Gráficos: opciones de resolución y formato de imagen.
-- Controles: gestión de los botones táctiles.
-- Datos: carga de la copia del juego desde la app.
-- Información: datos del proyecto y créditos.
-- Diagnóstico: registro de fallos de audio.
+- Menú principal: descripción de categorías y botones en la barra inferior, selección animada como en el juego y sonidos de interfaz.

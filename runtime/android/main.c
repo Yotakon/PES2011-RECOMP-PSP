@@ -30,7 +30,7 @@
 #include "ui_layout.h"
 
 #define ROOT "/sdcard/PES2011Recomp"
-#define ISO  ROOT "/PES2011.iso"           /* la de siempre; "Administrar datos" puede elegir otra */
+#define ISO  ROOT "/PES2011.iso"           /* la de siempre; "Datos" puede elegir otra */
 static char g_iso[1024] = ISO;
 #define ELF  ROOT "/EBOOT.elf"            /* se saca de la ISO; el APK no lleva datos del juego */
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "pes2011", __VA_ARGS__)

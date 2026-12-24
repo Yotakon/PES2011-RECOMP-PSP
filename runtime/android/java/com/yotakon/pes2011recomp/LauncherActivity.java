@@ -19,7 +19,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
@@ -54,10 +53,18 @@ public final class LauncherActivity extends Activity {
     };
     private static final int START = 0, SETTINGS = 1, CONTROLS = 2, GRAPHICS = 3, DATA = 5, INFO = 6, EXIT = 7, UPDATER = 8;            /* 8: botón de actualización, abajo a la derecha */
     private static final String[] NAME_ES = { "Iniciar juego", "Audio", "Controles", "Gráficos",
-                                              "Mods", "Administrar datos", "Información", "Salir" };
+                                              "Mods", "Datos", "Información", "Salir" };
     private static final String[] NAME_EN = { "Start game", "Audio", "Controls", "Graphics",
-                                              "Mods", "Manage data", "Information", "Exit" };
+                                              "Mods", "Data", "Information", "Exit" };
 
+    private static final String[] DESC_ES = { "Juega PES 2011", "Volumen, estéreo o mono", "Mando y botones táctiles",
+            "Resolución y formato", "Parches y uniformes (todavía no disponible)", "ISO y partidas",
+            "Versión y créditos", "Cerrar la app" };
+    private static final String[] DESC_EN = { "Play PES 2011", "Volume, stereo or mono", "Gamepad and touch buttons",
+            "Resolution and aspect ratio", "Patches and kits (not available yet)", "ISO and saves",
+            "Version and credits", "Close the app" };
+
+    private final UiSound sound = new UiSound();   /* mover, aceptar y atrás, los del juego */
     private int selected = START;
     private boolean es;
     private MenuView view;
@@ -299,7 +306,16 @@ public final class LauncherActivity extends Activity {
         view.invalidate();
     }
 
-    private void back() { open(screen == Screen.FILES ? Screen.DATA : Screen.MENU); }
+    private void back() {
+        sound.play(UiSound.BACK, volume);
+        open(screen == Screen.FILES ? Screen.DATA : Screen.MENU);
+    }
+
+    /* una opción de panel: "Volver" suena como atrás (lo pone back()), el resto como aceptar */
+    private void press(Item it) {
+        if (!it.label.equals(t("VOLVER", "BACK"))) sound.play(UiSound.OK, volume);
+        it.action.run();
+    }
 
     /* dir == null: las raíces, memoria interna y tarjetas. */
     private void list(File dir) {
@@ -337,6 +353,7 @@ public final class LauncherActivity extends Activity {
             isoNote = f.getName() + t(" no es PES 2011 (ULUS10553).", " is not PES 2011 (ULUS10553).");
         } else {
             iso = f.getAbsolutePath();
+                        sound.load(f);
             isoNote = t("ISO cargada. Ya puedes iniciar el juego.", "ISO loaded. You can start the game.");
             new File("/sdcard/PES2011Recomp/EBOOT.elf").delete();     /* se vuelve a sacar de la ISO elegida */
             saveChoices();
@@ -426,7 +443,7 @@ public final class LauncherActivity extends Activity {
         } else if (screen == Screen.DATA) {
             final boolean access = Environment.isExternalStorageManager();
             final boolean ok = access && isPes2011(new File(iso));
-            title(c, p, t("ADMINISTRAR DATOS", "MANAGE DATA"), t("La app no incluye el juego.", "The app does not include the game."));
+            title(c, p, t("DATOS", "DATA"), t("La app no incluye el juego.", "The app does not include the game."));
             line(c, p, t("Tu copia del juego", "Your copy of the game"), 258, 30, GREEN, true);
             line(c, p, ok ? iso : t("No hay ninguna ISO de PES 2011 cargada.", "No PES 2011 ISO loaded."), 306, 26, white, false);
             line(c, p, !access ? t("Android exige permitir el acceso a archivos antes de leer la ISO.",
@@ -464,13 +481,7 @@ public final class LauncherActivity extends Activity {
             p.setStyle(Paint.Style.FILL);
             p.setColor(it.chosen ? GREEN : 0xFF181818);
             c.drawRoundRect(r[0], r[1], r[2], r[3], 14, 14, p);
-            if (i == focus) {
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(5);
-                p.setColor(it.chosen ? 0xFFFFFFFF : GREEN);
-                c.drawRoundRect(r[0] - 5, r[1] - 5, r[2] + 5, r[3] + 5, 17, 17, p);
-                p.setStyle(Paint.Style.FILL);
-            }
+            if (i == focus) outline(c, p, r[0], r[1], r[2], r[3], it.chosen);
             p.setColor(it.chosen ? 0xFF101010 : 0xFFE7E7E7);
             p.setTypeface(Typeface.DEFAULT_BOLD);
             p.setTextSize(28);
@@ -525,8 +536,8 @@ public final class LauncherActivity extends Activity {
                       : "Unofficial static recompilation of Pro Evolution Soccer 2011 (PSP) for Android, on Vulkan.", 278, 26, white, false);
         line(c, p, es ? "Versión Alfa: la 1.0 será la primera con el juego original completo."
                       : "Alpha: 1.0 will be the first with the complete original game.", 318, 26, white, false);
-        line(c, p, es ? "Necesita tu propia copia (ULUS10553): se carga en Administrar datos."
-                      : "Needs your own copy (ULUS10553): load it in Manage data.", 358, 26, white, false);
+        line(c, p, es ? "Necesita tu propia copia (ULUS10553): se carga en Datos."
+                      : "Needs your own copy (ULUS10553): load it in Data.", 358, 26, white, false);
         line(c, p, es ? "Agradecimientos" : "Thanks", 424, 30, GREEN, true);
         line(c, p, es ? "sp00nznet, creador de psprecomp, la herramienta de recompilación que usamos (MIT)."
                       : "sp00nznet, author of psprecomp, the recompilation toolkit we use (MIT).", 470, 26, white, true);
@@ -602,6 +613,7 @@ public final class LauncherActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         view.invalidate();                        /* al volver de dar un permiso */
+        sound.load(new File(iso));
     }
 
     @Override public void onWindowFocusChanged(boolean focus) {
@@ -612,6 +624,7 @@ public final class LauncherActivity extends Activity {
     }
 
     private void activate(int item) {
+        sound.play(UiSound.OK, volume);
         if (item == START) {
             if (ready()) startActivity(new Intent(this, android.app.NativeActivity.class));
             else open(Screen.DATA);
@@ -634,13 +647,74 @@ public final class LauncherActivity extends Activity {
         /* las demás casillas todavía no hacen nada: la barra de ayuda lo dice */
     }
 
+    /* la línea de arriba de la barra: qué hace la casilla marcada */
     private String help() {
         if (selected == UPDATER)                       /* el resultado de la búsqueda se lee aquí */
-            return !status.isEmpty() ? status : es ? "Pulsa \u2715 o toca dos veces: buscar actualización." : "Press \u2715 or tap twice: check for updates.";
-        final String name = (es ? NAME_ES : NAME_EN)[selected];
-        if (selected == START) return es ? "Pulsa \u2715 o toca dos veces para jugar." : "Press \u2715 or tap twice to play.";
-        if (selected != 4) return (es ? "Pulsa \u2715 o toca dos veces: " : "Press \u2715 or tap twice: ") + name + ".";
-        return name + (es ? ": todavía no disponible." : ": not available yet.");
+            return !status.isEmpty() ? status : es ? "Buscar actualización" : "Check for updates";
+        return (es ? DESC_ES : DESC_EN)[selected];
+    }
+
+    /* Latido del contorno, medido en PES 2011 (pantalla de idioma) en PPSSPP y en una grabación del
+     * juego: ciclo de 50 cuadros a 59,94 Hz; el verde va de 231 a 135 y el contorno se abre hasta 3
+     * píxeles de PSP a lo ancho y 2 a lo alto; grosor 4. Se calcula como curva continua para que el
+     * movimiento no salte de píxel en píxel en pantallas de más resolución. */
+    private static final double PERIOD_NS = 50 * 1e9 / 59.94;
+    private static final float PSP = H / 272;       /* un píxel de PSP en este menú */
+
+    /* el contorno sobre el rectángulo dado; white: sobre una opción ya rellena de verde */
+    private static void outline(Canvas c, Paint p, float x0, float y0, float x1, float y1, boolean white) {
+        /* 0: cerrado y brillante; 1: abierto y oscuro */
+        final float k = (float) (0.5 - 0.5 * Math.cos(2 * Math.PI * (System.nanoTime() % (long) PERIOD_NS) / PERIOD_NS));
+        final float w = 4 * PSP, dx = 3 * k * PSP - w / 2, dy = 2 * k * PSP - w / 2;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(w);
+        p.setColor(white ? 0xFFFFFFFF : 0xFF000000 | 24 << 16 | (int) (231 - 96 * k) << 8 | (int) (82 - 28 * k));
+        c.drawRoundRect(x0 - dx, y0 - dy, x1 + dx, y1 + dy, 14, 14, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /* la línea de abajo de la barra: cada botón de PSP dibujado, con lo que hace */
+    private void drawButtons(Canvas c, Paint p, boolean back) {
+        final float y = 909;
+        float x = 70;
+        x = hint(c, p, x, y, 0, es ? "Seleccionar" : "Select");
+        if (back) x = hint(c, p, x, y, 1, es ? "Atrás" : "Back");
+        hint(c, p, x, y, 2, es ? "Mover" : "Move");
+    }
+
+    /* icono: 0 = cruz, 1 = triángulo, 2 = cruceta; devuelve dónde empieza el siguiente */
+    private float hint(Canvas c, Paint p, float x, float y, int icon, String label) {
+        if (icon < 2) {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFF202430);
+            c.drawCircle(x, y, 14, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2);
+            p.setColor(0xFF969CAA);
+            c.drawCircle(x, y, 14, p);
+            p.setStrokeWidth(3);
+            if (icon == 0) {
+                p.setColor(0xFF7CB2E8);
+                c.drawLine(x - 6, y - 6, x + 6, y + 6, p);
+                c.drawLine(x - 6, y + 6, x + 6, y - 6, p);
+            } else {
+                p.setColor(0xFF40E2A0);
+                c.drawLine(x, y - 8, x + 7.5f, y + 5, p);
+                c.drawLine(x + 7.5f, y + 5, x - 7.5f, y + 5, p);
+                c.drawLine(x - 7.5f, y + 5, x, y - 8, p);
+            }
+        } else {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFF969CAA);
+            c.drawRect(x - 5, y - 15, x + 5, y + 15, p);
+            c.drawRect(x - 15, y - 5, x + 15, y + 5, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFC4CAD6);
+        p.setTypeface(Typeface.DEFAULT);
+        p.setTextSize(22);
+        c.drawText(label, x + 22, y + 8, p);
+        return x + 22 + p.measureText(label) + 46;
     }
 
     private final class MenuView extends View {
@@ -674,29 +748,26 @@ public final class LauncherActivity extends Activity {
             paint.setColor(0xFFE7E7E7);
             paint.setTypeface(Typeface.DEFAULT);
             paint.setTextSize(27);
-            c.drawText(help(), 64, 900, paint);
+            final float wide = paint.measureText(help());
+            if (wide > 740) paint.setTextScaleX(740 / wide);
+            c.drawText(help(), 64, 878, paint);
+            paint.setTextScaleX(1);
+            drawButtons(c, paint, false);
 
             drawUpdate(c, paint);
             if (selected != UPDATER) {
-            final float[] q = TILE[selected];
-            final Path p = new Path();
-            p.addRoundRect(q[0], q[1], q[0] + TW, q[1] + TH, 14, 14, Path.Direction.CW);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setColor(0x5018C64A);
-            paint.setStrokeWidth(18);
-            c.drawPath(p, paint);
-            paint.setColor(GREEN);
-            paint.setStrokeWidth(7);
-            c.drawPath(p, paint);
+                final float[] q = TILE[selected];
+                outline(c, paint, q[0], q[1], q[0] + TW, q[1] + TH, false);
             }
             if (screen != Screen.MENU) {              /* panel centrado sobre el menú atenuado */
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(0xD0000000);
                 c.drawRect(0, 0, dw, H, paint);
+                drawButtons(c, paint, true);
                 c.translate((dw - W) / 2, 0);
                 drawPanel(c, paint);
             }
+            postInvalidateOnAnimation();              /* mantiene el latido */
         }
 
         private int tileAt(float x, float y) {
@@ -732,7 +803,7 @@ public final class LauncherActivity extends Activity {
                     selected = item;
                     invalidate();
                     if (armed == item) { armed = -1; activate(item); }
-                    else armed = item;
+                    else { armed = item; sound.play(UiSound.MOVE, volume); }
                 }
                 return true;
             }
@@ -755,8 +826,8 @@ public final class LauncherActivity extends Activity {
                 final Item it = items.get(hit);
                 focus = hit;
                 invalidate();
-                if (!it.twice || armed == hit) { armed = -1; it.action.run(); }
-                else armed = hit;
+                if (!it.twice || armed == hit) { armed = -1; press(it); }
+                else { armed = hit; sound.play(UiSound.MOVE, volume); }
             }
             return true;
         }
@@ -765,14 +836,21 @@ public final class LauncherActivity extends Activity {
             final boolean ok = code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_ENTER
                     || code == KeyEvent.KEYCODE_DPAD_CENTER;
             armed = -1;
+            final int before = screen == Screen.MENU ? selected : focus;
             if (screen != Screen.MENU) {
+                final boolean dpad = code >= KeyEvent.KEYCODE_DPAD_UP && code <= KeyEvent.KEYCODE_DPAD_RIGHT;
+                final int top = first;
                 if (code == KeyEvent.KEYCODE_DPAD_LEFT) move(-1, 0);
                 else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) move(1, 0);
                 else if (code == KeyEvent.KEYCODE_DPAD_UP) move(0, -1);
                 else if (code == KeyEvent.KEYCODE_DPAD_DOWN) move(0, 1);
-                else if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B) back();
-                else if (ok) { if (e.getRepeatCount() == 0 && !items.isEmpty()) items.get(focus).action.run(); }
+                else if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B
+                        || code == KeyEvent.KEYCODE_BUTTON_Y) back();       /* en PES se vuelve con triángulo */
+                else if (ok) {
+                    if (e.getRepeatCount() == 0 && !items.isEmpty()) press(items.get(focus));
+                }
                 else return super.onKeyDown(code, e);
+                if (dpad && (focus != before || first != top)) sound.play(UiSound.MOVE, volume);
                 invalidate();
                 return true;
             }
@@ -789,6 +867,7 @@ public final class LauncherActivity extends Activity {
                 return true;
             default: return super.onKeyDown(code, e);
             }
+            if (selected != before) sound.play(UiSound.MOVE, volume);
             invalidate();
             return true;
         }

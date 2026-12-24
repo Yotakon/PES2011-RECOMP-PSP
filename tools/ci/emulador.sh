@@ -30,7 +30,10 @@ timeout 600 bash -c "until [ \"\$($ADB shell getprop sys.boot_completed | tr -d 
 shot() { "$ADB" exec-out screencap -p > "$OUT/$1.png"; }
 sleep 20; shot 0-launcher
 "$ADB" shell input keyevent 66     # "Iniciar juego", la casilla marcada
-sleep 60; shot 1-arranque
+# La pantalla principal del juego pide X: se pulsa antes de la primera captura.
+sleep 30
+"$ADB" shell input swipe 1142 619 1142 619 600
+sleep 30; shot 1-arranque
 # X táctil: x = ancho - 52k, y = 234k, con k = alto/272 (pantalla 1280x720)
 "$ADB" shell input swipe 1142 619 1142 619 600
 sleep 20; shot 2-tras-x
