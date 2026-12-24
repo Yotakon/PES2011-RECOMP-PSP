@@ -553,7 +553,17 @@ static void hle_StartThread(void) {
      * runs under a cooperative scheduler. */
     t->arg_len = psp_arg(1);
     t->arg_ptr = psp_arg(2);
-    t->stack_top = (t->stack_base + t->stack_size - 64) & ~15u;
+    /* k0: the top 256 bytes of the stack are the thread's own block, as the firmware lays it out
+     * (PPSSPP, PSPThread::FillStack): zeroed, uid at 0xC0, stack base at 0xC8, -1 at 0xF8/0xFC. The
+     * game's C library reads its per-thread data through k0+4. */
+    const uint32_t k0 = t->stack_base + t->stack_size - 0x100;
+    for (uint32_t i = 0; i < 0x100; i += 4) psp_write32(k0 + i, 0);
+    psp_write32(k0 + 0xC0, t->uid);
+    psp_write32(k0 + 0xC8, t->stack_base);
+    psp_write32(k0 + 0xF8, 0xFFFFFFFFu);
+    psp_write32(k0 + 0xFC, 0xFFFFFFFFu);
+    psp_write32(t->stack_base, t->uid);
+    t->stack_top = (k0 - 64) & ~15u;
     if (t->arg_len && t->arg_ptr && t->arg_len < t->stack_size / 2) {
         uint32_t copy = (t->stack_top - t->arg_len) & ~15u;
         for (uint32_t i = 0; i < t->arg_len; i++)
@@ -562,6 +572,7 @@ static void hle_StartThread(void) {
         t->stack_top = copy - 16;
     }
     t->ctx = psp_cpu;                 /* inherit $gp etc. from the creator */
+    t->ctx.r[PSP_REG_K0] = k0;
     t->state = TH_DORMANT;
 
     if (!t->host_stack) t->host_stack = host_stack_alloc();
