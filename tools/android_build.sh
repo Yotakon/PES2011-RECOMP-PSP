@@ -21,7 +21,7 @@ rm -f "$OUT/res.zip"
 "$BT/aapt2" compile --dir runtime/android/res -o "$OUT/res.zip"
 "$BT/aapt2" link -o "$OUT/base.apk" -I "$JAR" "$OUT/res.zip" --manifest runtime/android/AndroidManifest.xml \
     --replace-version --version-code "${VNUM:-1}" --version-name "0.${VNUM:-1}-alfa"
-# El único Java (el diálogo del teclado): classes.dex en la raíz del APK.
+# El Java (menú principal y diálogo del teclado): classes.dex en la raíz del APK.
 rm -rf "$OUT/classes" "$OUT/dex"; mkdir -p "$OUT/classes" "$OUT/dex"
 javac --release 8 -cp "$JAR" -d "$OUT/classes" $(find runtime/android/java -name '*.java')
 "$BT/d8" --release --min-api 30 --lib "$JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')

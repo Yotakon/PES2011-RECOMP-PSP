@@ -20,8 +20,10 @@ timeout 600 bash -c "until [ \"\$($ADB shell getprop sys.boot_completed | tr -d 
 "$ADB" shell mkdir -p /sdcard/PES2011Recomp
 "$ADB" push "$ISO" /sdcard/PES2011Recomp/PES2011.iso
 "$ADB" shell touch /sdcard/PES2011Recomp/volcar_video
-"$ADB" shell am start -n $PKG/android.app.NativeActivity
+"$ADB" shell am start -n $PKG/.LauncherActivity
 shot() { "$ADB" exec-out screencap -p > "$OUT/$1.png"; }
+sleep 20; shot 0-launcher
+"$ADB" shell input keyevent 66     # "Iniciar juego", la casilla marcada
 sleep 60; shot 1-arranque
 # X táctil: x = ancho - 52k, y = 234k, con k = alto/272 (pantalla 1280x720)
 "$ADB" shell input swipe 1142 619 1142 619 600
