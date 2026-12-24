@@ -22,7 +22,9 @@ Mejorar, depurar y avanzar la recompilación estática de Pro Evolution Soccer 6
 
 ## Notas de versión y commits (regla de compilación)
 1. **Resultado final, no historial:** cada versión describe cómo queda respecto a la última publicada. Los pasos intermedios, revertidos o descartados no se mencionan.
-2. **Una línea por apartado** (Menú, Audio, Gráficos, Controles, Datos, Actualizaciones, Juego, Diagnóstico). Varios cambios sobre lo mismo se funden en una sola frase; ej.: "Posición del menú de sonido ajustada".
+2. **Una línea por apartado** (Menú, Audio, Gráficos, Controles, Datos, Actualizaciones, Juego, Diagnóstico). Varios cambios sobre lo mismo se funden en una sola frase.
+   - **Nombra la mecánica o el sistema ajustado, no el caso concreto.** Varios arreglos a la cara de un jugador de PES 21 → "Ajuste en la carga de modelos de PES 21", no "Se ajustó la cara de Ronaldinho".
+   - Toda versión publicada lleva su nota de cambios.
 3. **Antes de compilar**, reescribe `NOTAS.md` (no acumules versiones anteriores): `apk.yml` lo publica como notas de la release.
 4. **Un commit por entrega:** une los commits locales sin subir en uno, con el mismo criterio.
 5. No presentes como comprobado lo que no se haya probado.

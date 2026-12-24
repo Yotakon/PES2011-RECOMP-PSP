@@ -67,11 +67,12 @@ public final class LauncherActivity extends Activity {
             "https://api.github.com/repos/Yotakon/PES2011-RECOMP-PSP/releases?per_page=30";
     private static final float[] UPDATE = { -356, 852, -26, 916 };
     private boolean checking;
-    private enum Screen { MENU, SOUND, INFO, GRAPHICS, CONTROLS, DATA, FILES }
+    private enum Screen { MENU, UPDATE, SOUND, INFO, GRAPHICS, CONTROLS, DATA, FILES }
     private Screen screen = Screen.MENU;
     private int armed = -1;                       /* casilla ya tocada: el segundo toque entra */
     private float dw = W;                         /* ancho lógico de la pantalla */
     private String status = "", apkUrl, apkVersion;
+    private String notes = "";                    /* la nota de cambios de la versión nueva */
     private long apkSize;
     private int percent = -1;                     /* >= 0 mientras se descarga */
     private static final String INSTALLED = "com.yotakon.pes2011recomp.INSTALACION";
@@ -88,13 +89,13 @@ public final class LauncherActivity extends Activity {
     }
 
     private void update() {
-        if (apkUrl != null) { download(); return; }
+        if (apkUrl != null) { open(Screen.UPDATE); return; }   /* primero, qué cambia */
         if (checking) return;
         checking = true;
         status = es ? "Buscando..." : "Checking...";
         view.invalidate();
         new Thread(() -> {
-            String text, url = null, found = null;
+            String text, url = null, found = null, body_ = "";
             long size = 0;
             try {
                 final HttpURLConnection c = (HttpURLConnection) new URL(RELEASES).openConnection();
@@ -120,6 +121,7 @@ public final class LauncherActivity extends Activity {
                         best = n;
                         url = a.getString("browser_download_url");
                         size = a.getLong("size");
+                        body_ = r.optString("body", "");
                         found = r.getString("tag_name").substring(1);
                     }
                 }
@@ -130,7 +132,8 @@ public final class LauncherActivity extends Activity {
             }
             final String t = text, u = url, v = found;
             final long z = size;
-            runOnUiThread(() -> { status = t; apkUrl = u; apkVersion = v; apkSize = z; checking = false; view.invalidate(); });
+            final String changes = body_;
+            runOnUiThread(() -> { status = t; apkUrl = u; apkVersion = v; apkSize = z; notes = changes; checking = false; view.invalidate(); });
         }).start();
     }
 
@@ -364,7 +367,17 @@ public final class LauncherActivity extends Activity {
         c.drawRoundRect(236, 60, 1436, 881, 22, 22, p);
         p.setColor(GREEN);
         c.drawRect(286, 178, 1386, 182, p);
-        if (screen == Screen.SOUND) {
+        if (screen == Screen.UPDATE) {
+            title(c, p, t("VERSIÓN ", "VERSION ") + apkVersion, t("Cambios de esta versión", "Changes in this version"));
+            float y = 236;
+            for (String row : notes.split("\n")) {            /* las líneas "- Apartado: cambio" */
+                if (!row.startsWith("- ") || y > 690) continue;
+                line(c, p, "\u2022 " + row.substring(2).trim(), y, 28, white, false);
+                y += 46;
+            }
+            line(c, p, status, 736, 26, dim, false);
+            add(rect(286, 776, 320, 74), percent >= 0 ? percent + "%" : t("ACTUALIZAR", "UPDATE"), true, false, this::download);
+        } else if (screen == Screen.SOUND) {
             title(c, p, "AUDIO", later);
             line(c, p, t("Volumen general", "Master volume"), 258, 30, GREEN, true);
             for (int i = 0; i < 5; i++) {

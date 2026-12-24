@@ -1,8 +1,8 @@
-- Menú principal: adaptado a pantallas anchas, descripciones nuevas y doble toque para entrar.
-- Actualizaciones: botón propio que busca al abrir, brilla si hay versión nueva y la descarga e instala desde la app.
-- Audio: volumen general y salida estéreo o mono.
-- Gráficos: resolución Auto o 1x–4x, y formato original o pantalla completa.
-- Controles: botones táctiles ocultos al usar mando, siempre visibles o siempre ocultos.
-- Administrar datos: carga de la ISO con explorador propio; se pide al abrir si falta.
-- Información: pantalla propia con el proyecto y los créditos.
-- Diagnóstico: los cortes de audio quedan anotados en log.txt.
+- Menú principal: adaptación a pantallas anchas y navegación táctil ajustada.
+- Actualizaciones: búsqueda, nota de cambios e instalación desde la propia app.
+- Audio: opciones de volumen y salida.
+- Gráficos: opciones de resolución y formato de imagen.
+- Controles: gestión de los botones táctiles.
+- Datos: carga de la copia del juego desde la app.
+- Información: datos del proyecto y créditos.
+- Diagnóstico: registro de fallos de audio.
