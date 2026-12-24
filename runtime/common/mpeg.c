@@ -122,7 +122,7 @@ static void hle_QueryStreamOffset(void) {
     if (!frames) frames = 1;
     M.packets_per_frame_x16 = (uint32_t)((uint64_t)M.stream_packets * 16 / frames);
     if (!M.packets_per_frame_x16) M.packets_per_frame_x16 = 1;
-    fprintf(stderr, "[mpeg] PSMF: stream %u packets, %.2f s, %llu frames (video is not decoded yet)\n",
+    fprintf(stderr, "[mpeg] PSMF: stream %u packets, %.2f s, %llu frames\n",
             M.stream_packets, (double)(M.last_ts - M.first_ts) / 90000.0, (unsigned long long)frames);
     if (out) psp_write32(out, offset);
     psp_ret(0);

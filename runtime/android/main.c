@@ -16,6 +16,7 @@
 #include "boot.h"
 #include "ge.h"
 #include "iso_eboot.h"
+#include "mpeg.h"
 #include "no_iso.h"
 
 #define ROOT "/sdcard/PES2011Recomp"
@@ -125,6 +126,7 @@ static void *watchdog(void *arg) {
         psp_threadman_dump(stderr);
         psp_hle_dump_recent(stderr);
         pes6_ge_report(stderr);
+        pes6_mpeg_report(stderr);
     }
     return NULL;
 }
@@ -211,6 +213,7 @@ static void start(struct android_app *app) {
     }
     g_running = 1;
     setenv("PES6_DISC_ISO", ISO, 1);
+    if (!access(ROOT "/volcar_video", F_OK)) setenv("PES6_MPEG_DUMP", ROOT, 1);   /* prueba del CI */
     pthread_attr_t at;
     pthread_t th;
     pthread_attr_init(&at);

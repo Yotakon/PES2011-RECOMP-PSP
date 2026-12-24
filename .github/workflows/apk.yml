@@ -84,6 +84,23 @@ jobs:
           mkdir -p build/prueba
           tools/gen.sh build/datos/ULUS10553_EBOOT.BIN build/datos/OVER.cpk > build/prueba/gen.log 2>&1 || { tail -40 build/prueba/gen.log; exit 1; }
 
+      - name: Caché de FFmpeg
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/ffmpeg-arm64-v8a
+            build/ffmpeg-x86_64
+          key: ffmpeg-${{ hashFiles('tools/android_ffmpeg.sh') }}
+
+      - name: FFmpeg (videos)
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          mkdir -p build/prueba
+          for abi in arm64-v8a x86_64; do
+            ABI=$abi tools/android_ffmpeg.sh > build/prueba/ffmpeg-$abi.log 2>&1 || { tail -40 build/prueba/ffmpeg-$abi.log; exit 1; }
+          done
+
       - name: APK arm64-v8a
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}

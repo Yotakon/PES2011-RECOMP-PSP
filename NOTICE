@@ -8,6 +8,7 @@ archivos del juego: cada usuario usa su propia copia.
 
 Componentes de terceros:
 - psprecomp (third_party/psprecomp): MIT.
+- FFmpeg 7.1.1 (decodificadores de video y sonido): LGPL-2.1 o posterior, https://ffmpeg.org
 - pspdecrypt y libkirk (third_party/pspdecrypt): GPL-3.0.
 - Renderizador GE y base del host: PES6-RECOMP-PSP, derivado de PES6ANDROIDPORT: GPL-3.0.
 - android_native_app_glue (Android NDK): Apache-2.0.

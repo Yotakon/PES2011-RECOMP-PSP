@@ -19,6 +19,7 @@ timeout 600 bash -c "until [ \"\$($ADB shell getprop sys.boot_completed | tr -d 
 "$ADB" shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
 "$ADB" shell mkdir -p /sdcard/PES2011Recomp
 "$ADB" push "$ISO" /sdcard/PES2011Recomp/PES2011.iso
+"$ADB" shell touch /sdcard/PES2011Recomp/volcar_video
 "$ADB" shell am start -n $PKG/android.app.NativeActivity
 shot() { "$ADB" exec-out screencap -p > "$OUT/$1.png"; }
 sleep 60; shot 1-arranque
@@ -28,6 +29,10 @@ sleep 20; shot 2-tras-x
 "$ADB" shell input swipe 1142 619 1142 619 600
 sleep 40; shot 3-mas-tarde
 "$ADB" pull /sdcard/PES2011Recomp/log.txt "$OUT/log-juego.log" || true
+sleep 60   # margen para que los videos lleguen al fotograma volcado
+for f in $("$ADB" shell ls /sdcard/PES2011Recomp/ | tr -d '\r' | grep '^movie_' | head -3); do
+    "$ADB" pull "/sdcard/PES2011Recomp/$f" "$OUT/$f"
+done
 "$ADB" shell pidof $PKG > "$OUT/vivo.txt" || { echo muerto > "$OUT/vivo.txt"; exit 1; }
 grep -q ge_vk "$OUT/log-juego.log"
 # La pantalla del juego no puede estar en negro: se mira el centro, donde no hay botones táctiles.
@@ -41,4 +46,12 @@ for n in ("1-arranque", "2-tras-x", "3-mas-tarde"):
     if lit > 0.003:
         sys.exit(0)
 sys.exit("pantalla en negro: no se publica")
+PY
+# Los videos tienen que decodificarse: al menos un fotograma volcado que no sea negro.
+python3 - "$OUT" <<'PY'
+import glob, sys
+from PIL import Image
+fs = glob.glob(sys.argv[1] + "/movie_*.ppm")
+if not any(Image.open(f).convert("L").getextrema()[1] > 60 for f in fs):
+    sys.exit(f"sin fotograma de video decodificado ({len(fs)} volcados)")
 PY

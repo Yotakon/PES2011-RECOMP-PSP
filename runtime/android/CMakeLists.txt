@@ -12,7 +12,7 @@ file(GLOB OVL CONFIGURE_DEPENDS "${GEN_OVL}/ovl_*_funcs_part*.c")
 set(GLUE "${ANDROID_NDK}/sources/android/native_app_glue")
 add_library(pes2011 SHARED main.c ${GLUE}/android_native_app_glue.c
     ${ROOT}/runtime/common/boot.c ${ROOT}/runtime/common/ge.c ${ROOT}/runtime/common/inner.c
-    ${ROOT}/runtime/common/png.c ${ROOT}/runtime/common/mpeg.c ${ROOT}/runtime/common/h264.c
+    ${ROOT}/runtime/common/png.c ${ROOT}/runtime/common/mpeg.c ${ROOT}/runtime/common/h264.c ${ROOT}/runtime/common/at3.c
     ${ROOT}/runtime/common/iso_eboot.c
     ${PD}/PrxDecrypter.cpp ${PD}/pspdecrypt_shim.cpp ${PD}/libkirk/kirk_engine.c ${PD}/libkirk/AES.c
     ${PD}/libkirk/SHA1.c ${PD}/libkirk/bn.c ${PD}/libkirk/ec.c
@@ -44,3 +44,14 @@ add_dependencies(pes2011 ge_shaders)
 target_include_directories(pes2011 PRIVATE "${SPV}")
 target_link_libraries(pes2011 PRIVATE psprecomp android log dl m z)
 target_link_options(pes2011 PRIVATE -u ANativeActivity_onCreate -Wl,-Bsymbolic)
+
+# Videos: FFmpeg estático (tools/android_ffmpeg.sh). Es obligatorio: sin él salen en negro.
+set(FFMPEG "${ROOT}/build/ffmpeg-${ANDROID_ABI}")
+if(NOT EXISTS "${FFMPEG}/lib/libavcodec.a")
+    message(FATAL_ERROR "falta ${FFMPEG}: ejecuta tools/android_ffmpeg.sh")
+endif()
+target_include_directories(pes2011 PRIVATE "${FFMPEG}/include")
+target_compile_definitions(pes2011 PRIVATE PES6_HAVE_FFMPEG=1)
+target_link_libraries(pes2011 PRIVATE "${FFMPEG}/lib/libavcodec.a" "${FFMPEG}/lib/libswscale.a" "${FFMPEG}/lib/libavutil.a")
+# El ensamblador AArch64 de FFmpeg enlaza en una biblioteca compartida solo con símbolos locales.
+target_link_options(pes2011 PRIVATE -Wl,-Bsymbolic)
