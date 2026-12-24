@@ -190,6 +190,28 @@ static inline uint32_t texel_offset(const texture *t, int bx, int y, int rowbyte
     return (uint32_t)(((y >> 3) * (rowbytes >> 4) + (bx >> 4)) * 128 + ((y & 7) << 4) + (bx & 15));
 }
 
+/* DXT1 (GE texture format 8) as the PSP stores it, unlike the PC's S3TC: the four rows of 2-bit
+ * indices come first, then the two 565 colours, red in the high bits (PPSSPP, DXT1Block and
+ * TextureDecoder.cpp). Blocks are not swizzled; a row of them holds bufw / 4. */
+static inline uint32_t dxt1_texel(const texture *t, int x, int y) {
+    const uint8_t *b = t->data + (size_t)((y >> 2) * (t->bufw >> 2) + (x >> 2)) * 8;
+    const uint32_t i = (b[y & 3] >> ((x & 3) * 2)) & 3;
+    const uint32_t c1 = (uint32_t)b[4] | (uint32_t)b[5] << 8, c2 = (uint32_t)b[6] | (uint32_t)b[7] << 8;
+    const uint32_t r1 = (c1 >> 8) & 0xF8, g1 = (c1 >> 3) & 0xFC, b1 = (c1 << 3) & 0xF8;
+    const uint32_t r2 = (c2 >> 8) & 0xF8, g2 = (c2 >> 3) & 0xFC, b2 = (c2 << 3) & 0xF8;
+    uint32_t r, g, bl;
+    if (i == 0)      { r = r1; g = g1; bl = b1; }
+    else if (i == 1) { r = r2; g = g2; bl = b2; }
+    else if (c1 > c2) {
+        if (i == 2) { r = (2 * r1 + r2) / 3; g = (2 * g1 + g2) / 3; bl = (2 * b1 + b2) / 3; }
+        else        { r = (r1 + 2 * r2) / 3; g = (g1 + 2 * g2) / 3; bl = (b1 + 2 * b2) / 3; }
+    } else {
+        if (i == 3) return 0;
+        r = (r1 + r2) / 2; g = (g1 + g2) / 2; bl = (b1 + b2) / 2;
+    }
+    return 0xFF000000u | bl << 16 | g << 8 | r;
+}
+
 static inline uint32_t tex_fetch(const texture *t, int x, int y) {
     if (t->clamp_u) { if (x < 0) x = 0; else if (x >= t->w) x = t->w - 1; }
     else x &= t->w - 1;
@@ -224,8 +246,10 @@ static inline uint32_t tex_fetch(const texture *t, int x, int y) {
         memcpy(&v, t->data + texel_offset(t, x * 4, y, t->bufw * 4), 4);
         return clut_lookup(t, v);
     }
+    case 8:
+        return dxt1_texel(t, x, y);
     default:
-        return 0xFFFF00FFu;          /* DXTn: not decoded yet -- visibly magenta */
+        return 0xFFFF00FFu;          /* DXT3 / DXT5: not decoded yet -- visibly magenta */
     }
 }
 
@@ -411,7 +435,7 @@ static void tex_hash(texture *t) {
         }
         t->clut_hash = clut_hash * 31u + (uint32_t)(t->clut_fmt | t->clut_shift << 4 | t->clut_mask << 12 | t->clut_start << 20);
     }
-    const size_t bytes = (size_t)t->bufw * (size_t)t->h * (size_t)BITS[t->fmt & 7] / 8;
+    const size_t bytes = (size_t)t->bufw * (size_t)t->h * (size_t)(t->fmt == 8 ? 4 : BITS[t->fmt & 7]) / 8;
     uint64_t acc = 1469598103934665603ull;
     if (bytes >= 8)
         for (int i = 0; i < 48; i++) {
@@ -719,6 +743,13 @@ static int texture_setup_slow(texture *t, uint32_t addr) {
         if (t->bufw < 1) return 0;
     }
     static const int bytes_per_texel_x2[8] = { 4, 4, 4, 8, 1, 2, 4, 8 };
+    if (t->fmt == 8) {                          /* DXT1: 8 bytes per 4x4 block */
+        if (t->bufw < 4) t->bufw = 4;
+        t->data = (const uint8_t *)psp_mem_ptr(addr, (uint32_t)(t->bufw >> 2) * (uint32_t)((t->h + 3) >> 2) * 8);
+        t->swizzled = 0;
+        t->repl = NULL; t->hd = NULL; t->hashed = 0; t->name = 0; t->addr = addr;
+        return t->data != NULL;
+    }
     if (t->fmt > 7) return 0;
     /* A swizzled texture is at least one 16-byte block wide: a 16x16 4-bit one (the replay
      * banner's single digits) has 16-byte rows although its bufw says 8. With the 8, its rows
