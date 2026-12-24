@@ -156,4 +156,7 @@ jobs:
           echo "${{ job.status }} ${GITHUB_SHA::7} run ${{ github.run_id }}" > build/prueba/estado.txt
           gh release view registros >/dev/null 2>&1 ||
             gh release create registros --prerelease --latest=false --target "$GITHUB_SHA" --title "Registros de la última compilación" --notes "Capturas y registros de la prueba automática. No es una versión del juego."
-          find build/prueba -type f -print0 | xargs -0 -r sh -c 'gh release upload registros "$@" --clobber' sh
+          # De uno en uno: un archivo que falle no debe dejar sin subir los demás.
+          find build/prueba -type f -size +0 | sort | while read -r f; do
+            gh release upload registros "$f" --clobber || echo "::warning::no se subió $f"
+          done
