@@ -125,6 +125,7 @@ typedef struct {
     char     name[32];
     uint32_t entry;
     uint32_t priority;
+    uint32_t init_priority;
     uint32_t stack_size;     /* guest stack, bytes */
     uint32_t stack_base;     /* guest stack, low address */
     uint32_t stack_top;      /* initial $sp, below any copied argument block */
@@ -527,6 +528,7 @@ static void hle_CreateThread(void) {
     psp_str(psp_arg(0), t->name, sizeof t->name);
     t->entry      = psp_arg(1);
     t->priority   = psp_arg(2);
+    t->init_priority = t->priority;
     t->stack_size = psp_arg(3);
     t->attr       = psp_arg(4);
     if (t->stack_size < 0x1000) t->stack_size = 0x1000;
@@ -614,6 +616,35 @@ static void hle_DeleteThread(void) {
  * run, then continue. If none are runnable we resume immediately. */
 static void hle_DelayThread(void) {
     psp_thread_sleep_usec(psp_arg(0));
+    psp_ret(SCE_KERNEL_ERROR_OK);
+}
+
+/* SceKernelThreadInfo (pspthreadman.h): 104 bytes; se escriben los que quepan en info.size.
+ * Los contadores runClocks/*PreemptCount/releaseCount no se llevan: van a 0. */
+static void hle_ReferThreadStatus(void) {
+    psp_thread *t = psp_arg(0) ? find_thread(psp_arg(0)) : g_current;
+    const uint32_t out = psp_arg(1);
+    if (!t) { psp_ret(SCE_KERNEL_ERROR_ILLEGAL_THID); return; }
+    static const uint8_t wait_type[] = {
+        [WAIT_NONE] = 0, [WAIT_SLEEP] = 1, [WAIT_TIME] = 2, [WAIT_SEMA] = 3,
+        [WAIT_FLAG] = 4, [WAIT_THREAD] = 9, [WAIT_MUTEX] = 13 };
+    uint32_t w[26] = {104};
+    memcpy(&w[1], t->name, sizeof t->name);
+    w[9] = t->attr;
+    w[10] = t == g_current ? 1u : t->state == TH_READY ? 2u : t->state == TH_BLOCKED ? 4u : 16u;
+    w[11] = t->entry;
+    w[12] = t->stack_base;
+    w[13] = t->stack_size;
+    w[14] = t == g_current ? psp_cpu.r[28] : t->ctx.r[28];
+    w[15] = t->init_priority;
+    w[16] = t->priority;
+    w[17] = t->state == TH_BLOCKED ? wait_type[t->wait_kind] : 0;
+    w[18] = t->state == TH_BLOCKED ? t->wait_id : 0;
+    w[19] = (uint32_t)t->wakeups;
+    w[20] = t->exit_status;
+    uint32_t n = psp_read32(out);
+    if (n > sizeof w) n = sizeof w;
+    for (uint32_t i = 0; i < n; i++) psp_write8(out + i, ((const uint8_t *)w)[i]);
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
@@ -1135,6 +1166,7 @@ void psp_threadman_register(void) {
     psp_hle_register(0x9FA03CD3, "ThreadManForUser", "sceKernelDeleteThread",            hle_DeleteThread);
     psp_hle_register(0xCEADEB47, "ThreadManForUser", "sceKernelDelayThread",             hle_DelayThread);
     psp_hle_register(0x68DA9E36, "ThreadManForUser", "sceKernelDelayThreadCB",           hle_DelayThread);
+    psp_hle_register(0x17C1684E, "ThreadManForUser", "sceKernelReferThreadStatus",       hle_ReferThreadStatus);
     psp_hle_register(0x278C0DF5, "ThreadManForUser", "sceKernelWaitThreadEnd",           hle_WaitThreadEnd);
     psp_hle_register(0x293B45B8, "ThreadManForUser", "sceKernelGetThreadId",             hle_GetThreadId);
     psp_hle_register(0x9944F31F, "ThreadManForUser", "sceKernelSuspendThread",           hle_SuspendThread);

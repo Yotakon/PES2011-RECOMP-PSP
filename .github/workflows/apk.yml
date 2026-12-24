@@ -67,7 +67,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -qq
-          sudo apt-get install -y -qq cmake ninja-build clang zlib1g-dev ccache
+          sudo apt-get install -y -qq cmake ninja-build clang zlib1g-dev ccache python3-pil
 
       - uses: nttld/setup-ndk@v1
         id: ndk
@@ -125,7 +125,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTAS="APK Android arm64 (Vulkan), commit ${GITHUB_SHA::7}. Versión Alfa: llega a los menús iniciales. No incluye el juego: copia tu ISO de PES 2011 (ULUS10553) en /sdcard/PES2011Recomp/PES2011.iso."
+          NOTAS="APK Android arm64 (Vulkan), commit ${GITHUB_SHA::7}. Versión Alfa en desarrollo: arranque y menús iniciales, todavía no se puede jugar. No incluye el juego: copia tu ISO de PES 2011 (ULUS10553) en /sdcard/PES2011Recomp/PES2011.iso."
           APK="PES2011-Recomp-0.$VNUM-alfa-arm64.apk"
           cp build/android/PES2011-Recomp-arm64-v8a.apk "$APK"
           gh release create "v0.$VNUM-alfa" "$APK" LICENSE NOTICE --prerelease --target "$GITHUB_SHA" --title "PES 2011 Recomp 0.$VNUM Alfa" --notes "$NOTAS"

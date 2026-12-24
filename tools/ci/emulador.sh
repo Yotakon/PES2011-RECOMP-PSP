@@ -30,3 +30,15 @@ sleep 40; shot 3-mas-tarde
 "$ADB" pull /sdcard/PES2011Recomp/log.txt "$OUT/log-juego.log" || true
 "$ADB" shell pidof $PKG > "$OUT/vivo.txt" || { echo muerto > "$OUT/vivo.txt"; exit 1; }
 grep -q ge_vk "$OUT/log-juego.log"
+# La pantalla del juego no puede estar en negro: se mira el centro, donde no hay botones táctiles.
+python3 - "$OUT" <<'PY'
+import sys
+from PIL import Image
+for n in ("1-arranque", "2-tras-x", "3-mas-tarde"):
+    px = Image.open(f"{sys.argv[1]}/{n}.png").convert("L").crop((300, 0, 980, 720)).getdata()
+    lit = sum(v > 40 for v in px) / len(px)
+    print(n, f"{lit:.4f}")
+    if lit > 0.003:
+        sys.exit(0)
+sys.exit("pantalla en negro: no se publica")
+PY

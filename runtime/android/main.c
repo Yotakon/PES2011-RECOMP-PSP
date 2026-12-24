@@ -112,6 +112,21 @@ static void on_vblank(void) {
     pes6_vk_swap();
 }
 
+/* Diagnóstico: cada 15 s anota en log.txt en qué está el juego (lectura sin bloqueo, solo informativa). */
+static void *watchdog(void *arg) {
+    (void)arg;
+    for (;;) {
+        sleep(15);
+        fprintf(stderr, "\n[estado] vblanks=%llu flips=%llu io_bytes=%llu fb=0x%08X\n",
+                (unsigned long long)psp_display_vblanks(), (unsigned long long)psp_display_flips(),
+                (unsigned long long)psp_io_bytes_read(), psp_display_framebuffer());
+        psp_threadman_dump(stderr);
+        psp_hle_dump_recent(stderr);
+        pes6_ge_report(stderr);
+    }
+    return NULL;
+}
+
 static void *game_thread(void *arg) {
     struct android_app *app = arg;
     static unsigned char elf[4u << 20];
@@ -131,6 +146,8 @@ static void *game_thread(void *arg) {
     psp_display_on_vblank = on_vblank;
     psp_threadman_set_realtime(1);
     LOG("arranca el juego");
+    pthread_t wd;
+    pthread_create(&wd, NULL, watchdog, NULL);
     pes2011_run();
     LOG("el juego terminó");
     ANativeActivity_finish(app->activity);

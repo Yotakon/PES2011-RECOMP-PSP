@@ -10,6 +10,32 @@
 #include "boot.h"
 #include "ge.h"
 
+/* Pruebas sin ventana. PES2011_PAD="vblank:botones,..." pulsa durante 8 vblanks cada entrada;
+   PES2011_SHOTS=N guarda run/shot-<vblank>.ppm cada N vblanks. */
+extern void (*psp_display_on_vblank)(void);
+static void on_vblank(void) {
+    static const char *pad; static int every = -1; static unsigned long long next, until, held;
+    if (every < 0) {
+        pad = getenv("PES2011_PAD");
+        const char *e = getenv("PES2011_SHOTS");
+        every = e ? atoi(e) : 0;
+    }
+    const unsigned long long v = psp_display_vblanks();
+    if (pad && *pad && !next) {
+        char *q;
+        next = strtoull(pad, &q, 0);
+        held = *q == ':' ? strtoull(q + 1, &q, 0) : 0;
+        pad = *q == ',' ? q + 1 : "";
+    }
+    if (next && v >= next) { psp_ctrl_set((uint32_t)held, 128, 128); until = v + 8; next = 0; }
+    else if (until && v >= until) { psp_ctrl_set(0, 128, 128); until = 0; }
+    if (every > 0 && v % every == 0) {
+        char path[64];
+        snprintf(path, sizeof path, "run/shot-%05llu.ppm", v);
+        pes6_ge_capture(path, psp_display_framebuffer(), psp_display_stride(), psp_display_format());
+    }
+}
+
 static void on_end(int sig) {
     fprintf(stderr, "\n== signal %d ==\n", sig);
     psp_trace_dump();
@@ -33,6 +59,8 @@ int main(int argc, char **argv) {
     if (pes2011_boot(elf, n, "run")) { fprintf(stderr, "load failed\n"); return 1; }
     signal(SIGALRM, on_end); signal(SIGSEGV, on_end); signal(SIGABRT, on_end);
     alarm(argc > 2 ? atoi(argv[2]) : 20);
+    psp_display_on_vblank = on_vblank;
+    if (getenv("PES2011_REALTIME")) psp_threadman_set_realtime(1);
     pes2011_run();
     fprintf(stderr, "scheduler returned\n");
     psp_hle_dump_recent(stderr);
