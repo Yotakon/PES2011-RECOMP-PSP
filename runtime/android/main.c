@@ -15,10 +15,16 @@
 #include <time.h>
 #include <unistd.h>
 #include "boot.h"
+#include <jni.h>
+#include <stdatomic.h>
 #include "ge.h"
 #include "iso_eboot.h"
 #include "mpeg.h"
 #include "no_iso.h"
+#include "osk.h"
+#include "savemenu.h"
+#include "lang.h"
+#include "ui_layout.h"
 
 #define ROOT "/sdcard/PES2011Recomp"
 #define ISO  ROOT "/PES2011.iso"
@@ -36,6 +42,9 @@ enum { PSP_SELECT = 0x1, PSP_START = 0x8, PSP_UP = 0x10, PSP_RIGHT = 0x20, PSP_D
 void pes6_vk_set_window(void *w);
 void pes6_vk_swap(void);
 void pes6_vk_overlay(const void *verts, int n, int w, int h);
+void pes6_vk_overlay_font(const uint8_t *r8, int w, int h);
+
+int pes6_lang = PES6_LANG_EN;                     /* idioma de las pantallas propias (lang.h) */
 
 /* La superficie es del hilo que dibuja: la interfaz solo pide el cambio y espera. */
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -45,6 +54,9 @@ static int g_w, g_h, g_running, g_vk;
 static uint32_t g_frame[480 * 272];
 static uint32_t g_touch, g_keys, g_hat, g_stick;
 static uint8_t g_ax = 128, g_ay = 128;
+static atomic_int g_tap, g_back;                  /* toque y botón Atrás, para el menú de partidas */
+static float g_tap_x, g_tap_y;
+static struct android_app *g_app;
 
 /* Botones táctiles en unidades PSP (alto 272); x < 0 cuenta desde la derecha.
  * shape y dir son los de shaders/ov.frag. */
@@ -154,6 +166,182 @@ static void on_vblank(void) {
     if (host_usec() - g_last_present >= 100000) present();
 }
 
+/* ---- menú de partidas (savemenu.c, tomado de PES6-RECOMP-PSP) ------------ */
+
+#define UI_W (UI_CELL_COLS * UI_CELL_W)
+static ov_vert g_ui[6 * 1200];
+static int g_nui;
+
+static void ui_quad(float x, float y, float w, float h, float u0, float v0, float u1, float v1,
+                    float r, float g, float b, float shape, float a) {
+    static const float X[6] = { 0, 1, 0, 1, 1, 0 }, Y[6] = { 0, 0, 1, 0, 1, 1 };
+    if (g_nui + 6 > (int)(sizeof g_ui / sizeof g_ui[0])) return;
+    for (int k = 0; k < 6; k++)
+        g_ui[g_nui++] = (ov_vert){ x + X[k] * w, y + Y[k] * h, X[k] ? u1 : u0, Y[k] ? v1 : v0,
+                                   r, g, b, shape, 0, a };
+}
+
+static void ui_rect(float x, float y, float w, float h, float r, float g, float b, float a) {
+    ui_quad(x, y, w, h, 0, 0, 0, 0, r, g, b, 17, a);      /* 17: rectángulo liso (ov.frag) */
+}
+
+static void ui_cell(int cell, float x, float y, float w, float h, float k, float r, float g, float b, float a) {
+    const float u0 = (float)(cell % UI_CELL_COLS * UI_CELL_W) / UI_W;
+    const float v0 = (float)(cell / UI_CELL_COLS * UI_CELL_H) / UI_ATLAS_H;
+    ui_quad(x, y, w * k, h * k, u0, v0, u0 + w / UI_W, v0 + h / UI_ATLAS_H, r, g, b, 13, a);   /* 13: letra */
+}
+
+/* Texto con `cap` píxeles de alto de mayúscula desde (x, y); los códigos 1..8 son botones. */
+static float ui_text(float x, float y, float cap, const char *s, float r, float g, float b, float a) {
+    const float k = cap / UI_FONT_CAP;
+    float pen = x;
+    while (*s) {
+        const unsigned cp = ui_next(&s);
+        if (cp >= 1 && cp <= 8) {
+            const float ik = 1.6f * cap / (2.2f * UI_ICON_R);
+            const float cx = pen + 0.5f * UI_ICON_ADV * cap, cy = y + 0.5f * cap;
+            for (int l = 0; l < 3; l++)
+                ui_cell(UI_GLYPH_COUNT + ui_icon_cell((int)cp, l), cx - 0.5f * UI_CELL_W * ik,
+                        cy - 0.5f * UI_CELL_H * ik, UI_CELL_W, UI_CELL_H, ik,
+                        l == 1 ? 0.941f : 0.0f, l == 1 ? 0.843f : 0.0f, l == 1 ? 0.196f : 0.0f, a);
+            pen += UI_ICON_ADV * cap;
+            continue;
+        }
+        const int i = ui_index(cp);
+        const ui_glyph *q = &UI_GLYPHS[i];
+        if (q->w) ui_cell(i, pen + (float)q->ox * k, y + cap + (float)q->oy * k, q->w, q->h, k, r, g, b, a);
+        pen += q->adv * k;
+    }
+    return pen - x;
+}
+
+static void ui_font(void) {
+    static int done;
+    if (done) return;
+    unsigned char *a = calloc(UI_W, UI_ATLAS_H);
+    if (!a) return;
+    ui_atlas(a, UI_W);
+    pes6_vk_overlay_font(a, UI_W, UI_ATLAS_H);
+    free(a);
+    done = 1;
+}
+
+static uint32_t buttons_now(void) { return g_touch | g_keys | g_hat | g_stick; }
+
+/* El juego pide una lista de partidas: queda detenido aquí, con su última imagen detrás, hasta que el
+ * jugador carga, guarda, borra o vuelve. */
+static int save_menu_run(int kind, const char *prefix, const char *file, const char (*names)[21], int n,
+                         char pick[21]) {
+    static pes6_savemenu m;
+    static uint32_t base[480 * 272];
+    wait_window();
+    ui_font();
+    if (pes6_ge_read_rgba(base, psp_display_framebuffer(), psp_display_stride(), psp_display_format()))
+        memset(base, 0, sizeof base);
+    pes6_savemenu_open(&m, kind, prefix, file, names, n);
+    psp_threadman_set_realtime(0);                /* el tiempo del juego no corre en el menú */
+    uint32_t was = buttons_now();                 /* lo ya pulsado no cuenta */
+    atomic_store(&g_tap, 0);
+    atomic_store(&g_back, 0);
+    int state = SM_OPEN;
+    fprintf(stderr, "[partidas] menú abierto (tipo %d, %d filas)\n", kind, m.rows);
+    while (state == SM_OPEN) {
+        wait_window();
+        const uint32_t now = buttons_now() | (atomic_exchange(&g_back, 0) ? PSP_CIRCLE : 0);
+        const uint32_t pressed = now & ~was;
+        was = now;
+        if (pressed) state = pes6_savemenu_input(&m, pressed);
+        if (atomic_exchange(&g_tap, 0) && state == SM_OPEN)
+            state = pes6_savemenu_tap(&m, g_tap_x, g_tap_y, g_w, g_h);
+        const ml_dev_ui ui = { ui_rect, ui_text, ui_width, g_w, g_h };
+        g_nui = 0;
+        pes6_savemenu_draw(&m, &ui);
+        pes6_ge_gl_present_pixels(base, g_w, g_h);
+        pes6_vk_overlay(g_ui, g_nui, g_w, g_h);
+        pes6_vk_swap();
+        usleep(16000);
+    }
+    while (buttons_now()) usleep(16000);          /* los botones que cerraron el menú no llegan al juego */
+    psp_threadman_set_realtime(1);
+    fprintf(stderr, "[partidas] menú cerrado (%d, \"%s\")\n", state, m.chosen);
+    if (state == SM_CHOSEN) {
+        snprintf(pick, 21, "%s", m.chosen);
+        return PSP_SAVEDATA_PICKED;
+    }
+    if (kind == SM_DELETE && m.deleted) return PSP_SAVEDATA_DONE;
+    return kind == SM_LOAD && !m.rows ? PSP_SAVEDATA_EMPTY : PSP_SAVEDATA_CANCELLED;
+}
+
+/* ---- teclado (osk.c) ------------------------------------------------------ */
+
+static void JNICALL osk_done(JNIEnv *env, jclass cls, jboolean ok, jstring text) {
+    (void)cls;
+    uint16_t buf[128];
+    int len = 0;
+    if (text) {
+        len = (int)(*env)->GetStringLength(env, text);
+        if (len > 128) len = 128;
+        (*env)->GetStringRegion(env, text, 0, len, (jchar *)buf);
+    }
+    fprintf(stderr, "[teclado] respuesta: %d, %d caracteres\n", ok == JNI_TRUE, len);
+    pes6_osk_answer(ok == JNI_TRUE, buf, len);
+}
+
+/* UTF-8 (BMP) a cadena de Java. */
+static jstring jstr(JNIEnv *env, const char *s) {
+    jchar w[512];
+    int n = 0;
+    while (*s && n < 512) w[n++] = (jchar)ui_next(&s);
+    return (*env)->NewString(env, w, n);
+}
+
+static void osk_show(const char *title, const char *initial, int max_chars) {
+    JNIEnv *env;
+    JavaVM *vm = g_app->activity->vm;
+    jobject activity = g_app->activity->clazz;
+    if ((*vm)->AttachCurrentThread(vm, &env, NULL)) { pes6_osk_answer(0, NULL, 0); return; }
+    static jclass cls;
+    if (!cls) {
+        jclass act = (*env)->GetObjectClass(env, activity);
+        jobject loader = (*env)->CallObjectMethod(env, activity,
+            (*env)->GetMethodID(env, act, "getClassLoader", "()Ljava/lang/ClassLoader;"));
+        jclass lc = (*env)->FindClass(env, "java/lang/ClassLoader");
+        jclass c = (jclass)(*env)->CallObjectMethod(env, loader,
+            (*env)->GetMethodID(env, lc, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"),
+            (*env)->NewStringUTF(env, "com.yotakon.pes2011recomp.TextPrompt"));
+        static const JNINativeMethod done = { "done", "(ZLjava/lang/String;)V", (void *)osk_done };
+        if (!c || (*env)->ExceptionCheck(env) || (*env)->RegisterNatives(env, c, &done, 1) != 0) {
+            (*env)->ExceptionDescribe(env);
+            (*env)->ExceptionClear(env);
+            fprintf(stderr, "[osk] no está TextPrompt en el APK\n");
+            pes6_osk_answer(0, NULL, 0);
+            return;
+        }
+        cls = (*env)->NewGlobalRef(env, c);
+    }
+    (*env)->CallStaticVoidMethod(env, cls,
+        (*env)->GetStaticMethodID(env, cls, "show", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;I)V"),
+        activity, jstr(env, title), jstr(env, initial), max_chars);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionDescribe(env);
+        (*env)->ExceptionClear(env);
+        pes6_osk_answer(0, NULL, 0);
+    }
+}
+
+/* Prueba del CI (archivo probar_menus): abre el menú de partidas y el teclado al arrancar. */
+static void menu_test(void) {
+    static const char names[1][21] = { "PRUEBA" };
+    char pick[21] = "";
+    mkdir(ROOT "/SAVEDATA", 0775);
+    mkdir(ROOT "/SAVEDATA/TESTPRUEBA", 0775);
+    FILE *f = fopen(ROOT "/SAVEDATA/TESTPRUEBA/DATA.BIN", "wb");
+    if (f) { fputc(0, f); fclose(f); }
+    save_menu_run(SM_LOAD, ROOT "/SAVEDATA/TEST", "DATA.BIN", names, 1, pick);
+    osk_show("Nombre del archivo", "PES2011", 16);
+    sleep(20);
+}
+
 /* Diagnóstico: cada 15 s anota en log.txt en qué está el juego (lectura sin bloqueo, solo informativa). */
 static void *watchdog(void *arg) {
     (void)arg;
@@ -194,6 +382,9 @@ static void *game_thread(void *arg) {
     psp_display_on_vblank = on_vblank;
     psp_display_on_flip = on_flip;
     psp_threadman_set_realtime(1);
+    psp_savedata_chooser = save_menu_run;
+    pes6_osk_show = osk_show;
+    if (!access(ROOT "/probar_menus", F_OK)) menu_test();
     LOG("arranca el juego");
     pthread_t wd;
     pthread_create(&wd, NULL, watchdog, NULL);
@@ -306,6 +497,10 @@ static uint32_t key_bit(int code) {
 static int32_t on_input(struct android_app *app, AInputEvent *ev) {
     (void)app;
     if (AInputEvent_getType(ev) == AINPUT_EVENT_TYPE_KEY) {
+        if (AKeyEvent_getKeyCode(ev) == AKEYCODE_BACK) {
+            if (AKeyEvent_getAction(ev) == AKEY_EVENT_ACTION_UP) atomic_store(&g_back, 1);
+            return 1;
+        }
         const uint32_t bit = key_bit(AKeyEvent_getKeyCode(ev));
         if (!bit) return 0;
         if (AKeyEvent_getAction(ev) == AKEY_EVENT_ACTION_DOWN) g_keys |= bit; else g_keys &= ~bit;
@@ -328,6 +523,11 @@ static int32_t on_input(struct android_app *app, AInputEvent *ev) {
     const size_t up = (action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
     if (g_h <= 0) return 0;
     const float k = (float)g_h / 272.0f;
+    if (what == AMOTION_EVENT_ACTION_DOWN) {
+        g_tap_x = AMotionEvent_getX(ev, 0);
+        g_tap_y = AMotionEvent_getY(ev, 0);
+        atomic_store(&g_tap, 1);
+    }
     g_touch = 0;
     for (size_t p = 0; p < AMotionEvent_getPointerCount(ev); p++) {
         if (what == AMOTION_EVENT_ACTION_CANCEL ||
@@ -344,6 +544,10 @@ static int32_t on_input(struct android_app *app, AInputEvent *ev) {
 }
 
 void android_main(struct android_app *app) {
+    g_app = app;
+    char lang[2] = { 0, 0 };
+    AConfiguration_getLanguage(app->config, lang);
+    pes6_lang = lang[0] == 'e' && lang[1] == 's' ? PES6_LANG_ES : PES6_LANG_EN;
     app->onAppCmd = on_cmd;
     app->onInputEvent = on_input;
     ANativeActivity_setWindowFlags(app->activity, 0x00000080 | 0x00000400, 0);   /* encendida y completa */

@@ -11,6 +11,7 @@
 #include "overlays.h"
 #include "ge.h"
 #include "mpeg.h"
+#include "osk.h"
 
 #define ENTRY 0x08A37EF8u   /* allegrexrecomp info */
 #define GP    0x08B099E0u
@@ -41,6 +42,7 @@ int pes2011_boot(const unsigned char *elf, size_t size, const char *root) {
     if (psp_mem_init() || load_elf(elf, size, &module_end)) return -1;
     psp_hle_init();
     pes6_mpeg_init();
+    pes6_osk_init();                 /* sustituye al teclado automático del toolkit */
     pes6_overlays_init();
     pes6_ge_init();
     psp_io_set_root(root);

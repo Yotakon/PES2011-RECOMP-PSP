@@ -36,6 +36,20 @@ for f in $("$ADB" shell ls /sdcard/PES2011Recomp/ | tr -d '\r' | grep '^movie_' 
 done
 "$ADB" shell pidof $PKG > "$OUT/vivo.txt" || { echo muerto > "$OUT/vivo.txt"; exit 1; }
 grep -q ge_vk "$OUT/log-juego.log"
+# Menú de partidas y teclado, abiertos por la app en modo de prueba.
+"$ADB" shell am force-stop $PKG
+"$ADB" shell touch /sdcard/PES2011Recomp/probar_menus
+"$ADB" shell am start -n $PKG/android.app.NativeActivity
+sleep 30; shot menu-partidas
+"$ADB" shell input tap 952 609     # botón VOLVER
+sleep 8; shot teclado
+"$ADB" shell input text AB
+"$ADB" shell input keyevent 66
+sleep 5; shot teclado-cerrado
+"$ADB" pull /sdcard/PES2011Recomp/log.txt "$OUT/log-menus.log" || true
+"$ADB" shell rm /sdcard/PES2011Recomp/probar_menus
+grep -q "menú abierto" "$OUT/log-menus.log"
+grep -q "\[teclado\] respuesta: 1" "$OUT/log-menus.log"
 # La pantalla del juego no puede estar en negro: se mira el centro, donde no hay botones táctiles.
 python3 - "$OUT" <<'PY'
 import sys

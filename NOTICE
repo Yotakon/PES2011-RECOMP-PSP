@@ -12,3 +12,5 @@ Componentes de terceros:
 - pspdecrypt y libkirk (third_party/pspdecrypt): GPL-3.0.
 - Renderizador GE y base del host: PES6-RECOMP-PSP, derivado de PES6ANDROIDPORT: GPL-3.0.
 - android_native_app_glue (Android NDK): Apache-2.0.
+
+El menú de partidas y el teclado vienen de PES6-RECOMP-PSP. La letra del menú es Montserrat (SIL OFL 1.1, assets/LICENSE-Montserrat.txt).
