@@ -31,3 +31,8 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - Firmware sin implementar visto al ejecutar: `0x469989AD` (scePower), `sceImposeSetLanguageMode`,
   `sceUtilityLoadModule`, `sceMp3InitResource`, `__sceSasGetOutputmode`. La lista inicial completa
   está en `firmware-faltante-inicial.txt`.
+
+## Versiones
+
+- `0.x-alfa`: una por cada compilación que pasa la prueba (tras 0.9 sigue 0.10).
+- `1.0`: solo cuando el juego original esté completo en la app. No se publica automáticamente.
