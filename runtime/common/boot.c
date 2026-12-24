@@ -59,30 +59,3 @@ void pes2011_run(void) {
     psp_dispatch(ENTRY);
     psp_threadman_run();
 }
-
-/* El anfitrión presenta desde cada espera de vblank, y varios hilos del juego esperan vblank. Si
- * presentar tarda más que un fotograma, sin este freno el juego casi no avanza (pantalla en negro).
- * Solo si presentar tardó más de un fotograma (`c` µs) se espera 3·c (máximo 0,5 s) antes de volver a presentar. */
-static uint64_t present_start, present_next;
-
-static uint64_t host_usec(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
-}
-
-int pes2011_present_due(void) {
-    const uint64_t now = host_usec();
-    if (now < present_next) return 0;
-    present_start = now;
-    return 1;
-}
-
-void pes2011_present_done(void) {
-    const uint64_t now = host_usec();
-    const uint64_t cost = now - present_start;
-    /* Con tope: el trabajo de dibujo se acumula mientras no se presenta, así que una espera sin límite
-     * encarece la presentación siguiente y alarga a su vez la espera, hasta casi no mostrar nada. */
-    const uint64_t wait = 3 * cost < 500000 ? 3 * cost : 500000;
-    present_next = cost > 16683 ? now + wait : 0;   /* a ritmo normal no se salta nada */
-}

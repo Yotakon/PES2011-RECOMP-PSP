@@ -40,6 +40,7 @@ int pes6_ge_capture(const char *path, uint32_t addr, uint32_t stride, int format
 
 /* Same conversion into a 480x272 buffer of 0xAABBGGRR pixels (R in the low
  * byte), for a host window. Returns 0 on success. */
+uint64_t pes6_ge_lists(void);   /* listas de dibujo ejecutadas */
 int pes6_ge_read_rgba(uint32_t *out, uint32_t addr, uint32_t stride, int format);
 
 int pes6_ge_capture_depth(const char *path);

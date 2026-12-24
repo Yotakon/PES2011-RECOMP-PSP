@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include "boot.h"
 #include "ge.h"
@@ -25,6 +26,7 @@
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "pes2011", __VA_ARGS__)
 
 extern void (*psp_display_on_vblank)(void);
+extern void (*psp_display_on_flip)(void);
 
 enum { PSP_SELECT = 0x1, PSP_START = 0x8, PSP_UP = 0x10, PSP_RIGHT = 0x20, PSP_DOWN = 0x40,
        PSP_LEFT = 0x80, PSP_L = 0x100, PSP_R = 0x200, PSP_TRIANGLE = 0x1000, PSP_CIRCLE = 0x2000,
@@ -95,7 +97,40 @@ static int vk_start(void) {
 
 static void update_pad(void) { psp_ctrl_set(g_touch | g_keys | g_hat | g_stick, g_ax, g_ay); }
 
-static void on_vblank(void) {
+/* Se presenta una vez por fotograma entregado por el juego (cambio de framebuffer). */
+static uint64_t g_last_present, g_presents, g_present_usec;
+
+static uint64_t host_usec(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+/* El video lo copia la CPU a la pantalla, sin listas de dibujo: entonces vale la memoria y no lo que
+ * la GPU conserve de ese framebuffer. */
+static void present(void) {
+    static uint64_t movie_frames, ge_lists;
+    const uint64_t t0 = host_usec(), frames = pes6_mpeg_frames(), lists = pes6_ge_lists();
+    const int movie = frames != movie_frames && lists == ge_lists && psp_display_format() == 3;
+    movie_frames = frames;
+    ge_lists = lists;
+    const uint32_t fb = psp_display_framebuffer();
+    const uint8_t *mem = movie ? psp_mem_ptr(fb, psp_display_stride() * 272 * 4) : NULL;
+    if (mem) {
+        for (int y = 0; y < 272; y++) memcpy(g_frame + y * 480, mem + (size_t)y * psp_display_stride() * 4, 480 * 4);
+        pes6_ge_gl_present_pixels(g_frame, g_w, g_h);
+    } else if (!pes6_ge_gl_present(fb, g_w, g_h) &&
+               pes6_ge_read_rgba(g_frame, fb, psp_display_stride(), psp_display_format()) == 0) {
+        pes6_ge_gl_present_pixels(g_frame, g_w, g_h);
+    }
+    draw_controls();
+    pes6_vk_swap();
+    g_last_present = host_usec();
+    g_present_usec += g_last_present - t0;
+    g_presents++;
+}
+
+static void wait_window(void) {
     pthread_mutex_lock(&g_lock);
     apply_window();
     while (!g_cur) {                                  /* en segundo plano: pausa */
@@ -105,14 +140,18 @@ static void on_vblank(void) {
     g_w = ANativeWindow_getWidth(g_cur);
     g_h = ANativeWindow_getHeight(g_cur);
     pthread_mutex_unlock(&g_lock);
-    if (!pes2011_present_due()) return;
-    const uint32_t fb = psp_display_framebuffer();
-    if (!pes6_ge_gl_present(fb, g_w, g_h) &&
-        pes6_ge_read_rgba(g_frame, fb, psp_display_stride(), psp_display_format()) == 0)
-        pes6_ge_gl_present_pixels(g_frame, g_w, g_h);
-    draw_controls();
-    pes6_vk_swap();
-    pes2011_present_done();
+}
+
+static void on_flip(void) {
+    wait_window();
+    present();
+}
+
+/* Sin fotogramas nuevos (pantalla fija) solo se refresca cada 0,1 s: presentar en cada espera de
+ * vblank, con varios hilos esperando, deja al juego sin tiempo en una GPU lenta. */
+static void on_vblank(void) {
+    wait_window();
+    if (host_usec() - g_last_present >= 100000) present();
 }
 
 /* Diagnóstico: cada 15 s anota en log.txt en qué está el juego (lectura sin bloqueo, solo informativa). */
@@ -123,6 +162,11 @@ static void *watchdog(void *arg) {
         fprintf(stderr, "\n[estado] vblanks=%llu flips=%llu io_bytes=%llu fb=0x%08X\n",
                 (unsigned long long)psp_display_vblanks(), (unsigned long long)psp_display_flips(),
                 (unsigned long long)psp_io_bytes_read(), psp_display_framebuffer());
+        static uint64_t flips0, presents0, usec0;
+        const uint64_t flips = psp_display_flips(), n = g_presents - presents0;
+        fprintf(stderr, "[rendimiento] %.1f fps del juego, %.1f imágenes/s, %.1f ms por imagen\n",
+                (double)(flips - flips0) / 15.0, (double)n / 15.0, n ? (double)(g_present_usec - usec0) / 1000.0 / (double)n : 0.0);
+        flips0 = flips; presents0 = g_presents; usec0 = g_present_usec;
         psp_threadman_dump(stderr);
         psp_hle_dump_recent(stderr);
         pes6_ge_report(stderr);
@@ -148,6 +192,7 @@ static void *game_thread(void *arg) {
     pthread_mutex_unlock(&g_lock);
     if (bad) { ANativeActivity_finish(app->activity); return NULL; }
     psp_display_on_vblank = on_vblank;
+    psp_display_on_flip = on_flip;
     psp_threadman_set_realtime(1);
     LOG("arranca el juego");
     pthread_t wd;

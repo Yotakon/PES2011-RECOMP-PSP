@@ -7,5 +7,6 @@
 /* Register the sceMpeg firmware calls. Call once, after psp_hle_init(). */
 void pes6_mpeg_init(void);
 void pes6_mpeg_report(FILE *out);
+uint64_t pes6_mpeg_frames(void);   /* fotogramas de video entregados */
 
 #endif

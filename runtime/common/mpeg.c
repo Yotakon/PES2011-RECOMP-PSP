@@ -342,6 +342,8 @@ void pes6_mpeg_init(void) {
     psp_hle_register(0x707B7629, "sceMpeg", "sceMpegFlushAllStream",          hle_FlushAllStream);
 }
 
+uint64_t pes6_mpeg_frames(void) { return M.frames; }
+
 void pes6_mpeg_report(FILE *out) {
     if (M.frames || M.audio_frames)
         fprintf(out, "mpeg: %llu video frames requested (%llu decoded%s), %llu audio frames (%llu decoded)\n",

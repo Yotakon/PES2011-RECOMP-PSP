@@ -3666,6 +3666,8 @@ const pes6_ge_stats *pes6_ge_get_stats(void) { return &g_stats; }
 int      pes6_ge_fb_format(void) { ge_drain(); return (int)(S.cmd[C_FBFORMAT] & 3); }
 uint32_t pes6_ge_fb_stride(void) { ge_drain(); return S.cmd[C_FBW] & 0xFFFF; }
 
+uint64_t pes6_ge_lists(void) { ge_drain(); return g_stats.lists; }
+
 void pes6_ge_report(FILE *out) {
     ge_drain();
     static const char *PRIM[8] = { "points", "lines", "line-strip", "triangles",

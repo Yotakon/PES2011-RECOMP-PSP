@@ -124,17 +124,20 @@ static void hle_SetMode(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
+void (*psp_display_on_flip)(void);
 static void hle_SetFrameBuf(void) {
     /* (topaddr, bufferwidth, pixelformat, sync) */
     if (getenv("PSP_FB_DEBUG") && psp_arg(2) != g_fb_format)
         fprintf(stderr, "[fb] SetFrameBuf(0x%08X, %u, fmt %u, sync %u) ra=0x%08X t=%llu ms vblanks=%llu\n", psp_arg(0),
                 psp_arg(1), psp_arg(2), psp_arg(3), psp_cpu.r[31], (unsigned long long)(psp_time_usec() / 1000),
                 (unsigned long long)g_vblank_count);
-    if (psp_arg(0) != g_fb_addr) g_flips++;
+    const int flip = psp_arg(0) != g_fb_addr;
+    if (flip) g_flips++;
     g_fb_addr   = psp_arg(0);
     g_fb_width  = psp_arg(1);
     g_fb_format = psp_arg(2);
     if (!g_fb_width) g_fb_width = 512;
+    if (flip && psp_display_on_flip) psp_display_on_flip();   /* PES2011: hay un fotograma nuevo */
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 

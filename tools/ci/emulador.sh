@@ -26,8 +26,9 @@ sleep 60; shot 1-arranque
 # X táctil: x = ancho - 52k, y = 234k, con k = alto/272 (pantalla 1280x720)
 "$ADB" shell input swipe 1142 619 1142 619 600
 sleep 20; shot 2-tras-x
-"$ADB" shell input swipe 1142 619 1142 619 600
-sleep 40; shot 3-mas-tarde
+# Sin más pulsaciones (una X saltaría el video): capturas cada 10 s para verlo en pantalla.
+for i in 01 02 03 04 05 06 07 08 09 10 11 12; do sleep 10; shot "video-$i"; done
+shot 3-mas-tarde
 "$ADB" pull /sdcard/PES2011Recomp/log.txt "$OUT/log-juego.log" || true
 sleep 60   # margen para que los videos lleguen al fotograma volcado
 for f in $("$ADB" shell ls /sdcard/PES2011Recomp/ | tr -d '\r' | grep '^movie_' | head -3); do

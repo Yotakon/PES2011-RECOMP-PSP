@@ -14,11 +14,6 @@
    PES2011_SHOTS=N guarda run/shot-<vblank>.ppm cada N vblanks. */
 extern void (*psp_display_on_vblank)(void);
 static void on_vblank(void) {
-    /* PES2011_SLOW_MS simula una GPU lenta, con el mismo freno que Android. */
-    if (getenv("PES2011_SLOW_MS") && pes2011_present_due()) {
-        usleep(1000u * (unsigned)atoi(getenv("PES2011_SLOW_MS")));
-        pes2011_present_done();
-    }
     static const char *pad; static int every = -1; static unsigned long long next, until, held;
     if (every < 0) {
         pad = getenv("PES2011_PAD");
