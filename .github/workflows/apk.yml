@@ -3,7 +3,7 @@ name: APK Android
 # Compila la app (Vulkan) desde este repo. Los datos para recompilar se bajan del repo privado PES-PSP
 # con el secreto PRIVATE_REPO_TOKEN. El APK no lleva archivos del juego (la app saca el EBOOT de la ISO
 # del jugador). Si la prueba en emulador pasa, el APK se publica en la release
-# "android-dev" de este repo, junto a los registros y capturas.
+# "alfa" de este repo, junto a los registros y capturas.
 on:
   workflow_dispatch:
   push:
@@ -118,11 +118,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTAS="APK Android arm64 (Vulkan), commit ${GITHUB_SHA::7}. En desarrollo: llega a los menús iniciales. No incluye el juego: copia tu ISO de PES 2011 (ULUS10553) en /sdcard/PES2011Recomp/PES2011.iso."
-          gh release view android-dev >/dev/null 2>&1 ||
-            gh release create android-dev --prerelease --latest=false --target "$GITHUB_SHA" --title "PES 2011 Recomp (desarrollo)" --notes "$NOTAS"
-          gh release edit android-dev --notes "$NOTAS"
-          gh release upload android-dev build/android/PES2011-Recomp-arm64-v8a.apk LICENSE NOTICE --clobber
+          NOTAS="APK Android arm64 (Vulkan), commit ${GITHUB_SHA::7}. Versión Alfa: llega a los menús iniciales. No incluye el juego: copia tu ISO de PES 2011 (ULUS10553) en /sdcard/PES2011Recomp/PES2011.iso."
+          gh release view alfa >/dev/null 2>&1 ||
+            gh release create alfa --prerelease --latest=false --target "$GITHUB_SHA" --title "PES 2011 Recomp Alfa" --notes "$NOTAS"
+          gh release edit alfa --notes "$NOTAS"
+          gh release upload alfa build/android/PES2011-Recomp-arm64-v8a.apk LICENSE NOTICE --clobber
 
       - name: Subir registros y capturas
         if: always()
@@ -131,6 +131,6 @@ jobs:
         run: |
           mkdir -p build/prueba
           echo "${{ job.status }} ${GITHUB_SHA::7} run ${{ github.run_id }}" > build/prueba/estado.txt
-          gh release view android-dev >/dev/null 2>&1 ||
-            gh release create android-dev --prerelease --latest=false --target "$GITHUB_SHA" --title "PES 2011 Recomp (desarrollo)" --notes "En preparación."
-          find build/prueba -type f -print0 | xargs -0 -r sh -c 'gh release upload android-dev "$@" --clobber' sh
+          gh release view alfa >/dev/null 2>&1 ||
+            gh release create alfa --prerelease --latest=false --target "$GITHUB_SHA" --title "PES 2011 Recomp Alfa" --notes "En preparación."
+          find build/prueba -type f -print0 | xargs -0 -r sh -c 'gh release upload alfa "$@" --clobber' sh
