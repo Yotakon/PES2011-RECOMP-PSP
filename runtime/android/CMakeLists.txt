@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.22)
+project(pes2011 C)
+set(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+set(GEN "${ROOT}/build/gen")
+set(GEN_OVL "${ROOT}/build/gen_ovl")
+if(NOT EXISTS "${GEN}/pes2011_funcs.c" OR NOT EXISTS "${GEN_OVL}/overlays_registry.c")
+    message(FATAL_ERROR "falta el código recompilado: tools/gen.sh")
+endif()
+add_subdirectory("${ROOT}/third_party/psprecomp" psprecomp EXCLUDE_FROM_ALL)
+file(GLOB OVL CONFIGURE_DEPENDS "${GEN_OVL}/ovl_*_funcs_part*.c")
+set(GLUE "${ANDROID_NDK}/sources/android/native_app_glue")
+add_library(pes2011 SHARED main.c ${GLUE}/android_native_app_glue.c
+    ${ROOT}/runtime/common/boot.c ${ROOT}/runtime/common/ge.c ${ROOT}/runtime/common/inner.c
+    ${ROOT}/runtime/common/png.c ${ROOT}/runtime/desktop/overlays.c
+    ${GEN}/pes2011_funcs.c ${GEN}/pes2011_imports.c ${GEN_OVL}/overlays_registry.c ${OVL})
+target_include_directories(pes2011 PRIVATE ${ROOT}/runtime/common ${ROOT}/runtime/desktop ${GEN} ${GEN_OVL} ${GLUE})
+target_compile_options(pes2011 PRIVATE -O1 -w)
+target_compile_definitions(pes2011 PRIVATE PES6_HAVE_GL=1 PES6_USE_VK=1)
+# GE en Vulkan: shaders -> SPIR-V -> cabecera C
+file(GLOB GLSLC_DIRS LIST_DIRECTORIES true "${ANDROID_NDK}/shader-tools/*")
+find_program(GLSLC glslc HINTS ${GLSLC_DIRS} NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+set(SH "${ROOT}/runtime/common/shaders")
+set(SPV "${CMAKE_CURRENT_BINARY_DIR}/spv")
+file(MAKE_DIRECTORY "${SPV}")
+add_custom_command(OUTPUT "${SPV}/ge_vk_spv.h"
+    COMMAND ${GLSLC} -O "${SH}/ge.vert" -o "${SPV}/ge.vert.spv"
+    COMMAND ${GLSLC} -O "${SH}/ge.frag" -o "${SPV}/ge.frag.spv"
+    COMMAND ${GLSLC} -O "${SH}/ov.vert" -o "${SPV}/ov.vert.spv"
+    COMMAND ${GLSLC} -O "${SH}/ov.frag" -o "${SPV}/ov.frag.spv"
+    COMMAND python3 "${ROOT}/tools/spv2c.py" "${SPV}/ge.vert.spv" "${SPV}/ge.frag.spv"
+            "${SPV}/ov.vert.spv" "${SPV}/ov.frag.spv" "${SPV}/ge_vk_spv.h"
+    DEPENDS "${SH}/ge.vert" "${SH}/ge.frag" "${SH}/ov.vert" "${SH}/ov.frag" "${ROOT}/tools/spv2c.py")
+add_custom_target(ge_shaders DEPENDS "${SPV}/ge_vk_spv.h")
+add_dependencies(pes2011 ge_shaders)
+target_include_directories(pes2011 PRIVATE "${SPV}")
+target_link_libraries(pes2011 PRIVATE psprecomp android log dl m z)
+target_link_options(pes2011 PRIVATE -u ANativeActivity_onCreate -Wl,-Bsymbolic)

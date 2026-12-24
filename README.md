@@ -2,7 +2,7 @@
 
 Recompilación estática de Pro Evolution Soccer 2011 (PSP, ULUS10553) a código nativo.
 
-**Estado: en escritorio (Linux) llega a la selección de idioma. Todavía no es jugable.**
+**Estado: el objetivo es Android con Vulkan (en preparación). En escritorio (Linux) llega a la selección de idioma. Todavía no es jugable.**
 
 ```sh
 tools/build.sh ULUS10553_EBOOT.BIN ULUS10553.iso OVER.cpk

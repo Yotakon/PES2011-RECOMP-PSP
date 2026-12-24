@@ -19,8 +19,15 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - Mutex y LwMutex: solo caminos de éxito; un error sin verificar detiene el programa. La contención
   entre hilos no está probada y al liberar se despiertan todos (no respeta orden FIFO).
 
+## Android (objetivo del port)
+- `runtime/android/`: NativeActivity con GE en Vulkan (`runtime/common/ge_vk.c`, de PES6-RECOMP-PSP),
+  botones táctiles y mando. ISO en `/sdcard/PES2011Recomp/PES2011.iso`; el EBOOT va dentro del APK,
+  así que **el APK no se distribuye**.
+- Se compila con `tools/gen.sh` y `tools/android_build.sh` (CI en el repo privado PES-PSP).
+  Sin probar todavía en un dispositivo real.
+
 ## Pendiente
-- Controles (no se ha pasado del primer menú), ventana, audio, vídeo, guardado y host Android.
+- Probar controles más allá del primer menú; audio, vídeo y guardado.
 - Firmware sin implementar visto al ejecutar: `0x469989AD` (scePower), `sceImposeSetLanguageMode`,
   `sceUtilityLoadModule`, `sceMp3InitResource`, `__sceSasGetOutputmode`. La lista inicial completa
   está en `firmware-faltante-inicial.txt`.

@@ -144,8 +144,11 @@ static void hle_SetFrameBuf(void) {
  * have during bring-up, because it tells you whether the game is looping or
  * stuck. */
 #define PSP_VBLANK_USEC 16683u   /* 59.94 Hz */
+/* PES2011: the host presents the frame from here (on the game thread). */
+void (*psp_display_on_vblank)(void);
 static void hle_WaitVblank(void) {
     g_vblank_count++;
+    if (psp_display_on_vblank) psp_display_on_vblank();
     /* PES6PORT: on hardware this blocks until the next vblank, which is when
      * other threads (loader, sound, ...) get CPU. With a cooperative scheduler
      * it must yield, or a render loop starves every peer. */
