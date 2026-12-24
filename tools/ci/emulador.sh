@@ -36,6 +36,21 @@ for f in $("$ADB" shell ls /sdcard/PES2011Recomp/ | tr -d '\r' | grep '^movie_' 
 done
 "$ADB" shell pidof $PKG > "$OUT/vivo.txt" || { echo muerto > "$OUT/vivo.txt"; exit 1; }
 grep -q ge_vk "$OUT/log-juego.log"
+# El recorrido del jugador hasta "Introduce el nombre del jugador": X hasta que el juego pida el
+# teclado, escribir, aceptar, y la app tiene que seguir viva.
+pide() { "$ADB" shell grep -c "osk..asking" /sdcard/PES2011Recomp/log.txt | tr -d '\r' || true; }
+for i in $(seq 45); do
+    [ "$(pide)" != 0 ] && break
+    "$ADB" shell input swipe 1142 619 1142 619 600
+    sleep 8
+done
+sleep 8; shot nombre-teclado
+"$ADB" shell input text AB
+"$ADB" shell input keyevent 66
+sleep 20; shot nombre-aceptado
+"$ADB" pull /sdcard/PES2011Recomp/log.txt "$OUT/log-nombre.log" || true
+"$ADB" shell pidof $PKG > "$OUT/vivo.txt" || { echo muerto > "$OUT/vivo.txt"; exit 1; }
+grep -q "\[osk\] typed" "$OUT/log-nombre.log"
 # Menú de partidas y teclado, abiertos por la app en modo de prueba.
 "$ADB" shell am force-stop $PKG
 "$ADB" shell touch /sdcard/PES2011Recomp/probar_menus

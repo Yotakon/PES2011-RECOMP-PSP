@@ -94,7 +94,7 @@ jobs:
           key: ccache-pes2011-x86_64-${{ github.run_id }}
 
       - name: Probar en emulador
-        timeout-minutes: 30
+        timeout-minutes: 45
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |

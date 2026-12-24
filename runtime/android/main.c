@@ -295,7 +295,7 @@ static jstring jstr(JNIEnv *env, const char *s) {
     return (*env)->NewString(env, w, n);
 }
 
-static void osk_show(const char *title, const char *initial, int max_chars) {
+static void osk_dialog(const char *title, const char *initial, int max_chars) {
     JNIEnv *env;
     JavaVM *vm = g_app->activity->vm;
     jobject activity = g_app->activity->clazz;
@@ -327,6 +327,40 @@ static void osk_show(const char *title, const char *initial, int max_chars) {
         (*env)->ExceptionClear(env);
         pes6_osk_answer(0, NULL, 0);
     }
+}
+
+/* El juego llama a osk_show desde la pila propia de uno de sus hilos (threadman.c) y ART solo admite
+ * JNI desde la pila del hilo real: llamarlo desde allí cierra la app. Como en el port de PES 6, el
+ * diálogo lo abre un hilo aparte. */
+static pthread_mutex_t g_osk_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_osk_cv = PTHREAD_COND_INITIALIZER;
+static char g_osk_title[400], g_osk_initial[400];
+static int g_osk_max, g_osk_req;
+
+static void *osk_thread(void *unused) {
+    (void)unused;
+    for (;;) {
+        char title[400], initial[400];
+        pthread_mutex_lock(&g_osk_mu);
+        while (!g_osk_req) pthread_cond_wait(&g_osk_cv, &g_osk_mu);
+        g_osk_req = 0;
+        memcpy(title, g_osk_title, sizeof title);
+        memcpy(initial, g_osk_initial, sizeof initial);
+        const int max = g_osk_max;
+        pthread_mutex_unlock(&g_osk_mu);
+        osk_dialog(title, initial, max);
+    }
+    return NULL;
+}
+
+static void osk_show(const char *title, const char *initial, int max_chars) {
+    pthread_mutex_lock(&g_osk_mu);
+    snprintf(g_osk_title, sizeof g_osk_title, "%s", title);
+    snprintf(g_osk_initial, sizeof g_osk_initial, "%s", initial);
+    g_osk_max = max_chars;
+    g_osk_req = 1;
+    pthread_cond_signal(&g_osk_cv);
+    pthread_mutex_unlock(&g_osk_mu);
 }
 
 /* Prueba del CI (archivo probar_menus): abre el menú de partidas y el teclado al arrancar. */
@@ -382,6 +416,7 @@ static void *game_thread(void *arg) {
     psp_display_on_vblank = on_vblank;
     psp_display_on_flip = on_flip;
     psp_threadman_set_realtime(1);
+    { pthread_t osk; pthread_create(&osk, NULL, osk_thread, NULL); }
     psp_savedata_chooser = save_menu_run;
     pes6_osk_show = osk_show;
     if (!access(ROOT "/probar_menus", F_OK)) menu_test();
