@@ -6,9 +6,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "pes2011_funcs.h"
 #include "overlays.h"
 #include "ge.h"
+#include "mpeg.h"
 
 #define ENTRY 0x08A37EF8u   /* allegrexrecomp info */
 #define GP    0x08B099E0u
@@ -38,6 +40,7 @@ int pes2011_boot(const unsigned char *elf, size_t size, const char *root) {
     uint32_t module_end = 0;
     if (psp_mem_init() || load_elf(elf, size, &module_end)) return -1;
     psp_hle_init();
+    pes6_mpeg_init();
     pes6_overlays_init();
     pes6_ge_init();
     psp_io_set_root(root);
@@ -55,4 +58,27 @@ int pes2011_boot(const unsigned char *elf, size_t size, const char *root) {
 void pes2011_run(void) {
     psp_dispatch(ENTRY);
     psp_threadman_run();
+}
+
+/* El anfitrión presenta desde cada espera de vblank, y varios hilos del juego esperan vblank. Si
+ * presentar tarda más que un fotograma, sin este freno el juego casi no avanza (pantalla en negro).
+ * Tras presentar en `c` µs no se vuelve a presentar hasta que el juego haya tenido 3·c para sí. */
+static uint64_t present_start, present_next;
+
+static uint64_t host_usec(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+int pes2011_present_due(void) {
+    const uint64_t now = host_usec();
+    if (now < present_next) return 0;
+    present_start = now;
+    return 1;
+}
+
+void pes2011_present_done(void) {
+    const uint64_t now = host_usec();
+    present_next = now + 3 * (now - present_start);
 }

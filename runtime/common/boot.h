@@ -8,4 +8,7 @@ int pes2011_boot(const unsigned char *elf, size_t size, const char *root);
 /* Ejecuta el juego; vuelve cuando no queda ningún hilo. */
 void pes2011_run(void);
 
+/* Ritmo de presentación del anfitrión (ver boot.c). */
+int  pes2011_present_due(void);
+void pes2011_present_done(void);
 #endif

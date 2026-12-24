@@ -104,12 +104,14 @@ static void on_vblank(void) {
     g_w = ANativeWindow_getWidth(g_cur);
     g_h = ANativeWindow_getHeight(g_cur);
     pthread_mutex_unlock(&g_lock);
+    if (!pes2011_present_due()) return;
     const uint32_t fb = psp_display_framebuffer();
     if (!pes6_ge_gl_present(fb, g_w, g_h) &&
         pes6_ge_read_rgba(g_frame, fb, psp_display_stride(), psp_display_format()) == 0)
         pes6_ge_gl_present_pixels(g_frame, g_w, g_h);
     draw_controls();
     pes6_vk_swap();
+    pes2011_present_done();
 }
 
 /* Diagnóstico: cada 15 s anota en log.txt en qué está el juego (lectura sin bloqueo, solo informativa). */

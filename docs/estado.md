@@ -36,3 +36,8 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 
 - `0.x-alfa`: una por cada compilación que pasa la prueba (tras 0.9 sigue 0.10).
 - `1.0`: solo cuando el juego original esté completo en la app. No se publica automáticamente.
+
+## Avance 2026-12-24
+
+- PC: llega a dificultad, nombre y nacionalidad. Los videos avanzan en negro (falta FFmpeg).
+- Android: la pantalla negra era el coste de presentar en cada espera de vblank; corregido con un freno (ver `boot.c`), probado en PC con GPU lenta simulada. Falta verlo en el emulador.
