@@ -92,11 +92,14 @@ static void draw_controls(void);
 static int g_controls_mode;
 static atomic_int g_hide;
 
+/* Con el GE en su hilo, solo él toca Vulkan: el del juego le pide cada cosa. */
+static void set_window_job(void) { pes6_vk_set_window(g_cur); }
+
 /* Aplica un cambio de ventana pedido por la interfaz. Con g_lock tomado. */
 static void apply_window(void) {
     if (g_want == g_cur) return;
     g_cur = g_want;
-    if (g_vk) pes6_vk_set_window(g_cur);
+    if (g_vk) pes6_ge_call(set_window_job);
     if (g_cur) { g_w = ANativeWindow_getWidth(g_cur); g_h = ANativeWindow_getHeight(g_cur); }
     pthread_cond_broadcast(&g_cond);
 }
@@ -148,27 +151,50 @@ static uint64_t host_usec(void) {
 }
 
 /* El video lo copia la CPU a la pantalla, sin listas de dibujo: entonces vale la memoria y no lo que
- * la GPU conserve de ese framebuffer. */
-static void present(void) {
-    static uint64_t movie_frames, ge_lists;
-    const uint64_t t0 = host_usec(), frames = pes6_mpeg_frames(), lists = pes6_ge_lists();
-    const int movie = frames != movie_frames && lists == ge_lists && psp_display_format() == 3;
-    movie_frames = frames;
+ * la GPU conserve de ese framebuffer. Corre en el hilo del GE, detrás de lo que el juego ya dibujó. */
+static atomic_int g_shows;                        /* imágenes pedidas y sin mostrar */
+static struct { uint32_t fb, stride; int format, video; } g_show;
+
+static void show(uint32_t fb, uint32_t stride, int format, int video) {
+    static uint64_t ge_lists;
+    const uint64_t t0 = host_usec(), lists = pes6_ge_lists();
+    const int movie = video && lists == ge_lists && format == 3;
     ge_lists = lists;
-    const uint32_t fb = psp_display_framebuffer();
-    const uint8_t *mem = movie ? psp_mem_ptr(fb, psp_display_stride() * 272 * 4) : NULL;
+    const uint8_t *mem = movie ? psp_mem_ptr(fb, stride * 272 * 4) : NULL;
     if (mem) {
-        for (int y = 0; y < 272; y++) memcpy(g_frame + y * 480, mem + (size_t)y * psp_display_stride() * 4, 480 * 4);
+        for (int y = 0; y < 272; y++) memcpy(g_frame + y * 480, mem + (size_t)y * stride * 4, 480 * 4);
         pes6_ge_gl_present_pixels(g_frame, g_w, g_h);
-    } else if (!pes6_ge_gl_present(fb, g_w, g_h) &&
-               pes6_ge_read_rgba(g_frame, fb, psp_display_stride(), psp_display_format()) == 0) {
+    } else if (!pes6_ge_gl_present(fb, g_w, g_h) && pes6_ge_read_rgba(g_frame, fb, stride, format) == 0) {
         pes6_ge_gl_present_pixels(g_frame, g_w, g_h);
     }
     draw_controls();
     pes6_vk_swap();
-    g_last_present = host_usec();
-    g_present_usec += g_last_present - t0;
+    g_present_usec += host_usec() - t0;
     g_presents++;
+}
+
+static void show_job(uint64_t a, uint64_t b) {
+    show((uint32_t)a, (uint32_t)(a >> 32), (int)b, 0);
+    atomic_fetch_sub(&g_shows, 1);
+}
+
+static void show_video(void) { show(g_show.fb, g_show.stride, g_show.format, g_show.video); }
+
+static void present(void) {
+    static uint64_t movie_frames;
+    const uint64_t frames = pes6_mpeg_frames();
+    const uint32_t fb = psp_display_framebuffer(), stride = psp_display_stride();
+    const int format = psp_display_format(), video = frames != movie_frames;
+    movie_frames = frames;
+    g_last_present = host_usec();
+    if (video) {                        /* el juego espera: la imagen sale de su memoria */
+        g_show.fb = fb; g_show.stride = stride; g_show.format = format; g_show.video = video;
+        pes6_ge_call(show_video);
+        return;
+    }
+    while (atomic_load(&g_shows) >= 2) usleep(200);      /* la GPU va dos imágenes atrás */
+    atomic_fetch_add(&g_shows, 1);
+    pes6_ge_post(show_job, (uint64_t)fb | (uint64_t)stride << 32, (uint64_t)format);
 }
 
 static void wait_window(void) {
@@ -264,9 +290,14 @@ static void audio_watch(void) {
     audio_start();
 }
 
+static atomic_int g_want_report;
+static clockid_t g_game_clock;
+static int g_have_game_clock;
+
 static void on_flip(void) {
     audio_watch();
     wait_window();
+    if (atomic_exchange(&g_want_report, 0)) pes6_ge_report(stderr);
     present();
 }
 
@@ -384,6 +415,13 @@ static void nub_move(float x, float y, float k) {
 
 static uint32_t buttons_now(void) { return g_touch | g_keys | g_hat | g_stick; }
 
+static const uint32_t *g_menu_base;
+static void menu_show(void) {
+    pes6_ge_gl_present_pixels(g_menu_base, g_w, g_h);
+    pes6_vk_overlay(g_ui, g_nui, g_w, g_h);
+    pes6_vk_swap();
+}
+
 /* El juego pide una lista de partidas: queda detenido aquí, con su última imagen detrás, hasta que el
  * jugador carga, guarda, borra o vuelve. */
 static int save_menu_run(int kind, const char *prefix, const char *file, const char (*names)[21], int n,
@@ -412,9 +450,8 @@ static int save_menu_run(int kind, const char *prefix, const char *file, const c
         const ml_dev_ui ui = { ui_rect, ui_text, ui_width, g_w, g_h };
         g_nui = 0;
         pes6_savemenu_draw(&m, &ui);
-        pes6_ge_gl_present_pixels(base, g_w, g_h);
-        pes6_vk_overlay(g_ui, g_nui, g_w, g_h);
-        pes6_vk_swap();
+        g_menu_base = base;
+        pes6_ge_call(menu_show);
         usleep(16000);
     }
     while (buttons_now()) usleep(16000);          /* los botones que cerraron el menú no llegan al juego */
@@ -542,6 +579,17 @@ static void *watchdog(void *arg) {
                 (unsigned long long)psp_io_bytes_read(), psp_display_framebuffer());
         static uint64_t flips0, presents0, usec0;
         const uint64_t flips = psp_display_flips(), n = g_presents - presents0;
+        static uint64_t game0, ge0, wait0;
+        struct timespec gc = { 0, 0 };
+        uint64_t ge_ns = 0, wait_ns = 0;
+        if (g_have_game_clock) clock_gettime(g_game_clock, &gc);
+        const uint64_t game_ns = (uint64_t)gc.tv_sec * 1000000000u + (uint64_t)gc.tv_nsec;
+        pes6_ge_thread_stats(&ge_ns, &wait_ns);
+        const double per = flips > flips0 ? (double)(flips - flips0) * 1e6 : 1e6;
+        fprintf(stderr, "[cpu] por fotograma: juego %.1f ms, GE %.1f ms (%s), espera al GE %.1f ms\n",
+                (double)(game_ns - game0) / per, (double)(ge_ns - ge0) / per,
+                pes6_ge_thread_on() ? "en su hilo" : "en el del juego", (double)(wait_ns - wait0) / per);
+        game0 = game_ns; ge0 = ge_ns; wait0 = wait_ns;
         fprintf(stderr, "[rendimiento] %.1f fps del juego, %.1f imágenes/s, %.1f ms por imagen\n",
                 (double)(flips - flips0) / 15.0, (double)n / 15.0, n ? (double)(g_present_usec - usec0) / 1000.0 / (double)n : 0.0);
         flips0 = flips; presents0 = g_presents; usec0 = g_present_usec;
@@ -551,7 +599,7 @@ static void *watchdog(void *arg) {
         cuts0 = cuts;
         psp_threadman_dump(stderr);
         psp_hle_dump_recent(stderr);
-        pes6_ge_report(stderr);
+        atomic_store(&g_want_report, 1);      /* el informe del GE lo pide el hilo del juego */
         pes6_mpeg_report(stderr);
     }
     return NULL;
@@ -573,6 +621,9 @@ static void *game_thread(void *arg) {
     const int bad = !g_cur || vk_start();
     pthread_mutex_unlock(&g_lock);
     if (bad) { ANativeActivity_finish(app->activity); return NULL; }
+    /* El GE (listas, vértices, texturas y Vulkan) en su propio hilo, como en PES6-RECOMP-PSP. */
+    if (pes6_ge_thread_start(NULL) != 0) LOG("sin hilo del GE: sigue en el del juego");
+    g_have_game_clock = !pthread_getcpuclockid(pthread_self(), &g_game_clock);
     psp_display_on_vblank = on_vblank;
     psp_display_on_flip = on_flip;
     psp_threadman_set_realtime(1);

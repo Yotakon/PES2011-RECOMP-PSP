@@ -61,6 +61,7 @@ int main(int argc, char **argv) {
     alarm(argc > 2 ? atoi(argv[2]) : 20);
     psp_display_on_vblank = on_vblank;
     if (getenv("PES2011_REALTIME")) psp_threadman_set_realtime(1);
+    if (getenv("PES2011_GE_THREAD")) pes6_ge_thread_start(NULL);   /* como en Android */
     pes2011_run();
     fprintf(stderr, "scheduler returned\n");
     psp_hle_dump_recent(stderr);

@@ -393,7 +393,7 @@ public final class LauncherActivity extends Activity {
                 y += 46;
             }
             line(c, p, status, 736, 26, dim, false);
-            add(rect(286, 776, 320, 74), percent >= 0 ? percent + "%" : t("ACTUALIZAR", "UPDATE"), true, false, this::download);
+            add(rect(404, 776, 420, 74), percent >= 0 ? percent + "%" : t("ACTUALIZAR", "UPDATE"), true, false, this::download);
         } else if (screen == Screen.SOUND) {
             title(c, p, "AUDIO", later);
             line(c, p, t("Volumen general", "Master volume"), 258, 30, GREEN, true);
@@ -473,15 +473,20 @@ public final class LauncherActivity extends Activity {
             }
             if (entries.isEmpty()) line(c, p, t("No hay carpetas ni archivos .iso aquí.", "No folders or .iso files here."), y + 40, 26, dim, false);
         }
-        add(rect(620, 776, 432, 74), t("VOLVER", "BACK"), false, false, this::back);
+        /* En el panel de actualización los dos botones van en pareja, centrados en el panel. */
+        add(screen == Screen.UPDATE ? rect(848, 776, 420, 74) : rect(620, 776, 432, 74),
+                t("VOLVER", "BACK"), false, false, this::back);
         focus = Math.max(0, Math.min(focus, items.size() - 1));
         for (int i = 0; i < items.size(); i++) {
             final Item it = items.get(i);
             final float[] r = it.r;
+            /* ACTUALIZAR no lleva marco: su brillo late, más fuerte cuando está seleccionado. */
+            final boolean shine = screen == Screen.UPDATE && it.chosen;
+            if (shine) glow(c, p, r, 14, i == focus ? 1.6f : 0.6f);
             p.setStyle(Paint.Style.FILL);
             p.setColor(it.chosen ? GREEN : 0xFF181818);
             c.drawRoundRect(r[0], r[1], r[2], r[3], 14, 14, p);
-            if (i == focus) outline(c, p, r[0], r[1], r[2], r[3], it.chosen);
+            if (i == focus && !shine) outline(c, p, r[0], r[1], r[2], r[3], it.chosen);
             p.setColor(it.chosen ? 0xFF101010 : 0xFFE7E7E7);
             p.setTypeface(Typeface.DEFAULT_BOLD);
             p.setTextSize(28);
@@ -551,41 +556,58 @@ public final class LauncherActivity extends Activity {
                       : "PES belongs to Konami. This project is not affiliated with or endorsed by Konami.", 664, 24, dim, false);
     }
 
+    /* Halo verde que late (1,4 s): avisa de la versión nueva. Es un brillo, no el marco de selección. */
+    private static void glow(Canvas c, Paint p, float[] r, float radius, float strength) {
+        final double t = System.currentTimeMillis() % 1400 / 1400.0;
+        final float k = (float) (0.5 - 0.5 * Math.cos(2 * Math.PI * t));
+        p.setStyle(Paint.Style.STROKE);
+        p.setColor(GREEN);
+        for (int i = 4; i >= 1; i--) {
+            p.setAlpha((int) ((25 + 75 * k) * strength * (5 - i) / 4));
+            p.setStrokeWidth(i * (6 + 6 * k));
+            c.drawRoundRect(r[0], r[1], r[2], r[3], radius, radius, p);
+        }
+        p.setAlpha(255);
+    }
+
     /* Píldora abajo a la derecha: su texto es el estado de la búsqueda. */
     private void drawUpdate(Canvas c, Paint p) {
         final float[] r = { dw + UPDATE[0], UPDATE[1], dw + UPDATE[2], UPDATE[3] };
         final float cx = r[0] + 40, cy = (r[1] + r[3]) / 2;
-        if (apkUrl != null) {                       /* versión nueva: halo verde que late (1,4 s) */
-            final double t = System.currentTimeMillis() % 1400 / 1400.0;
-            final float k = (float) (0.5 - 0.5 * Math.cos(2 * Math.PI * t));
-            p.setStyle(Paint.Style.STROKE);
-            p.setColor(GREEN);
-            for (int i = 4; i >= 1; i--) {
-                p.setAlpha((int) ((25 + 75 * k) * (5 - i) / 4));
-                p.setStrokeWidth(i * (6 + 6 * k));
-                c.drawRoundRect(r[0], r[1], r[2], r[3], 32, 32, p);
-            }
-            p.setAlpha(255);
+        /* Con versión nueva: verde y con el brillo de ACTUALIZAR. Sin ella, apagado y en blanco; el marco
+         * solo marca la selección. */
+        final boolean on = apkUrl != null;
+        if (on) {
+            glow(c, p, r, 32, selected == UPDATER ? 1.6f : 0.8f);
             view.postInvalidateDelayed(40);
         }
         p.setStyle(Paint.Style.FILL);
-        p.setColor(0xFF181818);
+        p.setColor(on ? GREEN : 0xFF181818);
         c.drawRoundRect(r[0], r[1], r[2], r[3], 32, 32, p);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(selected == UPDATER ? 7 : 3);
-        p.setColor(GREEN);
-        c.drawRoundRect(r[0], r[1], r[2], r[3], 32, 32, p);
-        p.setStrokeWidth(5);                                   /* flecha de descarga */
-        c.drawLine(cx, cy - 15, cx, cy + 8, p);
-        c.drawLine(cx - 10, cy, cx, cy + 11, p);
-        c.drawLine(cx + 10, cy, cx, cy + 11, p);
-        c.drawLine(cx - 13, cy + 19, cx + 13, cy + 19, p);
+        if (!on) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(selected == UPDATER ? 7 : 3);
+            p.setColor(selected == UPDATER ? 0xFFFFFFFF : 0xFF3A3A3A);
+            c.drawRoundRect(r[0], r[1], r[2], r[3], 32, 32, p);
+        }
+        final android.graphics.Path arrow = new android.graphics.Path();   /* flecha gruesa hacia abajo */
+        arrow.moveTo(cx - 6, cy - 17);
+        arrow.lineTo(cx + 6, cy - 17);
+        arrow.lineTo(cx + 6, cy);
+        arrow.lineTo(cx + 17, cy);
+        arrow.lineTo(cx, cy + 18);
+        arrow.lineTo(cx - 17, cy);
+        arrow.lineTo(cx - 6, cy);
+        arrow.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFFFFFFF);
+        c.drawPath(arrow, p);
         final String label = checking ? (es ? "Buscando..." : "Checking...")
                 : percent >= 0 ? (es ? "Descargando " : "Downloading ") + percent + "%"
                 : apkUrl != null ? (es ? "Actualizar " : "Update ") + apkVersion
                 : (es ? "Buscar actualización" : "Check for updates");
         p.setStyle(Paint.Style.FILL);
-        p.setColor(0xFFEBEBEB);
+        p.setColor(on ? 0xFF101010 : 0xFFEBEBEB);
         p.setTypeface(Typeface.DEFAULT_BOLD);
         p.setTextSize(25);
         final float w = p.measureText(label);

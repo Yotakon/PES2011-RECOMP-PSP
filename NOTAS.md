@@ -1,1 +1,3 @@
-- Gráficos: ajuste en la iluminación y el dibujo de los modelos 3D (caras y cabellos como en el juego original).
+- Gráficos: el dibujado corre en su propio hilo, para mejorar la fluidez.
+- Actualizaciones: nuevo botón de actualización en el menú, apagado si no hay versión nueva y verde con brillo si la hay; botones de la ventana de cambios centrados.
+- Diagnóstico: el registro muestra el tiempo por fotograma del juego y de los gráficos.
