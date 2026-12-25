@@ -21,6 +21,10 @@ static void on_vblank(void) {
         every = e ? atoi(e) : 0;
     }
     const unsigned long long v = psp_display_vblanks();
+#ifdef PES6_USE_VK
+    /* Prueba del render de Android sin ventana: cada vblank cierra el fotograma, como en el teléfono. */
+    pes6_ge_gl_present(psp_display_framebuffer(), 480, 272);
+#endif
     if (pad && *pad && !next) {
         char *q;
         next = strtoull(pad, &q, 0);
@@ -60,6 +64,10 @@ int main(int argc, char **argv) {
     signal(SIGALRM, on_end); signal(SIGSEGV, on_end); signal(SIGABRT, on_end);
     alarm(argc > 2 ? atoi(argv[2]) : 20);
     psp_display_on_vblank = on_vblank;
+#ifdef PES6_USE_VK
+    if (pes6_ge_gl_enable(1)) { fprintf(stderr, "Vulkan no arrancó\n"); return 1; }
+    pes6_ge_gl_configure(1, 0, 1);
+#endif
     if (getenv("PES2011_REALTIME")) psp_threadman_set_realtime(1);
     pes2011_run();
     fprintf(stderr, "scheduler returned\n");

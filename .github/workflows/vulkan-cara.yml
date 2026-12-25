@@ -1,0 +1,75 @@
+name: Prueba Vulkan de la cara
+
+# Dibuja el editor de cabeza del primer arranque con el rasterizador de software y con el render
+# Vulkan de Android (lavapipe, sin ventana); las capturas van a la release "registros".
+on:
+  push:
+    branches: [prueba-vulkan-cara]
+
+permissions:
+  contents: write
+
+jobs:
+  cara:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      DATOS: Yotakon/PES-PSP
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Yotakon/PES-PSP
+          ref: PES2011PSP
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: build/datos
+          sparse-checkout: |
+            ULUS10553_EBOOT.BIN
+            OVER.cpk
+          sparse-checkout-cone-mode: false
+      - name: Herramientas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build clang zlib1g-dev python3-pil glslc libvulkan-dev mesa-vulkan-drivers
+      - name: Compilar (software y Vulkan)
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          gh release download 2011 --pattern ULUS10553.iso --dir "$RUNNER_TEMP" -R $DATOS
+          tools/build.sh build/datos/ULUS10553_EBOOT.BIN "$RUNNER_TEMP/ULUS10553.iso" build/datos/OVER.cpk 1 > build/build.log 2>&1 || { tail -40 build/build.log; exit 1; }
+          S=runtime/common/shaders; mkdir -p build/spv
+          for f in ge.vert ge.frag ov.vert ov.frag; do glslc -O $S/$f -o build/spv/$f.spv; done
+          python3 tools/spv2c.py build/spv/{ge.vert,ge.frag,ov.vert,ov.frag}.spv build/spv/ge_vk_spv.h
+          INC="-Ithird_party/psprecomp/include -Iruntime/desktop -Iruntime/common -Ibuild/gen -Ibuild/spv"
+          VK="-DPES6_HAVE_GL -DPES6_USE_VK -DPES6_VK_HEADLESS"
+          clang -c -O2 -w $INC $VK runtime/common/ge.c -o build/ge_vk.o
+          clang -O1 $INC $VK runtime/desktop/main.c runtime/desktop/overlays.c build/ge_vk.o \
+            $(ls build/obj/*.o | grep -v '/ge\.o$') build/tk/libpsprecomp.a -ldl -lm -lpthread -lz -o build/run/pes2011-vk
+      - name: Capturar
+        run: |
+          EBOOT=$PWD/build/datos/ULUS10553_EBOOT.BIN
+          PAD=$(for k in $(seq 1 10); do printf '%d:0x4000,' $((k*900)); done)
+          caso() {   # nombre binario [variable=valor]
+            mkdir -p "build/caso/$1/run"
+            ( cd "build/caso/$1" && env PES6_DISC_ISO="$RUNNER_TEMP/ULUS10553.iso" PES2011_PAD="$PAD" PES2011_SHOTS=900 $3 \
+                "$2" "$EBOOT" 600 > log 2>&1 || true ) &
+          }
+          caso software "$PWD/build/run/pes2011"
+          caso vulkan "$PWD/build/run/pes2011-vk"
+          caso vulkan_cpu "$PWD/build/run/pes2011-vk" PES6_GPU_XFORM=0
+          wait
+          mkdir -p build/out
+          for c in software vulkan vulkan_cpu; do
+            tail -20 build/caso/$c/log
+            for v in 10800 12600; do
+              [ ! -f build/caso/$c/run/shot-$v.ppm ] || python3 -c "from PIL import Image; Image.open('build/caso/$c/run/shot-$v.ppm').save('build/out/cara_${c}_$v.png')"
+            done
+            grep -a '^ge_vk' build/caso/$c/log > build/out/cara_$c.log || true
+          done
+          ls -l build/out
+      - name: Subir capturas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          find build/out -type f -size +0 | sort | while read -r f; do gh release upload registros "$f" --clobber; done
