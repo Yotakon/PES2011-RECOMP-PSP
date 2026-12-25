@@ -45,10 +45,13 @@ int pes11_ge_read_rgba(uint32_t *out, uint32_t addr, uint32_t stride, int format
  * every primitive to the GPU from then on, at `scale` x 480x272. Each vblank the host
  * calls pes11_ge_gl_present with the displayed buffer's address; if it returns 0 the
  * GPU does not hold that buffer and the host passes its pixels (480x272 RGBA) to
- * pes11_ge_gl_present_pixels instead. */
+ * pes11_ge_gl_present_pixels instead. The frame can be wider than 480 PSP pixels:
+ * pes11_ge_gl_set_wide_max fixes the widest target and pes11_ge_gl_set_wide its current
+ * width (both even, 480..1024). */
 int  pes11_ge_gl_enable(int scale);
 void pes11_ge_gl_configure(int scale, int smooth_textures, int smooth_present);
-void pes11_ge_gl_set_stretch(int on);   /* 1: la imagen llena la pantalla */
+void pes11_ge_gl_set_wide_max(int max);
+void pes11_ge_gl_set_wide(int w);
 int  pes11_ge_gl_present(uint32_t display_addr, int win_w, int win_h);
 void pes11_ge_gl_present_pixels(const uint32_t *rgba, int win_w, int win_h);
 

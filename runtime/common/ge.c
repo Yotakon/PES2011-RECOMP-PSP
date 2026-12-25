@@ -811,10 +811,10 @@ static void draw_triangle(const draw_ctx *c, const svert *a, const svert *b, con
     }
 }
 
-/* Widescreen (docs/31): the frame's width in PSP pixels; set by the GPU back ends, 480 in software. */
+/* Pantalla ancha (docs/estado.md): ancho del cuadro en píxeles PSP; lo fija el backend Vulkan, 480 en software. */
 static int g_view_wide = 480;
 
-/* The viewport's x scale. The match camera is told the wide screen (widescreen.c), so its projection
+/* The viewport's x scale. The match camera is told the wide screen (camera.c), so its projection
  * fits W pixels into -1..1, but the game still sets a viewport 480 across: stretched back here, or the
  * players come out narrow. Only for a projection with that shape (a 3D picture in a menu keeps 480). */
 static inline float vp_xscale(void) {
@@ -2271,7 +2271,7 @@ static int capture_here(const char *path, uint32_t addr, uint32_t stride, int fo
         if (getenv("PES11_CAPTURE_FULL") && gl_capture_full(path, addr) == 0) return 0;
         static uint32_t img[1024 * 272];
         int w = 480;
-        if (gl_read_rgba_w(img, addr, &w) == 0) {      /* the whole frame, wider in widescreen (docs/31) */
+        if (gl_read_rgba_w(img, addr, &w) == 0) {      /* the whole frame, wider in widescreen (docs/estado.md) */
             FILE *gf = fopen(path, "wb");
             if (!gf) return -1;
             fprintf(gf, "P6\n%d 272\n255\n", w);

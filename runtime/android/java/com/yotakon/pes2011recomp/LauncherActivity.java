@@ -529,8 +529,8 @@ public final class LauncherActivity extends Activity {
             add(rect(286, 466, 540, 74), "Original (PSP)", fullChoice == 0, false, () -> { fullChoice = 0; saveChoices(); });
             add(rect(846, 466, 540, 74), t("Pantalla completa", "Full screen"), fullChoice == 1, false,
                     () -> { fullChoice = 1; saveChoices(); });
-            line(c, p, fullChoice == 1 ? t("La imagen llena la pantalla; si es más ancha que 16:9, se estira.",
-                                            "The picture fills the screen; wider than 16:9, it is stretched.")
+            line(c, p, fullChoice == 1 ? t("La imagen llena la pantalla: en el partido la cámara ve más campo y el resto se centra sin deformarse.",
+                                            "The picture fills the screen: the match camera sees more of the pitch and the rest stays centred without stretching.")
                     : t("Como el juego original, con bordes negros donde sobre pantalla.",
                         "As the original game, with black bars on spare screen."), 566, 24, dim, false);
             line(c, p, t("Cámara del partido", "Match camera"), 618, 30, GREEN, true);

@@ -26,6 +26,27 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - Se compila con `tools/gen.sh` y `tools/android_build.sh` (`.github/workflows/apk.yml`; necesita el secreto `PRIVATE_REPO_TOKEN`).
   Sin probar todavía en un dispositivo real.
 
+## Pantalla completa (25/12/2026)
+- `runtime/common/camera.c` engancha `projection_update` (`0x08808CFC`): en las escenas de partido y
+  entrenamiento (`0x08B0A9FC` = 9, 15 o 17) cambia temporalmente `SCREEN_W/H` (`0x08B01F54/58`) al
+  ancho del cuadro (`pes_camera_set_wide`) y al alto de PS2 (384) si la cámara PS2 está activa, o a
+  272 si es la de PSP. La función original rehace la proyección GE (`0x08B02180`: `P0 = 2f/ancho`,
+  `P5 = -2f/alto`) y las matrices en píxeles (`0x08B02000`/`0x08B02100`, centro 2048); estas dos se
+  escalan por `272/alto` para mantener indicadores y nombres en su sitio. La focal está en
+  `0x08B01F40` y las escenas de menú siguen en 480x272.
+- `runtime/common/ge_vk.c` tiene destinos del ancho máximo (`pes11_ge_gl_set_wide_max`) y un ancho
+  actual (`pes11_ge_gl_set_wide`, aplicado en el hilo del GE). `ge.c` ensancha el viewport solo si la
+  proyección tiene la forma del cuadro (`vp_xscale`), centra el 2D de 480 en el medio y estira solo
+  el 2D que ocupa toda la pantalla. Sin `set_stretch`: la imagen no se deforma.
+- Android: "Pantalla completa" calcula el ancho del cuadro como el par más cercano a
+  `272·anchoVentana/altoVentana` (`480..1024`); "Original (PSP)" mantiene 480x272. El ancho se
+  actualiza al cambiar la ventana y se aplica también a `camera.c`.
+- Pruebas de escritorio sin ventana: `PES11_GPU=1` con `-DPES11_USE_VK -DPES11_VK_HEADLESS` (lavapipe)
+  y `PES11_WIDE=<ancho>`; `PES2011_SHOTS` captura el cuadro ancho y `PES11_CAPTURE_FULL=1` la
+  resolución interna. Comprobado en escritorio (Vulkan/lavapipe) a 604x272: menús y secuencia 3D
+  previa al partido (estadio, túnel y alineaciones) a todo el ancho sin deformarse. Falta probar el
+  partido en juego y el dispositivo.
+
 ## Pendiente
 - Probar controles más allá del primer menú; audio, vídeo y guardado.
 - Firmware sin implementar visto al ejecutar: `0x469989AD` (scePower), `sceImposeSetLanguageMode`,

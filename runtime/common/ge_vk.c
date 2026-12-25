@@ -403,9 +403,8 @@ typedef struct {
 
 static struct {
     int on, scale, ready;
-    int wide;
+    int wide, wide_max;
     int smooth_tex, smooth_present;
-    int stretch;                     /* la imagen llena la ventana en vez de conservar su forma */
     VkInstance inst;
     VkPhysicalDevice phys;
     VkDevice dev;
@@ -1304,7 +1303,8 @@ static void vk_frame_ready(void) {
 
 int pes11_ge_gl_enable(int scale) {
     G.scale = scale < 1 ? 1 : scale > 4 ? 4 : scale;
-    G.wide = 480;
+    if (G.wide_max < 480) G.wide_max = 480;
+    if (G.wide < 480 || G.wide > G.wide_max) G.wide = 480;
     {
         const char *mask = getenv("PES11_GLX");
         if (mask) g_glx = (int)strtol(mask, NULL, 0);
@@ -1508,7 +1508,25 @@ void pes11_ge_gl_configure(int scale, int smooth_textures, int smooth_present) {
             smooth_textures ? "smoothed" : "sharp", smooth_present ? "smoothly" : "sharp");
 }
 
-void pes11_ge_gl_set_stretch(int on) { G.stretch = !!on; }
+void pes11_ge_gl_set_wide_max(int max) {
+    max = max < 480 ? 480 : max > 1024 ? 1024 : max & ~1;
+    if (max == G.wide_max) return;
+    if (G.ready) gl_drop_all_targets();
+    G.wide_max = max;
+    if (G.wide > max) G.wide = max;
+}
+
+static void set_wide_job(uint64_t w, uint64_t unused) {
+    (void)unused;
+    G.wide = (int)w < 480 ? 480 : (int)w > G.wide_max ? G.wide_max : (int)w;
+    g_view_wide = G.wide;
+}
+
+void pes11_ge_gl_set_wide(int w) {
+    static int last = -1;
+    w &= ~1;
+    if (w != last) { last = w; pes11_ge_post(set_wide_job, (uint64_t)w, 0); }
+}
 
 static uint32_t gl_fb_key(uint32_t addr) { return addr & 0x00FFFFFFu; }
 
@@ -1526,7 +1544,7 @@ static gl_target *gl_find_target(uint32_t addr, int create) {
         vkDeviceWaitIdle(G.dev);
         gl_drop_target(victim);
     }
-    if (gl_make_target(victim, 480 * G.scale, 272 * G.scale) != 0) { gl_drop_target(victim); return NULL; }
+    if (gl_make_target(victim, G.wide_max * G.scale, 272 * G.scale) != 0) { gl_drop_target(victim); return NULL; }
     victim->addr = key;
     victim->drawn_at = 0;
     return victim;
@@ -2101,7 +2119,7 @@ GE_STAGE static void gl_draw(const draw_ctx *c, uint32_t type, uint32_t n) {
     }
 #undef PUT
     /* Widescreen: 2D across the whole screen (a backdrop, a fade, a title bar) is stretched to the
-     * whole wide frame; the rest of the 2D stays in the middle 480 (docs/31). Across the whole
+     * whole wide frame; the rest of the 2D stays in the middle 480 (docs/estado.md). Across the whole
      * screen: one triangle, or a draw of pieces at least 32 wide that together are (backdrops and
      * clears come in 64-wide slices; a line of text is narrower pieces). */
     if (screen && pad > 0 && count >= 3) {
@@ -2266,11 +2284,10 @@ static void vk_present_picture(gl_target *t, const uint32_t *rgba, int w, int h,
     vkCmdClearColorImage(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT };
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
-    /* letterbox to the picture's shape, unless the host asked to fill the window */
+    /* letterbox to the picture's shape */
     const int ww = G.rot ? G.lg_w : (int)G.sc_ext.width, wh = G.rot ? G.lg_h : (int)G.sc_ext.height;
     int bw = ww, bh = (int)((long long)ww * sh / sw);
     if (bh > wh) { bh = wh; bw = (int)((long long)wh * sw / sh); }
-    if (G.stretch) { bw = ww; bh = wh; }
     const int bx = (ww - bw) / 2, by = (wh - bh) / 2;
     VkImageBlit blit = { 0 };
     blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; blit.srcSubresource.layerCount = 1;
@@ -2476,6 +2493,12 @@ int pes11_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
         if (mm < 0) mm = getenv("PES11_MEM_MAP") != NULL;
         if (mm && G.tick % 1800 == 0) mem_dump("30 s");
     }
+#ifdef PES11_VK_HEADLESS
+    /* Sin superficie: se termina el cuadro como haría la presentación (espera y siguiente ranura). */
+    vkQueueWaitIdle(G.queue);
+    G.fidx = (G.fidx + 1) % VK_NFRAMES;
+    return 1;
+#endif
     if (G.tick % 300 == 0) {                        /* where the memory is going (docs/43) */
         VkDeviceSize vb = 0;
         for (int i = 0; i < VK_NFRAMES; i++) vb += G.fr[i].vsize;

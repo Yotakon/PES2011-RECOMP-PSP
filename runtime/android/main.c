@@ -109,6 +109,31 @@ static void apply_window(void) {
 /* Lo elegido en "Gráficos" del menú (LauncherActivity). Sin elección: resolución según el alto de la
  * pantalla (hasta 3x) y pantalla completa si es más ancha que 16:9. */
 static int g_ge_thread;   /* "Gráficos en hilo aparte": apagado si no se elige */
+static int g_full;        /* pantalla completa: cuadro ancho en vez de 480x272 */
+static int g_wide, g_wide_max;
+
+static int target_wide(void) {
+    if (!g_full || g_w <= 0 || g_h <= 0 || (int64_t)g_w * 272 <= (int64_t)g_h * 480) return 480;
+    int w = (int)(((long long)g_w * 272 + g_h) / (2LL * g_h)) * 2;
+    if (w > 1024) w = 1024;
+    return w < 480 ? 480 : w;
+}
+
+static void wide_max_job(uint64_t w, uint64_t unused) {
+    (void)unused;
+    pes11_ge_gl_set_wide_max((int)w);
+}
+
+/* Ancho del cuadro si la ventana cambia de tamaño; se aplica en el hilo del GE. */
+static void update_wide(void) {
+    if (!g_vk) return;
+    const int w = target_wide();
+    if (w == g_wide) return;
+    g_wide = w;
+    pes_camera_set_wide(w);
+    if (w != g_wide_max) { g_wide_max = w; pes11_ge_post(wide_max_job, (uint64_t)w, 0); }
+    pes11_ge_gl_set_wide(w);
+}
 
 static void graphics_prefs(int *scale, int *full) {
     *scale = g_h / 272;
@@ -133,10 +158,14 @@ static int vk_start(void) {
     pes11_vk_set_window(g_cur);
     int scale, full;
     graphics_prefs(&scale, &full);
+    g_full = full;
     if (pes11_ge_gl_enable(scale)) { LOG("Vulkan no arrancó"); return -1; }
     pes11_ge_gl_configure(scale, 0, 1);
-    pes11_ge_gl_set_stretch(full);
-    LOG("[graficos] resolución %dx, %s", scale, full ? "pantalla completa" : "formato original");
+    g_wide_max = g_wide = target_wide();
+    pes11_ge_gl_set_wide_max(g_wide_max);
+    pes_camera_set_wide(g_wide);
+    pes11_ge_gl_set_wide(g_wide);
+    LOG("[graficos] resolución %dx, %s (cuadro %d)", scale, full ? "pantalla completa" : "formato original", g_wide);
     g_vk = 1;
     return 0;
 }
@@ -322,6 +351,7 @@ static void on_flip(void) {
     pes11_ge_pump();
     audio_watch();
     wait_window();
+    update_wide();
     if (atomic_exchange(&g_want_report, 0)) pes11_ge_report(stderr);
     present();
 }
@@ -332,6 +362,7 @@ static void on_vblank(void) {
     pes11_ge_pump();
     audio_watch();
     wait_window();
+    update_wide();
     if (host_usec() - g_last_present >= 100000) present();
 }
 

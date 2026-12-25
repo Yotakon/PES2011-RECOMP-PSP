@@ -8,12 +8,26 @@
 #include <string.h>
 #include <unistd.h>
 #include "boot.h"
+#include "camera.h"
 #include "ge.h"
 #include "mode60.h"
 
 /* Pruebas sin ventana. PES2011_PAD="vblank:botones,..." pulsa durante 8 vblanks cada entrada;
    PES2011_SHOTS=N guarda run/shot-<vblank>.ppm cada N vblanks. */
 extern void (*psp_display_on_vblank)(void);
+extern void (*psp_display_on_flip)(void);
+static int g_gpu;
+static void on_flip(void) {
+#ifdef PES11_USE_VK
+    if (g_gpu) {
+        static uint32_t buf[1024 * 272];
+        const uint32_t fb = psp_display_framebuffer();
+        if (!pes11_ge_gl_present(fb, 0, 0) &&
+            pes11_ge_read_rgba(buf, fb, psp_display_stride(), psp_display_format()) == 0)
+            pes11_ge_gl_present_pixels(buf, 0, 0);
+    }
+#endif
+}
 static void on_vblank(void) {
     pes11_ge_pump();
     static const char *pad; static int every = -1; static unsigned long long next, until, held;
@@ -64,6 +78,21 @@ int main(int argc, char **argv) {
     alarm(argc > 2 ? atoi(argv[2]) : 20);
     psp_display_on_vblank = on_vblank;
     if (getenv("PES2011_REALTIME")) psp_threadman_set_realtime(1);
+    int wide = getenv("PES11_WIDE") ? atoi(getenv("PES11_WIDE")) : 480;
+    wide = wide < 480 ? 480 : wide > 1024 ? 1024 : wide & ~1;
+    pes_camera_set_wide(wide);
+#ifdef PES11_USE_VK
+    /* Pruebas de escritorio con el rasterizador Vulkan (p. ej. lavapipe), sin ventana. */
+    if (getenv("PES11_GPU")) {
+        const int scale = getenv("PES11_GE_SCALE") ? atoi(getenv("PES11_GE_SCALE")) : 1;
+        if (pes11_ge_gl_enable(scale)) { fprintf(stderr, "Vulkan no arrancó\n"); return 1; }
+        pes11_ge_gl_configure(scale, 0, 1);
+        pes11_ge_gl_set_wide_max(wide);
+        pes11_ge_gl_set_wide(wide);
+        g_gpu = 1;
+        psp_display_on_flip = on_flip;
+    }
+#endif
     if (getenv("PES2011_GE_THREAD")) pes11_ge_thread_start(NULL);   /* como en Android */
     pes2011_run();
     fprintf(stderr, "scheduler returned\n");
