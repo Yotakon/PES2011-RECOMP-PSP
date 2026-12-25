@@ -1,7 +1,7 @@
 # Reglas de trabajo — PES2011-RECOMP-PSP
 
 ## Objetivo
-Mejorar, depurar y avanzar la recompilación estática de Pro Evolution Soccer 6 (PSP / MIPS Allegrex) manteniendo el código limpio, compilable y sin regresiones en lo ya funcional.
+Mejorar, depurar y avanzar la recompilación estática de Pro Evolution Soccer 2011 (PSP / MIPS Allegrex) manteniendo el código limpio, compilable y sin regresiones en lo ya funcional.
 
 ## Reglas generales
 - Todos los procesos se realizarán sin aproximaciones, sin heurísticas ni invenciones.
