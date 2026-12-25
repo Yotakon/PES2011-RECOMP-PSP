@@ -3672,8 +3672,10 @@ void pes6_ge_init(void) {
     S.proj[0] = S.proj[5] = S.proj[10] = S.proj[15] = 1.0f;
 
     raster_threads_init();
+    /* El juego descarta caras (CULLENABLE/CULL) y hay que respetarlo: sin ello las caras traseras del pelo
+     * escriben profundidad y tapan a las de delante. 2 es el sentido del hardware; PES6_GE_CULL=0 lo quita. */
     const char *cull = getenv("PES6_GE_CULL");
-    g_cull_mode = cull && *cull ? atoi(cull) : 0;
+    g_cull_mode = cull && *cull ? atoi(cull) : 2;
     const char *zf = getenv("PES6_GE_ZFAIL");
     g_zfail_log = zf && *zf ? atol(zf) : 0;
     const char *nd = getenv("PES6_GE_NODRAW");
