@@ -107,6 +107,8 @@ static void apply_window(void) {
 
 /* Lo elegido en "Gráficos" del menú (LauncherActivity). Sin elección: resolución según el alto de la
  * pantalla (hasta 3x) y pantalla completa si es más ancha que 16:9. */
+static int g_ge_thread;   /* "Gráficos en hilo aparte": apagado si no se elige */
+
 static void graphics_prefs(int *scale, int *full) {
     *scale = g_h / 272;
     *scale = *scale > 3 ? 3 : *scale < 1 ? 1 : *scale;
@@ -115,8 +117,9 @@ static void graphics_prefs(int *scale, int *full) {
     snprintf(path, sizeof path, "%s/graficos.txt", g_app->activity->internalDataPath);
     FILE *f = fopen(path, "r");
     if (!f) return;
-    int s = 0, c = -1, cam = 1;
-    if (fscanf(f, "escala=%d completa=%d camara=%d", &s, &c, &cam) >= 2) {
+    int s = 0, c = -1, cam = 1, hilo = 0;
+    if (fscanf(f, "escala=%d completa=%d camara=%d hilo=%d", &s, &c, &cam, &hilo) >= 2) {
+        g_ge_thread = hilo == 1;
         pes_camera_set_ps2(cam != 0);
         if (s >= 1 && s <= 4) *scale = s;
         if (c == 0 || c == 1) *full = c;
@@ -624,7 +627,7 @@ static void *game_thread(void *arg) {
     pthread_mutex_unlock(&g_lock);
     if (bad) { ANativeActivity_finish(app->activity); return NULL; }
     /* El GE (listas, vértices, texturas y Vulkan) en su propio hilo, como en PES6-RECOMP-PSP. */
-    if (pes6_ge_thread_start(NULL) != 0) LOG("sin hilo del GE: sigue en el del juego");
+    if (g_ge_thread && pes6_ge_thread_start(NULL) != 0) LOG("sin hilo del GE: sigue en el del juego");
     g_have_game_clock = !pthread_getcpuclockid(pthread_self(), &g_game_clock);
     psp_display_on_vblank = on_vblank;
     psp_display_on_flip = on_flip;

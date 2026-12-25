@@ -231,6 +231,7 @@ public final class LauncherActivity extends Activity {
     private int focus;
     private int scaleChoice;                      /* 0: automática; 1..4 */
     private int fullChoice;                       /* 0: original; 1: pantalla completa */
+    private int threadChoice;                     /* 1: gráficos en hilo aparte */
     private int cameraChoice;                     /* 1: cámara de PS2; 0: la de PSP */
     private int controlsChoice;                   /* 0: ocultar con mando; 1: visibles; 2: ocultos */
     private int volume = 100, mono;               /* volumen general 0..100; 1: salida mono */
@@ -291,6 +292,7 @@ public final class LauncherActivity extends Activity {
         fullChoice = pref.getInt("completa", wide * 9 > tall * 16 ? 1 : 0);
         controlsChoice = pref.getInt("tactiles", 0);
         cameraChoice = pref.getInt("camara", 1);
+        threadChoice = pref.getInt("hilo", 0);
         iso = pref.getString("iso", DEFAULT_ISO);
         volume = pref.getInt("volumen", 100);
         mono = pref.getInt("mono", 0);
@@ -306,7 +308,7 @@ public final class LauncherActivity extends Activity {
 
     private void saveChoices() {
         prefs().edit().putInt("escala", scaleChoice).putInt("completa", fullChoice)
-                .putInt("tactiles", controlsChoice).putString("iso", iso).putInt("camara", cameraChoice)
+                .putInt("tactiles", controlsChoice).putString("iso", iso).putInt("camara", cameraChoice).putInt("hilo", threadChoice)
                 .putInt("volumen", volume).putInt("mono", mono).apply();
         final SharedPreferences.Editor map = prefs().edit();
         final StringBuilder keys = new StringBuilder();
@@ -316,7 +318,7 @@ public final class LauncherActivity extends Activity {
         }
         map.apply();
         write("mando.txt", keys.toString().trim() + "\n");
-        write("graficos.txt", "escala=" + scaleChoice + " completa=" + fullChoice + " camara=" + cameraChoice + "\n");
+        write("graficos.txt", "escala=" + scaleChoice + " completa=" + fullChoice + " camara=" + cameraChoice + " hilo=" + threadChoice + "\n");
         write("controles.txt", "tactiles=" + controlsChoice + "\n");
         write("iso.txt", iso + "\n");
         write("sonido.txt", "volumen=" + volume + " mono=" + mono + "\n");
@@ -479,10 +481,15 @@ public final class LauncherActivity extends Activity {
                     : t("Como el juego original, con bordes negros donde sobre pantalla.",
                         "As the original game, with black bars on spare screen."), 566, 24, dim, false);
             line(c, p, t("Cámara del partido", "Match camera"), 618, 30, GREEN, true);
-            add(rect(286, 642, 540, 74), "PS2", cameraChoice == 1, false, () -> { cameraChoice = 1; saveChoices(); });
-            add(rect(846, 642, 540, 74), "Original (PSP)", cameraChoice == 0, false, () -> { cameraChoice = 0; saveChoices(); });
-            line(c, p, cameraChoice == 1 ? t("Encuadre de PS2: se ve más campo.", "PS2 framing: more of the pitch is visible.")
-                    : t("Como el juego original de PSP.", "As the original PSP game."), 746, 24, dim, false);
+            c.drawText(t("Gráficos en hilo aparte", "Separate graphics thread"), 846, 618, p);
+            add(rect(286, 642, 260, 74), "PS2", cameraChoice == 1, false, () -> { cameraChoice = 1; saveChoices(); });
+            add(rect(566, 642, 260, 74), "PSP", cameraChoice == 0, false, () -> { cameraChoice = 0; saveChoices(); });
+            add(rect(846, 642, 260, 74), t("No", "Off"), threadChoice == 0, false, () -> { threadChoice = 0; saveChoices(); });
+            add(rect(1126, 642, 260, 74), t("Sí", "On"), threadChoice == 1, false, () -> { threadChoice = 1; saveChoices(); });
+            line(c, p, threadChoice == 1 ? t("Hilo aparte: más fluidez; el narrador puede callarse.",
+                                             "Separate thread: smoother; the commentator may go silent.")
+                    : t("Cámara PS2: se ve más campo. Sin hilo aparte, el narrador se escucha.",
+                        "PS2 camera: more pitch visible. Without the thread, the commentator is heard."), 746, 24, dim, false);
         } else if (screen == Screen.CONTROLS) {
             title(c, p, t("CONTROLES", "CONTROLS"), later);
             line(c, p, t("Botones táctiles en pantalla", "On-screen touch buttons"), 258, 30, GREEN, true);

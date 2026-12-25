@@ -1,1 +1,1 @@
-- Gráficos: cámara de partido de PS2, con más campo a la vista; la de PSP se puede elegir en el menú.
+- Gráficos: nueva opción "Gráficos en hilo aparte" (No por defecto); antes iba siempre activado.
