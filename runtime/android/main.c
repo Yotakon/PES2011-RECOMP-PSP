@@ -57,10 +57,10 @@ static pthread_cond_t g_cond = PTHREAD_COND_INITIALIZER;
 static ANativeWindow *g_want, *g_cur;
 static int g_w, g_h, g_running, g_vk;
 static uint32_t g_frame[480 * 272];
-static uint32_t g_touch, g_keys, g_hat, g_stick;
+static atomic_uint g_touch, g_keys, g_hat, g_stick;
 static uint8_t g_ax = 128, g_ay = 128;
 static atomic_int g_tap, g_back;                  /* toque y botón Atrás, para el menú de partidas */
-static float g_tap_x, g_tap_y;
+static _Atomic float g_tap_x, g_tap_y;
 static struct android_app *g_app;
 
 /* Botones táctiles con la forma de los de la PSP, en unidades PSP (alto 272); x < 0 cuenta desde la
@@ -81,8 +81,8 @@ static const struct { float x, y, hw, hh; uint32_t bit; int shape; float prm; } 
 #define NUB_Y 210.0f
 #define NUB_R 27.0f
 #define NUB_KNOB 19.0f
-static int32_t g_nub_id = -1;
-static float g_nub_x, g_nub_y;                    /* -1..1 */
+static atomic_int g_nub_id = -1;
+static _Atomic float g_nub_x, g_nub_y;           /* -1..1 */
 
 typedef struct { float x, y, u, v, r, g, b, shape, pressed, aspect; } ov_vert;
 
@@ -141,9 +141,9 @@ static int vk_start(void) {
 }
 
 static void update_pad(void) {
-    const uint8_t x = g_nub_id >= 0 ? (uint8_t)(128 + (int)(g_nub_x * 127.0f)) : g_ax;
-    const uint8_t y = g_nub_id >= 0 ? (uint8_t)(128 + (int)(g_nub_y * 127.0f)) : g_ay;
-    psp_ctrl_set(g_touch | g_keys | g_hat | g_stick, x, y);
+    const uint8_t x = atomic_load(&g_nub_id) >= 0 ? (uint8_t)(128 + (int)(atomic_load(&g_nub_x) * 127.0f)) : g_ax;
+    const uint8_t y = atomic_load(&g_nub_id) >= 0 ? (uint8_t)(128 + (int)(atomic_load(&g_nub_y) * 127.0f)) : g_ay;
+    psp_ctrl_set(atomic_load(&g_touch) | atomic_load(&g_keys) | atomic_load(&g_hat) | atomic_load(&g_stick), x, y);
 }
 
 /* Se presenta una vez por fotograma entregado por el juego (cambio de framebuffer). */
@@ -157,21 +157,26 @@ static uint64_t host_usec(void) {
 
 /* El video lo copia la CPU a la pantalla, sin listas de dibujo: entonces vale la memoria y no lo que
  * la GPU conserve de ese framebuffer. Corre en el hilo del GE, detrás de lo que el juego ya dibujó. */
+#define VSHOW_SLOTS 3                              /* copias de vídeo en vuelo (la memoria guest se reescribe) */
 static atomic_int g_shows;                        /* imágenes pedidas y sin mostrar */
-static struct { uint32_t fb, stride; int format, video; } g_show;
+static atomic_int g_vshow_busy[VSHOW_SLOTS];
+static uint32_t g_vshow[VSHOW_SLOTS][480 * 272];
+static uint64_t g_movie_lists;                    /* listas GE vistas en la última presentación */
+static uint32_t g_vframe[480 * 272];              /* copia del framebuffer de vídeo para el hilo GE */
 
-static void show(uint32_t fb, uint32_t stride, int format, int video) {
-    static uint64_t ge_lists;
-    const uint64_t t0 = host_usec(), lists = pes6_ge_lists();
-    const int movie = video && lists == ge_lists && format == 3;
-    ge_lists = lists;
-    const uint8_t *mem = movie ? psp_mem_ptr(fb, stride * 272 * 4) : NULL;
-    if (mem) {
-        for (int y = 0; y < 272; y++) memcpy(g_frame + y * 480, mem + (size_t)y * stride * 4, 480 * 4);
-        pes6_ge_gl_present_pixels(g_frame, g_w, g_h);
-    } else if (!pes6_ge_gl_present(fb, g_w, g_h) && pes6_ge_read_rgba(g_frame, fb, stride, format) == 0) {
-        pes6_ge_gl_present_pixels(g_frame, g_w, g_h);
-    }
+static void present_pixels(const uint32_t *px) {
+    const uint64_t t0 = host_usec();
+    pes6_ge_gl_present_pixels(px, g_w, g_h);
+    draw_controls();
+    pes6_vk_swap();
+    g_present_usec += host_usec() - t0;
+    g_presents++;
+}
+
+static void show(uint32_t fb, uint32_t stride, int format) {
+    const uint64_t t0 = host_usec();
+    if (!pes6_ge_gl_present(fb, g_w, g_h) && pes6_ge_read_rgba(g_vframe, fb, stride, format) == 0)
+        pes6_ge_gl_present_pixels(g_vframe, g_w, g_h);
     draw_controls();
     pes6_vk_swap();
     g_present_usec += host_usec() - t0;
@@ -179,25 +184,38 @@ static void show(uint32_t fb, uint32_t stride, int format, int video) {
 }
 
 static void show_job(uint64_t a, uint64_t b) {
-    show((uint32_t)a, (uint32_t)(a >> 32), (int)b, 0);
+    show((uint32_t)a, (uint32_t)(a >> 32), (int)b);
     atomic_fetch_sub(&g_shows, 1);
 }
 
-static void show_video(void) { show(g_show.fb, g_show.stride, g_show.format, g_show.video); }
+static void show_video_job(uint64_t slot, uint64_t unused) {
+    (void)unused;
+    present_pixels(g_vshow[slot]);
+    atomic_store(&g_vshow_busy[slot], 0);
+    atomic_fetch_sub(&g_shows, 1);
+}
 
 static void present(void) {
     static uint64_t movie_frames;
-    const uint64_t frames = pes6_mpeg_frames();
+    const uint64_t frames = pes6_mpeg_frames(), posted = pes6_ge_lists_posted();
     const uint32_t fb = psp_display_framebuffer(), stride = psp_display_stride();
     const int format = psp_display_format(), video = frames != movie_frames;
+    const int movie = video && format == 3 && posted == g_movie_lists;
     movie_frames = frames;
+    g_movie_lists = posted;
     g_last_present = host_usec();
-    if (video) {                        /* el juego espera: la imagen sale de su memoria */
-        g_show.fb = fb; g_show.stride = stride; g_show.format = format; g_show.video = video;
-        pes6_ge_call(show_video);
+    if (atomic_load(&g_shows) >= 2) return;              /* la GPU va dos imágenes atrás: no bloquear al guest */
+    if (movie) {
+        const uint8_t *mem = stride ? psp_mem_ptr(fb, stride * 272u * 4u) : NULL;
+        int slot = -1;
+        for (int i = 0; mem && i < VSHOW_SLOTS; i++)
+            if (!atomic_exchange(&g_vshow_busy[i], 1)) { slot = i; break; }
+        if (slot < 0) return;
+        for (int y = 0; y < 272; y++) memcpy(g_vshow[slot] + y * 480, mem + (size_t)y * stride * 4, 480 * 4);
+        atomic_fetch_add(&g_shows, 1);
+        pes6_ge_post(show_video_job, (uint64_t)slot, 0);
         return;
     }
-    while (atomic_load(&g_shows) >= 2) usleep(200);      /* la GPU va dos imágenes atrás */
     atomic_fetch_add(&g_shows, 1);
     pes6_ge_post(show_job, (uint64_t)fb | (uint64_t)stride << 32, (uint64_t)format);
 }
@@ -300,6 +318,7 @@ static clockid_t g_game_clock;
 static int g_have_game_clock;
 
 static void on_flip(void) {
+    pes6_ge_pump();
     audio_watch();
     wait_window();
     if (atomic_exchange(&g_want_report, 0)) pes6_ge_report(stderr);
@@ -309,6 +328,7 @@ static void on_flip(void) {
 /* Sin fotogramas nuevos (pantalla fija) solo se refresca cada 0,1 s: presentar en cada espera de
  * vblank, con varios hilos esperando, deja al juego sin tiempo en una GPU lenta. */
 static void on_vblank(void) {
+    pes6_ge_pump();
     audio_watch();
     wait_window();
     if (host_usec() - g_last_present >= 100000) present();
@@ -385,14 +405,15 @@ static void draw_controls(void) {
         if (i < NBTN) {
             x = BTN[i].x; y = BTN[i].y; hw = BTN[i].hw; hh = BTN[i].hh; prm = BTN[i].prm;
             shape = BTN[i].shape;
-            pressed = (g_touch & BTN[i].bit) != 0;
+            pressed = (atomic_load(&g_touch) & BTN[i].bit) != 0;
         } else {                                  /* 27: base del stick; 28: su mando */
             const float move = i == NBTN ? 0.0f : NUB_R - NUB_KNOB;
-            x = NUB_X + (g_nub_id >= 0 ? g_nub_x * move : 0.0f);
-            y = NUB_Y + (g_nub_id >= 0 ? g_nub_y * move : 0.0f);
+            const int nub = atomic_load(&g_nub_id) >= 0;
+            x = NUB_X + (nub ? atomic_load(&g_nub_x) * move : 0.0f);
+            y = NUB_Y + (nub ? atomic_load(&g_nub_y) * move : 0.0f);
             hw = hh = i == NBTN ? NUB_R : NUB_KNOB; prm = 1;
             shape = i == NBTN ? 27 : 28;
-            pressed = g_nub_id >= 0;
+            pressed = nub;
         }
         const float cx = x < 0 ? (float)g_w + x * k : x * k, cy = y * k;
         const float px = hw * k * 1.08f, py = hh * k * 1.08f, u = 1.08f * hw / hh, v = 1.08f;
@@ -418,7 +439,9 @@ static void nub_move(float x, float y, float k) {
     g_nub_y = dy;
 }
 
-static uint32_t buttons_now(void) { return g_touch | g_keys | g_hat | g_stick; }
+static uint32_t buttons_now(void) {
+    return atomic_load(&g_touch) | atomic_load(&g_keys) | atomic_load(&g_hat) | atomic_load(&g_stick);
+}
 
 static const uint32_t *g_menu_base;
 static void menu_show(void) {

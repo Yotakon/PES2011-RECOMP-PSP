@@ -14,6 +14,7 @@
    PES2011_SHOTS=N guarda run/shot-<vblank>.ppm cada N vblanks. */
 extern void (*psp_display_on_vblank)(void);
 static void on_vblank(void) {
+    pes6_ge_pump();
     static const char *pad; static int every = -1; static unsigned long long next, until, held;
     if (every < 0) {
         pad = getenv("PES2011_PAD");

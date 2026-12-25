@@ -83,6 +83,7 @@ static struct {
 } S;
 
 static pes6_ge_stats g_stats;
+static atomic_uint g_lists_posted;
 static uint32_t g_clut_gen;      /* bumped when a CLUT load changes the palette */
 static uint32_t g_tex_epoch;     /* bumped when texels may have changed under the GE (texture_setup) */
 static uint64_t g_tex_memo_hits, g_tex_memo_miss;
@@ -1891,6 +1892,13 @@ static void matrix_data(float *m, uint32_t *n, uint32_t count, uint32_t arg) {
  * finished frame -- its display-list ring allocator frees memory by it
  * (FUN_08813efc), and without it a penalty never starts. */
 static uint32_t g_cb[4];
+static pthread_mutex_t g_cb_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void ge_cb_get(int i, uint32_t *fn, uint32_t *arg) {
+    pthread_mutex_lock(&g_cb_mu);
+    *fn = g_cb[i]; *arg = g_cb[i + 1];
+    pthread_mutex_unlock(&g_cb_mu);
+}
 
 static void call_guest_cb(uint32_t fn, uint32_t a0, uint32_t a1) {
     if (!fn) return;
@@ -1918,7 +1926,7 @@ static void ge_callback(uint32_t fn, uint32_t a0, uint32_t a1) {
 /* On the guest's thread, inside a firmware call: what the GE thread left. */
 static void ge_deliver(void) {
     static int busy;
-    if (busy || !T.on) return;           /* a callback that calls the GE itself */
+    if (busy || !T.on || on_ge_thread()) return;   /* solo en el hilo guest, sin reentrar */
     busy = 1;
     uint32_t tail = atomic_load_explicit(&T.cb_tail, memory_order_relaxed);
     while (tail != atomic_load_explicit(&T.cb_head, memory_order_acquire)) {
@@ -1928,6 +1936,8 @@ static void ge_deliver(void) {
     }
     busy = 0;
 }
+
+void pes6_ge_pump(void) { ge_deliver(); }
 
 static void run_list(ge_list *l) {
     /* A list whose JUMPs form a cycle is ordinary (a game parks the GE on one
@@ -1975,9 +1985,12 @@ static void run_list(ge_list *l) {
             break;
 
         case C_SIGNAL: l->signal = arg + 1; break;
-        case C_FINISH:                       /* the END that follows ends the list */
-            ge_callback(g_cb[2], arg & 0xFFFF, g_cb[3]);
+        case C_FINISH: {                     /* the END that follows ends the list */
+            uint32_t fn, carg;
+            ge_cb_get(2, &fn, &carg);
+            ge_callback(fn, arg & 0xFFFF, carg);
             break;
+        }
         case C_END:
             if (pending_signal) {
                 /* SIGNAL + END is a software interrupt. Three of its
@@ -1986,8 +1999,11 @@ static void run_list(ge_list *l) {
                 uint32_t sig = pending_signal - 1;
                 uint32_t behaviour = (sig >> 16) & 0xFF;
                 uint32_t target = (((sig & 0xFFFF) << 16) | (arg & 0xFFFF)) & 0x0FFFFFFFu;
-                if (behaviour >= 1 && behaviour <= 3)       /* HANDLER_SUSPEND / CONTINUE / PAUSE */
-                    ge_callback(g_cb[0], sig & 0xFFFF, g_cb[1]);
+                if (behaviour >= 1 && behaviour <= 3) {     /* HANDLER_SUSPEND / CONTINUE / PAUSE */
+                    uint32_t fn, carg;
+                    ge_cb_get(0, &fn, &carg);
+                    ge_callback(fn, sig & 0xFFFF, carg);
+                }
                 if (behaviour == 0x10) l->pc = target & ~3u;
                 else if (behaviour == 0x11) {
                     if (l->sp < CALL_DEPTH) {
@@ -2090,6 +2106,7 @@ static void hle_ListEnQueue(void) {
     ge_deliver();
     const uint32_t pc = psp_arg(0) & 0x0FFFFFFCu, stall = psp_arg(1) & 0x0FFFFFFCu;
     const uint32_t id = g_next_id;
+    atomic_fetch_add_explicit(&g_lists_posted, 1, memory_order_relaxed);
     if (T.on) {
         pes6_ge_post(list_job, (uint64_t)pc | (uint64_t)stall << 32, id);
     } else if (list_run_new(pc, stall, id) != 0) {
@@ -2117,15 +2134,27 @@ static void hle_Sync(void) {
 }
 
 static void hle_SetCallback(void) {
+    ge_deliver();
     const uint32_t d = psp_arg(0);
-    for (int i = 0; i < 4; i++) g_cb[i] = d ? psp_read32(d + 4u * (uint32_t)i) : 0;
+    uint32_t v[4] = { 0, 0, 0, 0 };
+    for (int i = 0; i < 4; i++) v[i] = d ? psp_read32(d + 4u * (uint32_t)i) : 0;
+    pthread_mutex_lock(&g_cb_mu);
+    memcpy(g_cb, v, sizeof g_cb);
+    pthread_mutex_unlock(&g_cb_mu);
     psp_ret(0);                                  /* callback id */
 }
-static void hle_UnsetCallback(void) { memset(g_cb, 0, sizeof g_cb); psp_ret(0); }
+static void hle_UnsetCallback(void) {
+    ge_deliver();
+    pthread_mutex_lock(&g_cb_mu);
+    memset(g_cb, 0, sizeof g_cb);
+    pthread_mutex_unlock(&g_cb_mu);
+    psp_ret(0);
+}
 
 /* sceGeGetCmd(cmd): the current value of a command register. */
 static void hle_GetCmd(void) {
     ge_drain();
+    ge_deliver();
     uint32_t c = psp_arg(0) & 0xFF;
     psp_ret((c << 24) | (S.cmd[c] & 0xFFFFFFu));
 }
@@ -2175,6 +2204,7 @@ void pes6_ge_init(void) {
 }
 
 uint64_t pes6_ge_lists(void) { ge_drain(); return g_stats.lists; }
+uint64_t pes6_ge_lists_posted(void) { return atomic_load_explicit(&g_lists_posted, memory_order_relaxed); }
 
 void pes6_ge_report(FILE *out) {
     ge_drain();

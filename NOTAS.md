@@ -1,1 +1,1 @@
-- Audio: corrige la cabecera `fact` extendida de los ATRAC3plus de PES 2011 (comentarios) y el estado de archivo cargado completo, para que las frases terminen y se reproduzcan completas; pendiente de probar en el juego.
+- Gráficos: hilo GE corregido (callbacks entregados en vblank/flip, estado de callbacks protegido y presentación sin esperas bloqueantes en el hilo del juego, vídeo con copia y cola en el hilo GE); pendiente de probar en el dispositivo.

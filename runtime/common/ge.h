@@ -38,6 +38,7 @@ int pes6_ge_capture(const char *path, uint32_t addr, uint32_t stride, int format
 /* Same conversion into a 480x272 buffer of 0xAABBGGRR pixels (R in the low
  * byte), for a host window. Returns 0 on success. */
 uint64_t pes6_ge_lists(void);   /* listas de dibujo ejecutadas */
+uint64_t pes6_ge_lists_posted(void);   /* listas puestas en cola (hilo guest) */
 int pes6_ge_read_rgba(uint32_t *out, uint32_t addr, uint32_t stride, int format);
 
 /* GPU rasterization on Vulkan (PES6_USE_VK=1; see ge_vk.c). pes6_ge_gl_enable sends
@@ -62,6 +63,8 @@ int  pes6_ge_thread_start(void (*on_thread)(void));
 int  pes6_ge_thread_on(void);
 void pes6_ge_post(pes6_ge_job fn, uint64_t a, uint64_t b);
 void pes6_ge_call(void (*fn)(void));
+/* Entrega en el hilo guest los callbacks que dejó el hilo GE (vblank, flip o llamada GE). */
+void pes6_ge_pump(void);
 /* The GE thread's CPU so far, and how long the game has waited for it. */
 void pes6_ge_thread_stats(uint64_t *cpu_ns, uint64_t *wait_ns);
 
