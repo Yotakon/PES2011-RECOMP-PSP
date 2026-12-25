@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-"""spv2c.py <ge.vert.spv> <ge.frag.spv> <ov.vert.spv> <ov.frag.spv> <out.h>: SPIR-V binaries as C arrays (glslc output -> ge_vk_spv.h)."""
+"""spv2c.py <ge.vert.spv> <ge.frag.spv> <ov.vert.spv> <ov.frag.spv> [<ge_pull.vert.spv>]
+            [<ge_tex.comp.spv>] <out.h>: SPIR-V binaries as C arrays (glslc/glslangValidator
+            output -> ge_vk_spv.h)."""
 import struct, sys
 def arr(name, path):
     d = open(path, "rb").read()
     w = struct.unpack("<%dI" % (len(d) // 4), d)
     body = ",".join("0x%08x" % x for x in w)
     return "static const uint32_t %s[%d] = {%s};\n" % (name, len(w), body)
-open(sys.argv[5], "w").write("#include <stdint.h>\n" + arr("ge_vert_spv", sys.argv[1]) + arr("ge_frag_spv", sys.argv[2]) +
-                              arr("ov_vert_spv", sys.argv[3]) + arr("ov_frag_spv", sys.argv[4]))
+names = ["ge_vert_spv", "ge_frag_spv", "ov_vert_spv", "ov_frag_spv",
+         "ge_pull_vert_spv", "ge_tex_comp_spv"]
+paths = sys.argv[1:-1]
+out = sys.argv[-1]
+if len(paths) not in (4, 5, 6):
+    sys.exit("uso: spv2c.py ge.vert.spv ge.frag.spv ov.vert.spv ov.frag.spv [ge_pull.vert.spv] "
+             "[ge_tex.comp.spv] out.h")
+names = names[:len(paths)]
+open(out, "w").write("#include <stdint.h>\n" + "".join(arr(n, p) for n, p in zip(names, paths)))

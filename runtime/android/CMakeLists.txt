@@ -37,13 +37,16 @@ set(SH "${ROOT}/runtime/common/shaders")
 set(SPV "${CMAKE_CURRENT_BINARY_DIR}/spv")
 file(MAKE_DIRECTORY "${SPV}")
 add_custom_command(OUTPUT "${SPV}/ge_vk_spv.h"
-    COMMAND ${GLSLC} -O "${SH}/ge.vert" -o "${SPV}/ge.vert.spv"
-    COMMAND ${GLSLC} -O "${SH}/ge.frag" -o "${SPV}/ge.frag.spv"
-    COMMAND ${GLSLC} -O "${SH}/ov.vert" -o "${SPV}/ov.vert.spv"
-    COMMAND ${GLSLC} -O "${SH}/ov.frag" -o "${SPV}/ov.frag.spv"
+    COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${SH}/ge.vert" -o "${SPV}/ge.vert.spv"
+    COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${SH}/ge.frag" -o "${SPV}/ge.frag.spv"
+    COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${SH}/ov.vert" -o "${SPV}/ov.vert.spv"
+    COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${SH}/ov.frag" -o "${SPV}/ov.frag.spv"
+    COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${SH}/ge_pull.vert" -o "${SPV}/ge_pull.vert.spv"
+    COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${SH}/ge_tex.comp" -o "${SPV}/ge_tex.comp.spv"
     COMMAND python3 "${ROOT}/tools/spv2c.py" "${SPV}/ge.vert.spv" "${SPV}/ge.frag.spv"
-            "${SPV}/ov.vert.spv" "${SPV}/ov.frag.spv" "${SPV}/ge_vk_spv.h"
-    DEPENDS "${SH}/ge.vert" "${SH}/ge.frag" "${SH}/ov.vert" "${SH}/ov.frag" "${ROOT}/tools/spv2c.py")
+            "${SPV}/ov.vert.spv" "${SPV}/ov.frag.spv" "${SPV}/ge_pull.vert.spv" "${SPV}/ge_tex.comp.spv"
+            "${SPV}/ge_vk_spv.h"
+    DEPENDS "${SH}/ge.vert" "${SH}/ge.frag" "${SH}/ov.vert" "${SH}/ov.frag" "${SH}/ge_pull.vert" "${SH}/ge_tex.comp" "${ROOT}/tools/spv2c.py")
 add_custom_target(ge_shaders DEPENDS "${SPV}/ge_vk_spv.h")
 add_dependencies(pes2011 ge_shaders)
 target_include_directories(pes2011 PRIVATE "${SPV}")

@@ -53,6 +53,8 @@ static PFN_vkCmdClearColorImage pf_vkCmdClearColorImage;
 static PFN_vkCmdClearDepthStencilImage pf_vkCmdClearDepthStencilImage;
 static PFN_vkCmdCopyBufferToImage pf_vkCmdCopyBufferToImage;
 static PFN_vkCmdCopyImageToBuffer pf_vkCmdCopyImageToBuffer;
+static PFN_vkCmdDispatch pf_vkCmdDispatch;
+static PFN_vkCreateComputePipelines pf_vkCreateComputePipelines;
 static PFN_vkCmdDraw pf_vkCmdDraw;
 static PFN_vkCmdDrawIndexed pf_vkCmdDrawIndexed;
 static PFN_vkCmdBindIndexBuffer pf_vkCmdBindIndexBuffer;
@@ -136,6 +138,8 @@ static PFN_vkWaitForFences pf_vkWaitForFences;
 #define vkCmdClearDepthStencilImage pf_vkCmdClearDepthStencilImage
 #define vkCmdCopyBufferToImage pf_vkCmdCopyBufferToImage
 #define vkCmdCopyImageToBuffer pf_vkCmdCopyImageToBuffer
+#define vkCmdDispatch pf_vkCmdDispatch
+#define vkCreateComputePipelines pf_vkCreateComputePipelines
 #define vkCmdDraw pf_vkCmdDraw
 #define vkCmdDrawIndexed pf_vkCmdDrawIndexed
 #define vkCmdBindIndexBuffer pf_vkCmdBindIndexBuffer
@@ -232,6 +236,8 @@ static void vk_resolve(VkInstance inst) {
     pf_vkCmdClearDepthStencilImage = (PFN_vkCmdClearDepthStencilImage)pf_gipa(inst, "vkCmdClearDepthStencilImage");
     pf_vkCmdCopyBufferToImage = (PFN_vkCmdCopyBufferToImage)pf_gipa(inst, "vkCmdCopyBufferToImage");
     pf_vkCmdCopyImageToBuffer = (PFN_vkCmdCopyImageToBuffer)pf_gipa(inst, "vkCmdCopyImageToBuffer");
+    pf_vkCmdDispatch = (PFN_vkCmdDispatch)pf_gipa(inst, "vkCmdDispatch");
+    pf_vkCreateComputePipelines = (PFN_vkCreateComputePipelines)pf_gipa(inst, "vkCreateComputePipelines");
     pf_vkCmdDraw = (PFN_vkCmdDraw)pf_gipa(inst, "vkCmdDraw");
     pf_vkCmdDrawIndexed = (PFN_vkCmdDrawIndexed)pf_gipa(inst, "vkCmdDrawIndexed");
     pf_vkCmdBindIndexBuffer = (PFN_vkCmdBindIndexBuffer)pf_gipa(inst, "vkCmdBindIndexBuffer");
@@ -323,6 +329,8 @@ static unsigned g_vwrap, g_vgrow;
 #define VK_NFRAMES      3
 #define VK_TSTAGE_BYTES ((VkDeviceSize)8 << 20)    /* texture staging per frame slot (a big one takes the slow path) */
 #define VK_VBUF_BYTES   ((VkDeviceSize)sizeof(gl_vert) * GL_MAX_VERTS)
+#define GL_MAX_IDX      GL_MAX_VERTS          /* indices (GPU vertex pull) per flush */
+#define GL_MAX_RAW      ((uint32_t)16 << 20)  /* raw PSP vertices per flush */
 #define VK_MAX_PIPES    4096          /* grown on demand; never wiped (each new one is a compile) */
 #define VK_MAX_SC       8
 #define OV_STRIDE       40                /* the touch controls' vertex: 10 floats (main.c ov_vert) */
@@ -372,6 +380,7 @@ typedef struct {
     int32_t tm[4], at[4];
     float env2[4];
     uint32_t dither[4];
+    uint32_t raw[4];                 /* x: byte offset of the draw's raw vertices (GPU vertex pull) */
 } vk_pc;
 /* What the device takes; == sizeof(vk_pc) unless it is one of the rare ones with 128 bytes. */
 static uint32_t g_pc_bytes = sizeof(vk_pc);
@@ -381,7 +390,8 @@ typedef struct {
 } vk_key;
 
 enum { PROG_ATEST = 1, PROG_FAST = 2, PROG_COUNT = 4,
-       PROG_CULL_BACK = 4, PROG_CULL_FRONT = 8 };      /* pipeline state, in vk_key.variant: the saved key lists keep their size */
+       PROG_CULL_BACK = 4, PROG_CULL_FRONT = 8,
+       PROG_PULL = 16 };                               /* pipeline state, in vk_key.variant: the saved key lists keep their size */
 
 typedef struct {
     VkCommandPool pool;
@@ -398,6 +408,8 @@ typedef struct {
     int dcb_n;
     VkCommandBuffer pcb;             /* the present: the same, one per frame slot */
     VkFence ufence;
+    VkDescriptorSet set1;            /* set 1: the transform blocks and the raw vertex buffer */
+    VkDescriptorSet tex_set;         /* the texture decode compute shader's staging buffer */
     int up_open, up_pending;
     int ready;
 } vk_frame;
@@ -424,9 +436,14 @@ static struct {
     VkRenderPass rp;                 /* load both, store both: the one pipelines and framebuffers are made with */
     VkRenderPass rpv[8];             /* its compatible variants, see vk_rp_index */
     VkDescriptorSetLayout dsl;
+    VkDescriptorSetLayout dsl1;
     VkPipelineLayout pl;
     VkDescriptorPool dpool;
-    VkShaderModule vs, fs;
+    VkShaderModule vs, fs, vs_pull;
+    VkShaderModule tex_cs;           /* GPU texture decode (ge_tex.comp) */
+    VkDescriptorSetLayout tex_dsl;
+    VkPipelineLayout tex_pl;
+    VkPipeline tex_pipe;
     VkSampler sampler[VK_DS_PER_TEX];
     VkPipeline *pipe;
     vk_key *pkey;
@@ -470,6 +487,8 @@ static struct {
     gl_tex tex[GL_TEX_CACHE];
     uint64_t tick;
     uint64_t draws, prims, tex_uploads, target_switches;
+    uint64_t pull_prims, pull_idx, pull_raw;
+    uint64_t tex_gpu_uploads;
     gl_vert *verts;
 } G;
 
@@ -661,7 +680,7 @@ static void vk_make_samplers(void) {
  * One host-visible buffer with a fixed region per frame. Every skinned draw of a flush gets a block
  * with its bones, lights and fog, and the draw binds it with a dynamic offset: no descriptor set is
  * touched per draw. */
-#define VK_XF_BLOCK  1024
+#define VK_XF_BLOCK  1280            /* 320 floats: XF_BLOCK_FLOATS (ge.c) */
 /* One ring for every frame: block 0 is kept zero (a draw with no transform reads it as "mode 0")
  * and each flush takes the blocks after the last. It wraps only when the GPU is done with it. */
 #define VK_XF_RING   ((VkDeviceSize)VK_XF_BLOCK * (XF_MAX_BLOCKS + 1))
@@ -669,16 +688,34 @@ static VkDeviceSize g_xf_used = VK_XF_BLOCK;   /* first free block */
 static int g_xf_wraps, g_xf_warn;
 
 static void vk_write_sets(gl_tex *e) {
-    VkDescriptorBufferInfo bi = { G.xfbuf, 0, VK_XF_BLOCK };
     for (int i = 0; i < VK_DS_PER_TEX; i++) {
         VkDescriptorImageInfo di = { G.sampler[i], e->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkWriteDescriptorSet w[2] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
-        w[0].dstSet = e->set[i]; w[0].dstBinding = 0; w[0].descriptorCount = 1;
-        w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[0].pImageInfo = &di;
-        w[1].dstSet = e->set[i]; w[1].dstBinding = 1; w[1].descriptorCount = 1;
-        w[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC; w[1].pBufferInfo = &bi;
-        vkUpdateDescriptorSets(G.dev, 2, w, 0, NULL);
+        VkWriteDescriptorSet w = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+        w.dstSet = e->set[i]; w.dstBinding = 0; w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w.pImageInfo = &di;
+        vkUpdateDescriptorSets(G.dev, 1, &w, 0, NULL);
     }
+}
+
+/* Set 1: binding 0 the transform block (dynamic offset), binding 1 the frame slot's vertex buffer
+ * read as raw bytes by ge_pull.vert. One set per frame slot: the buffer changes with the slot. */
+static void vk_write_frame_set1(vk_frame *f) {
+    VkDescriptorBufferInfo b0 = { G.xfbuf, 0, VK_XF_BLOCK };
+    VkDescriptorBufferInfo b1 = { f->vbuf, 0, f->vsize };
+    VkWriteDescriptorSet w[2] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
+    w[0].dstSet = f->set1; w[0].dstBinding = 0; w[0].descriptorCount = 1;
+    w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC; w[0].pBufferInfo = &b0;
+    w[1].dstSet = f->set1; w[1].dstBinding = 1; w[1].descriptorCount = 1;
+    w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w[1].pBufferInfo = &b1;
+    vkUpdateDescriptorSets(G.dev, 2, w, 0, NULL);
+}
+
+static void vk_write_tex_set(vk_frame *f) {
+    VkDescriptorBufferInfo b = { f->tstage, 0, VK_TSTAGE_BYTES };
+    VkWriteDescriptorSet w = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+    w.dstSet = f->tex_set; w.dstBinding = 0; w.descriptorCount = 1;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w.pBufferInfo = &b;
+    vkUpdateDescriptorSets(G.dev, 1, &w, 0, NULL);
 }
 
 /* ---- texture memory ---------------------------------------------------------------------------
@@ -918,6 +955,152 @@ static int vk_upload_mips(gl_tex *e, const uint32_t *px, int w, int h, int level
 
 static int vk_upload_texture(gl_tex *e, const uint32_t *px, int w, int h) { return vk_upload_mips(e, px, w, h, 1); }
 
+/* ---- GPU texture decode (ge_tex.comp) ----------------------------------------------------------
+ * The raw PSP surface and the palette go to the staging ring and a compute shader turns them into
+ * RGBA8 into the same ring; that buffer is then copied to the texture image. Falls back to the CPU
+ * tex_fetch loop (vk_upload_mips) if the surface cannot be validated or the compute pipeline is off. */
+static uint32_t tex_gpu_need(const texture *t) {
+    static const int BYTES_X2[8] = { 4, 4, 4, 8, 1, 2, 4, 8 };
+    if (t->fmt == 8) {
+        if (t->bufw < 4) return 0;
+        return (uint32_t)(t->bufw >> 2) * (uint32_t)((t->h + 3) >> 2) * 8u;
+    }
+    if (t->fmt < 0 || t->fmt > 7 || t->bufw <= 0 || t->h <= 0) return 0;
+    const uint32_t rowbytes = (uint32_t)t->bufw * (uint32_t)BYTES_X2[t->fmt] / 2u;
+    const uint32_t rows = (uint32_t)(t->swizzled ? (t->h + 7) & ~7 : t->h);
+    uint32_t need = rowbytes * rows;
+    if (t->swizzled) need = (need + 127u) & ~127u;
+    return need ? need : 4u;
+}
+
+/* CPU check of a raw texel's alpha, without building the RGBA word (same rules as tex_fetch). */
+static int tex_raw_opaque(const texture *t, int x, int y) {
+    switch (t->fmt) {
+    case 0: return 1;
+    case 1: { uint16_t v; memcpy(&v, t->data + texel_offset(t, x * 2, y, t->bufw * 2), 2); return (v & 0x8000u) != 0; }
+    case 2: { uint16_t v; memcpy(&v, t->data + texel_offset(t, x * 2, y, t->bufw * 2), 2); return ((v >> 12) & 0xFu) == 0xFu; }
+    case 3: { uint32_t v; memcpy(&v, t->data + texel_offset(t, x * 4, y, t->bufw * 4), 4); return (v >> 24) == 0xFFu; }
+    case 4: {
+        const uint8_t b = t->data[texel_offset(t, x >> 1, y, t->bufw >> 1)];
+        return (clut_lookup(t, (x & 1) ? (uint32_t)(b >> 4) : (uint32_t)(b & 0xFu)) >> 24) == 0xFFu;
+    }
+    case 5: return (clut_lookup(t, t->data[texel_offset(t, x, y, t->bufw)]) >> 24) == 0xFFu;
+    case 6: { uint16_t v; memcpy(&v, t->data + texel_offset(t, x * 2, y, t->bufw * 2), 2); return (clut_lookup(t, v) >> 24) == 0xFFu; }
+    case 7: { uint32_t v; memcpy(&v, t->data + texel_offset(t, x * 4, y, t->bufw * 4), 4); return (clut_lookup(t, v) >> 24) == 0xFFu; }
+    case 8: {
+        const uint8_t *b = t->data + (size_t)((y >> 2) * (t->bufw >> 2) + (x >> 2)) * 8;
+        const uint32_t c1 = (uint32_t)b[4] | (uint32_t)b[5] << 8, c2 = (uint32_t)b[6] | (uint32_t)b[7] << 8;
+        if (c1 > c2) return 1;
+        return ((b[y & 3] >> ((x & 3) * 2)) & 3) != 3;
+    }
+    default: return 1;
+    }
+}
+
+static int tex_gpu_opaque(const texture *lv, int levels) {
+    for (int i = 0; i < levels; i++) {
+        const texture *t = &lv[i];
+        if (t->fmt == 0) continue;
+        for (int y = 0; y < t->h; y++)
+            for (int x = 0; x < t->w; x++)
+                if (!tex_raw_opaque(t, x, y)) return 0;
+    }
+    return 1;
+}
+
+static int vk_upload_mips_gpu(gl_tex *e, const texture *lv, const uint32_t *needs, int levels) {
+    if (!G.tex_pipe || levels < 1 || levels > 8) return -1;
+    const int w = lv[0].w, h = lv[0].h;
+    vk_frame_ready();
+    vk_frame *f = &G.fr[G.fidx];
+    if (e->img_valid && (e->iw != w || e->ih != h || e->levels != levels)) { vkQueueWaitIdle(G.queue); vk_drop_tex_image(e); }
+    const int fresh = !e->img_valid;
+    if (fresh) {
+        if (vk_tex_image(e, w, h, levels) != 0) return -1;
+        e->img_valid = 1; e->iw = w; e->ih = h; e->levels = levels;
+        if (!e->set[0]) {
+            VkDescriptorSetLayout l16[VK_DS_PER_TEX];
+            for (int k = 0; k < VK_DS_PER_TEX; k++) l16[k] = G.dsl;
+            VkDescriptorSetAllocateInfo ai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+            ai.descriptorPool = G.dpool; ai.descriptorSetCount = VK_DS_PER_TEX; ai.pSetLayouts = l16;
+            if (vkAllocateDescriptorSets(G.dev, &ai, e->set) != VK_SUCCESS) {
+                memset(e->set, 0, sizeof e->set);
+                vk_drop_tex_image(e);
+                return -1;
+            }
+            g_st_sets += VK_DS_PER_TEX;
+        }
+        vk_write_sets(e);
+    }
+
+    VkDeviceSize raw_off[8], out_off[8];
+    VkDeviceSize cur = 0;
+    for (int i = 0; i < levels; i++) {
+        cur = (cur + 15) & ~(VkDeviceSize)15;
+        raw_off[i] = cur;
+        cur += ((VkDeviceSize)needs[i] + 4 + 15) & ~(VkDeviceSize)15;
+    }
+    cur = (cur + 15) & ~(VkDeviceSize)15;
+    const VkDeviceSize clut_off = cur;
+    cur += 1024;
+    for (int i = 0; i < levels; i++) {
+        cur = (cur + 15) & ~(VkDeviceSize)15;
+        out_off[i] = cur;
+        cur += (VkDeviceSize)lv[i].w * (VkDeviceSize)lv[i].h * 4u;
+    }
+    const VkDeviceSize total = (cur + 255) & ~(VkDeviceSize)255;
+    if (total > VK_TSTAGE_BYTES) return -1;
+    if (f->toff + total > VK_TSTAGE_BYTES) { vk_up_flush(); vk_up_wait(); vkQueueWaitIdle(G.queue); f->toff = 0; }
+    const VkDeviceSize off = f->toff;
+    char *tm = (char *)f->tmap;
+    for (int i = 0; i < levels; i++) {
+        memcpy(tm + off + raw_off[i], lv[i].data, needs[i]);
+        memset(tm + off + raw_off[i] + needs[i], 0, 4);
+    }
+    memcpy(tm + off + clut_off, S.clut, sizeof S.clut);
+    f->toff = (off + total + 255) & ~(VkDeviceSize)255;
+    if (!f->up_open) {
+        VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (vkBeginCommandBuffer(f->upcb, &bi) != VK_SUCCESS) return -1;
+        f->up_open = 1;
+    }
+    VkCommandBuffer cb = f->upcb;
+    vk_barrier(cb, e->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+               fresh ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT),
+               fresh ? 0 : VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, G.tex_pipe);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, G.tex_pl, 0, 1, &f->tex_set, 0, NULL);
+    for (int i = 0; i < levels; i++) {
+        uint32_t p[12];
+        p[0] = (uint32_t)(off + raw_off[i]); p[1] = (uint32_t)(off + clut_off); p[2] = (uint32_t)(off + out_off[i]);
+        p[3] = (uint32_t)lv[i].w; p[4] = (uint32_t)lv[i].h; p[5] = (uint32_t)lv[i].bufw;
+        p[6] = (uint32_t)lv[i].fmt; p[7] = (uint32_t)lv[0].swizzled;
+        p[8] = (uint32_t)lv[0].clut_fmt; p[9] = (uint32_t)lv[0].clut_shift;
+        p[10] = (uint32_t)lv[0].clut_mask; p[11] = (uint32_t)lv[0].clut_start;
+        vkCmdPushConstants(cb, G.tex_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof p, p);
+        vkCmdDispatch(cb, (uint32_t)((lv[i].w + 7) / 8), (uint32_t)((lv[i].h + 7) / 8), 1);
+    }
+    {
+        VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+        mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT; mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                             1, &mb, 0, NULL, 0, NULL);
+    }
+    for (int i = 0; i < levels; i++) {
+        VkBufferImageCopy bc = { 0 };
+        bc.bufferOffset = off + out_off[i];
+        bc.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; bc.imageSubresource.layerCount = 1;
+        bc.imageSubresource.mipLevel = (uint32_t)i;
+        bc.imageExtent.width = (uint32_t)lv[i].w; bc.imageExtent.height = (uint32_t)lv[i].h;
+        bc.imageExtent.depth = 1;
+        vkCmdCopyBufferToImage(cb, f->tstage, e->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
+    }
+    vk_barrier(cb, e->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+               VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    return 0;
+}
+
 static int vk_make_overlay(void);
 
 /* ---- swapchain -------------------------------------------------------------------------------- */
@@ -1077,8 +1260,9 @@ static VkPipeline vk_pipeline_make(const vk_key *k) {
     VkBool32 spec[2] = { (k->variant & PROG_ATEST) != 0, (k->variant & PROG_FAST) != 0 };
     VkSpecializationMapEntry me[2] = { { 0, 0, 4 }, { 1, 4, 4 } };
     VkSpecializationInfo sp = { 2, me, sizeof spec, spec };
+    const int pull = (k->variant & PROG_PULL) != 0;
     VkPipelineShaderStageCreateInfo st[2] = { { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO }, { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO } };
-    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT; st[0].module = G.vs; st[0].pName = "main";
+    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT; st[0].module = pull ? G.vs_pull : G.vs; st[0].pName = "main";
     st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; st[1].module = G.fs; st[1].pName = "main"; st[1].pSpecializationInfo = &sp;
     VkVertexInputBindingDescription bd = { 0, sizeof(gl_vert), VK_VERTEX_INPUT_RATE_VERTEX };
     VkVertexInputAttributeDescription ad[7] = {
@@ -1090,8 +1274,10 @@ static VkPipeline vk_pipeline_make(const vk_key *k) {
         { 5, 0, VK_FORMAT_R8G8B8A8_UNORM, 9 * sizeof(float) },      /* weights 4..7 */
         { 6, 0, VK_FORMAT_R16G16B16A16_SNORM, 10 * sizeof(float) } };/* the model normal */
     VkPipelineVertexInputStateCreateInfo vi = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-    vi.vertexBindingDescriptionCount = 1; vi.pVertexBindingDescriptions = &bd;
-    vi.vertexAttributeDescriptionCount = 7; vi.pVertexAttributeDescriptions = ad;
+    if (!pull) {
+        vi.vertexBindingDescriptionCount = 1; vi.pVertexBindingDescriptions = &bd;
+        vi.vertexAttributeDescriptionCount = 7; vi.pVertexAttributeDescriptions = ad;
+    }
     VkPipelineInputAssemblyStateCreateInfo ia = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo vp = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
@@ -1261,8 +1447,15 @@ static int vk_init_frames(void) {
         /* A frame's scratch starts small and grows when a frame needs more: three buffers of the
          * worst case at 48 B a vertex were 94 MB of resident memory for nothing (docs/43). */
         const VkDeviceSize vstart = (VkDeviceSize)4 << 20;    /* 16 MB x 3 cuadros + 48 MB de mallas fijas cerraba el juego al entrar al partido; crece solo si hace falta */
-        if (vk_make_buffer(vstart, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &f->vbuf, &f->vmem, &f->vmap) != 0) return -1;
+        if (vk_make_buffer(vstart, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &f->vbuf, &f->vmem, &f->vmap) != 0) return -1;
         f->vsize = vstart;
+        {
+            VkDescriptorSetAllocateInfo ai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+            ai.descriptorPool = G.dpool; ai.descriptorSetCount = 1; ai.pSetLayouts = &G.dsl1;
+            if (vkAllocateDescriptorSets(G.dev, &ai, &f->set1) != VK_SUCCESS) return -1;
+            vk_write_frame_set1(f);
+        }
         VKOK(vkCreateFence(G.dev, &fi, NULL, &f->ufence));
         {
             VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
@@ -1275,7 +1468,14 @@ static int vk_init_frames(void) {
             memcpy(f->dcb, dcb, sizeof dcb);
             f->dcb_n = 0;
         }
-        if (vk_make_buffer(VK_TSTAGE_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &f->tstage, &f->tmem, &f->tmap) != 0) return -1;
+        if (vk_make_buffer(VK_TSTAGE_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                           &f->tstage, &f->tmem, &f->tmap) != 0) return -1;
+        {
+            VkDescriptorSetAllocateInfo ai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+            ai.descriptorPool = G.dpool; ai.descriptorSetCount = 1; ai.pSetLayouts = &G.tex_dsl;
+            if (vkAllocateDescriptorSets(G.dev, &ai, &f->tex_set) != VK_SUCCESS) return -1;
+            vk_write_tex_set(f);
+        }
         f->ready = 0;
     }
     return 0;
@@ -1355,7 +1555,9 @@ int pes11_ge_gl_enable(int scale) {
     }
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(G.phys, &props);
-    fprintf(stderr, "ge_vk: %s, Vulkan %u.%u\n", props.deviceName, VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion));
+    /* La instancia es Vulkan 1.1 (VK_API_VERSION_1_1); props.apiVersion es el maximo del driver. */
+    fprintf(stderr, "ge_vk: %s, Vulkan 1.1 (driver %u.%u)\n", props.deviceName,
+            VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion));
     /* Push constants have to take the whole draw state. The minimum a Vulkan device must offer is 128
      * bytes, which is the state before the hardware transform; a device that small keeps that and the
      * transform stays on the CPU (docs/43). */
@@ -1436,27 +1638,42 @@ int pes11_ge_gl_enable(int scale) {
     }
     G.rp = G.rpv[0];
 
-    /* Binding 0 the texture; binding 1 the skinned draw's bones, lights and fog (dynamic offset). */
-    VkDescriptorSetLayoutBinding lb[2] = {
-        { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL },
-        { 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT, NULL } };
-    VkDescriptorSetLayoutCreateInfo li = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-    li.bindingCount = 2; li.pBindings = lb;
-    VKOK(vkCreateDescriptorSetLayout(G.dev, &li, NULL, &G.dsl));
+    /* Set 0: the texture (ge.frag). Set 1: the transform block (dynamic offset) and the frame
+     * slot's raw vertex buffer for the GPU vertex pull (ge_pull.vert). */
+    VkDescriptorSetLayoutBinding lb0 = { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL };
+    VkDescriptorSetLayoutCreateInfo li0 = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+    li0.bindingCount = 1; li0.pBindings = &lb0;
+    VKOK(vkCreateDescriptorSetLayout(G.dev, &li0, NULL, &G.dsl));
+    VkDescriptorSetLayoutBinding lb1[2] = {
+        { 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT, NULL },
+        { 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, NULL } };
+    VkDescriptorSetLayoutCreateInfo li1 = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+    li1.bindingCount = 2; li1.pBindings = lb1;
+    VKOK(vkCreateDescriptorSetLayout(G.dev, &li1, NULL, &G.dsl1));
+    VkDescriptorSetLayoutBinding tlb = { 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL };
+    VkDescriptorSetLayoutCreateInfo tli = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+    tli.bindingCount = 1; tli.pBindings = &tlb;
+    VKOK(vkCreateDescriptorSetLayout(G.dev, &tli, NULL, &G.tex_dsl));
+    VkPushConstantRange tpr = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 12 * sizeof(uint32_t) };
+    VkPipelineLayoutCreateInfo tpli = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+    tpli.setLayoutCount = 1; tpli.pSetLayouts = &G.tex_dsl; tpli.pushConstantRangeCount = 1; tpli.pPushConstantRanges = &tpr;
+    VKOK(vkCreatePipelineLayout(G.dev, &tpli, NULL, &G.tex_pl));
     VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, g_pc_bytes };
+    VkDescriptorSetLayout two[2] = { G.dsl, G.dsl1 };
     VkPipelineLayoutCreateInfo pli = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-    pli.setLayoutCount = 1; pli.pSetLayouts = &G.dsl; pli.pushConstantRangeCount = 1; pli.pPushConstantRanges = &pcr;
+    pli.setLayoutCount = 2; pli.pSetLayouts = two; pli.pushConstantRangeCount = 1; pli.pPushConstantRanges = &pcr;
     VKOK(vkCreatePipelineLayout(G.dev, &pli, NULL, &G.pl));
-    VkDescriptorPoolSize ps[2] = {
+    VkDescriptorPoolSize ps[3] = {
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DS_TOTAL },
-        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, VK_DS_TOTAL } };
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, VK_NFRAMES },
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * VK_NFRAMES } };
     VkDescriptorPoolCreateInfo dpi = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     /* vkFreeDescriptorSets only returns the sets to the pool when it was created with
      * FREE_DESCRIPTOR_SET_BIT. Without it the frees in vk_drop_tex_image were ignored: after
      * streaming ~16 500 textures (balls preview, match) the pool ran dry and every later draw
      * fell back to the dummy white texture (black text blocks, missing menus). */
     dpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    dpi.maxSets = VK_DS_TOTAL; dpi.poolSizeCount = 2; dpi.pPoolSizes = ps;
+    dpi.maxSets = VK_DS_TOTAL + 2 * VK_NFRAMES; dpi.poolSizeCount = 3; dpi.pPoolSizes = ps;
     VKOK(vkCreateDescriptorPool(G.dev, &dpi, NULL, &G.dpool));
     if (vk_make_buffer(VK_XF_RING, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                        &G.xfbuf, &G.xfmem, &G.xfmap) != 0) return -1;
@@ -1464,12 +1681,26 @@ int pes11_ge_gl_enable(int scale) {
     VkShaderModuleCreateInfo mi = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
     mi.codeSize = sizeof ge_vert_spv; mi.pCode = ge_vert_spv;
     VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.vs));
+    mi.codeSize = sizeof ge_pull_vert_spv; mi.pCode = ge_pull_vert_spv;
+    VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.vs_pull));
+    mi.codeSize = sizeof ge_tex_comp_spv; mi.pCode = ge_tex_comp_spv;
+    VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.tex_cs));
     mi.codeSize = sizeof ge_frag_spv; mi.pCode = ge_frag_spv;
     VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.fs));
     mi.codeSize = sizeof ov_vert_spv; mi.pCode = ov_vert_spv;
     VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.ov_vs));
     mi.codeSize = sizeof ov_frag_spv; mi.pCode = ov_frag_spv;
     VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.ov_fs));
+    {
+        VkComputePipelineCreateInfo cpi = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+        VkPipelineShaderStageCreateInfo cst = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
+        cst.stage = VK_SHADER_STAGE_COMPUTE_BIT; cst.module = G.tex_cs; cst.pName = "main";
+        cpi.stage = cst; cpi.layout = G.tex_pl;
+        if (vkCreateComputePipelines(G.dev, VK_NULL_HANDLE, 1, &cpi, NULL, &G.tex_pipe) != VK_SUCCESS) {
+            G.tex_pipe = VK_NULL_HANDLE;
+            fprintf(stderr, "ge_vk: texture decode compute pipeline failed; decoding on the CPU\n");
+        }
+    }
     vk_make_samplers();
     {   /* the lettering's: linear, clamped, whatever the player's choice for the game's textures */
         VkSamplerCreateInfo si = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
@@ -1589,6 +1820,7 @@ typedef struct {
     int screen2d;                    /* vertices in x,y are 480-space screen pixels (through or sprite) */
     int keep_alpha;                  /* blending was dropped (gl_settle_opaque): destination alpha stays */
     int cull;                        /* face culling: 0 none, 1 back, 2 front (front = counter-clockwise on screen) */
+    int pull;                        /* 1: indexed draw of raw vertices decoded by ge_pull.vert */
 } gl_state;
 /* PES11_GL_TIMING=1: wall time spent in each stage of gl_flush, printed every
  * 300 presents. The way to find which GL call a mobile driver stalls on. */
@@ -1607,10 +1839,18 @@ static inline uint64_t gl_now(void) {
  * a mobile driver (measured on Adreno 610) every write to a vertex buffer in
  * mid-frame costs ~0.7 ms, however it is done (glBufferData, glBufferSubData
  * or an unsynchronized map): ~200 batches made a match frame take 180 ms. */
-typedef struct { gl_state st; uint32_t first, count; } gl_cmd;
+typedef struct { gl_state st; uint32_t first, count; uint32_t raw_base; } gl_cmd;
 #define GL_MAX_CMDS 16384
 static gl_cmd *g_cmds;
 static uint32_t g_ncmds, g_nverts;
+/* GPU vertex pull staging for the flush being built: raw PSP vertices, expanded triangle source
+ * indices (u32) and one temporary corner list for the primitive being decoded. */
+static uint8_t *g_raw;
+static uint32_t g_nraw, g_raw_cap;
+static uint32_t *g_idx;
+static uint32_t g_nidx, g_idx_cap;
+static uint32_t *g_corners;
+static uint32_t g_corners_cap;
 /* The texture the draw_ctx describes, as a GL texture: decoded once and kept
  * until its address is seen with different parameters, palette or content.
  *
@@ -1670,6 +1910,37 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
     if (e && e->data_hash == dh && e->levels >= levels) { e->used_at = G.tick; e->queued = g_flush_seq; g_tex_opaque = e->opaque; return (int)(e - G.tex) + 1; }
     if (!e) e = victim;
 
+    /* GPU decode: raw surface + palette to the compute shader, RGBA8 straight into the image. */
+    static int gpu_tex_env = -1;
+    if (gpu_tex_env < 0) { const char *e = getenv("PES11_GPU_TEX"); gpu_tex_env = !(e && *e == '0'); }
+    if (G.tex_pipe && gpu_tex_env) {
+        texture lv[8];
+        uint32_t needs[8];
+        int ok = 1;
+        lv[0] = *t;
+        for (int i = 0; i < levels; i++) {
+            if (i > 0) lv[i] = mip_level(c, i);
+            const uint32_t need = tex_gpu_need(&lv[i]);
+            if (!need) { ok = 0; break; }
+            needs[i] = need;
+            if (i > 0) {
+                const uint8_t *raw = (const uint8_t *)psp_mem_ptr(c->mip[i - 1].addr, need);
+                if (!raw) { ok = 0; break; }
+                lv[i].data = raw;
+            }
+        }
+        if (ok && e->queued == g_flush_seq) gl_flush();
+        if (ok && vk_upload_mips_gpu(e, lv, needs, levels) == 0) {
+            e->queued = g_flush_seq;
+            e->addr = addr; e->w = t->w; e->h = t->h; e->fmt = t->fmt; e->bufw = t->bufw;
+            e->swizzled = t->swizzled; e->clut_hash = ch; e->data_hash = dh;
+            e->used_at = G.tick;
+            e->opaque = g_tex_opaque = tex_gpu_opaque(lv, levels);
+            G.tex_uploads++; G.tex_gpu_uploads++;
+            return (int)(e - G.tex) + 1;
+        }
+    }
+
     static uint32_t pixels[512 * 512 * 2];      /* all the levels, one after another */
     const uint32_t *up = pixels;
     const int uw = t->w, uh = t->h;
@@ -1725,9 +1996,13 @@ static int gl_full_clear(const gl_cmd *cmd) {
 /* Where the commands being recorded stand: the open pass and what is bound in it. */
 typedef struct {
     int tgt; VkPipeline pipe; VkDescriptorSet set; VkBuffer vbuf; VkDeviceSize vbase;
+    VkDescriptorSet s1;              /* this frame slot's set 1 */
+    VkDeviceSize rawbase, idxbase;   /* raw verts / indices of this flush in the slot's vertex buffer */
+    VkDeviceSize ibuf;               /* index buffer bound (offset in the slot's vertex buffer) */
+    int have_ib;
     VkDeviceSize xbase;              /* this flush's first block in the ring */
     uint32_t xoff;                   /* the dynamic offset bound for binding 1 */
-    int have_vp, have_sc, have_bc, have_pc;                 /* dynamic state already set in this command buffer */
+    int have_vp, have_sc, have_bc, have_pc, have_s1;        /* dynamic state already set in this command buffer */
     int idx;                                                 /* the command being run (its place in g_cmds) */
     int end_frame;                                           /* this flush ends the frame: last passes need not keep their depth */
     const int *last;                                         /* last command of each target in this flush */
@@ -1738,6 +2013,7 @@ static void vk_end_pass(VkCommandBuffer cb, vk_rs *rs) {
     if (!rs->tgt) return;
     vkCmdEndRenderPass(cb);
     rs->tgt = 0; rs->pipe = VK_NULL_HANDLE; rs->set = VK_NULL_HANDLE; rs->xoff = ~0u;
+    rs->have_s1 = 0; rs->have_ib = 0;
 }
 
 /* 2D commands that cover the whole 480-wide screen (backdrops, fades, gradients and bars)
@@ -1822,7 +2098,8 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
     vk_key k;
     memset(&k, 0, sizeof k);
     k.variant = (st->atest || !(g_glx & GLX_OPAQUE) ? PROG_ATEST : 0) | (fast ? PROG_FAST : 0) |
-                (st->cull == 1 ? PROG_CULL_BACK : st->cull == 2 ? PROG_CULL_FRONT : 0);
+                (st->cull == 1 ? PROG_CULL_BACK : st->cull == 2 ? PROG_CULL_FRONT : 0) |
+                (st->pull ? PROG_PULL : 0);
     vk_pc pc;
     memset(&pc, 0, sizeof pc);
     const int pad = (st->wide - 480) / 2;            /* the 480 wide picture sits in the middle */
@@ -1875,15 +2152,30 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
     const uint32_t xoff = st->bone >= 0
         ? (uint32_t)(rs->xbase + (VkDeviceSize)st->bone * VK_XF_BLOCK)
         : 0;                                     /* the zero block */
-    if (ds != rs->set || xoff != rs->xoff) {
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, G.pl, 0, 1, &ds, 1, &xoff);
-        rs->set = ds; rs->xoff = xoff;
+    if (ds != rs->set) {
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, G.pl, 0, 1, &ds, 0, NULL);
+        rs->set = ds;
     }
+    if (!rs->have_s1 || xoff != rs->xoff) {
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, G.pl, 1, 1, &rs->s1, 1, &xoff);
+        rs->xoff = xoff; rs->have_s1 = 1;
+    }
+    pc.raw[0] = st->pull ? (uint32_t)(rs->rawbase + cmd->raw_base) : 0;
+    pc.raw[1] = pc.raw[2] = pc.raw[3] = 0;
     if (!rs->have_pc || memcmp(&rs->pc, &pc, sizeof pc)) {
         vkCmdPushConstants(cb, G.pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, g_pc_bytes, &pc);
         rs->pc = pc; rs->have_pc = 1;
     }
-    vkCmdDraw(cb, cmd->count, 1, cmd->first, 0);
+    if (st->pull) {
+        const VkDeviceSize ioff = rs->idxbase + (VkDeviceSize)cmd->first * 4u;
+        if (!rs->have_ib || rs->ibuf != ioff) {
+            vkCmdBindIndexBuffer(cb, rs->vbuf, ioff, VK_INDEX_TYPE_UINT32);
+            rs->ibuf = ioff; rs->have_ib = 1;
+        }
+        vkCmdDrawIndexed(cb, cmd->count, 1, 0, 0, 0);
+    } else {
+        vkCmdDraw(cb, cmd->count, 1, cmd->first, 0);
+    }
     G.draws++;
 }
 /* A primitive whose every pixel comes out with alpha 255 replaces what's behind it, whatever the
@@ -1897,6 +2189,26 @@ GE_STAGE static void gl_settle_opaque(gl_state *st, const gl_vert *v, uint32_t c
     if (!(st->tex && st->tex_alpha && st->tex_func == 3))        /* "replace" ignores the vertices' alpha */
         for (uint32_t i = 0; i < count; i++)
             if ((v[i].col >> 24) != 0xFF) return;
+    if (st->atest) {
+        const int a = 255 & st->atest_mask, r = st->atest_ref & st->atest_mask, f = st->atest_func;
+        const int pass = f == 1 || (f == 2 && a == r) || (f == 3 && a != r) || (f == 4 && a < r) ||
+                         (f == 5 && a <= r) || (f == 6 && a > r) || (f == 7 && a >= r);
+        if (pass) st->atest = st->atest_func = st->atest_ref = st->atest_mask = 0;
+    }
+    if (st->blend && st->blend_a == 2 && st->blend_b == 3 && st->blend_eq == 0) {
+        st->blend = st->blend_a = st->blend_b = 0;
+        st->fix = 0;
+        st->keep_alpha = 1;
+    }
+}
+
+/* The same for a GPU vertex-pull draw, whose vertex colours were not decoded on the CPU: `vopaque`
+ * says whether every vertex colour of the draw has alpha 255 (checked over the raw range). */
+GE_STAGE static void gl_settle_opaque_raw(gl_state *st, int vopaque) {
+    if (!(g_glx & GLX_OPAQUE) || st->clear || (!st->blend && !st->atest)) return;
+    const int alpha_of_tex = st->tex && st->tex_alpha && st->tex_func != 1;
+    if (alpha_of_tex && !g_tex_opaque) return;
+    if (!(st->tex && st->tex_alpha && st->tex_func == 3) && !vopaque) return;
     if (st->atest) {
         const int a = 255 & st->atest_mask, r = st->atest_ref & st->atest_mask, f = st->atest_func;
         const int pass = f == 1 || (f == 2 && a == r) || (f == 3 && a != r) || (f == 4 && a < r) ||
@@ -1924,6 +2236,11 @@ static void gl_note_frame(void) {
         if (!st->ztest) g_gl_mix[3] += tris;
     }
     const gl_cmd *c = &g_cmds[0];
+    if (c->st.pull) {
+        snprintf(g_gl_first, sizeof g_gl_first, "first pull %u idx, scissor %d,%d-%d,%d",
+                 c->count, c->st.sx0, c->st.sy0, c->st.sx1, c->st.sy1);
+        return;
+    }
     const gl_vert *v = &G.verts[c->first];
     snprintf(g_gl_first, sizeof g_gl_first, "first clear=%d c%d a%d d%d scissor %d,%d-%d,%d verts %u x %.0f..%.0f y %.0f..%.0f z %.0f col %08X",
              c->st.clear, c->st.clear_color, c->st.clear_alpha, c->st.clear_depth, c->st.sx0, c->st.sy0, c->st.sx1, c->st.sy1,
@@ -1939,7 +2256,10 @@ static void gl_flush(void) {
     uint64_t _t = g_gl_timing ? gl_now() : 0;
     vk_frame_ready();
     vk_frame *f = &G.fr[G.fidx];
-    const VkDeviceSize bytes = (VkDeviceSize)g_nverts * sizeof(gl_vert);
+    const VkDeviceSize vbytes = (VkDeviceSize)g_nverts * sizeof(gl_vert);
+    const VkDeviceSize rbytes = (VkDeviceSize)g_nraw;
+    const VkDeviceSize ibytes = (VkDeviceSize)g_nidx * 4u;
+    const VkDeviceSize bytes = vbytes + ((rbytes + 15) & ~(VkDeviceSize)15) + ((ibytes + 15) & ~(VkDeviceSize)15);
     /* Room for this flush in the slot's vertex buffer. A frame that needs more than the buffer grows
      * it once (a queue wait, once) instead of waiting the GPU every frame; a mid-frame wrap (several
      * flushes in one frame) waits, and it is counted so the log says whether it happens. */
@@ -1949,8 +2269,10 @@ static void gl_flush(void) {
             while (need < bytes * 2) need <<= 1;
             vkQueueWaitIdle(G.queue);
             vk_free_buffer(&f->vbuf, &f->vmem);
-            if (vk_make_buffer(need, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &f->vbuf, &f->vmem, &f->vmap) != 0) return;
+            if (vk_make_buffer(need, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &f->vbuf, &f->vmem, &f->vmap) != 0) return;
             f->vsize = need;
+            vk_write_frame_set1(f);
             g_vgrow++;
             fprintf(stderr, "ge_vk: vertex buffer %llu MB (%d grows)\n", (unsigned long long)(need >> 20), g_vgrow);
         } else {
@@ -1960,7 +2282,13 @@ static void gl_flush(void) {
         f->voff = 0;
     }
     for (uint32_t i = 0; i < g_ncmds; i++) gl_stretch_2d(&g_cmds[i]);
-    memcpy((char *)f->vmap + f->voff, G.verts, (size_t)bytes);
+    const VkDeviceSize vbase = f->voff;
+    if (vbytes) memcpy((char *)f->vmap + vbase, G.verts, (size_t)vbytes);
+    const VkDeviceSize rawBase = vbase + ((vbytes + 15) & ~(VkDeviceSize)15);
+    if (rbytes) memcpy((char *)f->vmap + rawBase, g_raw, (size_t)rbytes);
+    const VkDeviceSize idxBase = rawBase + ((rbytes + 15) & ~(VkDeviceSize)15);
+    if (ibytes) memcpy((char *)f->vmap + idxBase, g_idx, (size_t)ibytes);
+    f->voff += bytes;
     /* The skinned blocks of this flush go into the frame's region; the draw binds its own. */
     const VkDeviceSize xbytes = (VkDeviceSize)g_xf_nblocks * VK_XF_BLOCK;
     if (g_xf_used + xbytes > VK_XF_RING) {       /* the ring is full: wait for the GPU, start over */
@@ -1979,9 +2307,9 @@ static void gl_flush(void) {
         if (g_xf_wraps) fprintf(stderr, "ge_vk: transform ring wraps %d\n", g_xf_wraps);
     }
     vk_rs rs = { 0 };
-    rs.vbuf = f->vbuf; rs.vbase = f->voff; rs.xoff = ~0u;
+    rs.vbuf = f->vbuf; rs.vbase = vbase; rs.s1 = f->set1; rs.xoff = ~0u;
+    rs.rawbase = rawBase; rs.idxbase = idxBase;
     rs.xbase = xbase;
-    f->voff += (bytes + 15) & ~(VkDeviceSize)15;
     GL_T(3);                         /* vertex copy */
     VkCommandBuffer cb;
     if (f->dcb_n < 8) {
@@ -1991,7 +2319,7 @@ static void gl_flush(void) {
         VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
         ai.commandPool = f->pool; ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ai.commandBufferCount = 1;
         if (vkAllocateCommandBuffers(G.dev, &ai, &cb) != VK_SUCCESS) {
-            g_ncmds = g_nverts = g_xf_nblocks = 0; g_xf_last1 = -1; g_flush_seq++;
+            g_ncmds = g_nverts = g_nidx = g_nraw = g_xf_nblocks = 0; g_xf_last1 = -1; g_flush_seq++;
             return;
         }
     }
@@ -2027,7 +2355,7 @@ static void gl_flush(void) {
     GL_T(4);                         /* record + submit */
     g_gl_flushes++;
     g_gl_ns[0] += g_ncmds;           /* reused as a command counter */
-    g_ncmds = g_nverts = g_xf_nblocks = 0;
+    g_ncmds = g_nverts = g_nidx = g_nraw = g_xf_nblocks = 0;
     g_xf_last1 = -1;
     g_flush_seq++;
 }
@@ -2110,6 +2438,149 @@ static inline void gl_put_vert(gl_vert *o, const svert *v, int through) {
     if (g_xf_prim) { memcpy(o->nrm, v->nrm, sizeof o->nrm); if (g_xf_prim == 2) memcpy(o->wt, v->wt, sizeof o->wt); }
 }
 
+/* ---- GPU vertex pull ----------------------------------------------------------------------------
+ * The raw PSP vertices are copied into the frame's GPU buffer (compact stride: one copy of the first
+ * morph target a vertex) and the primitive becomes an indexed triangle list whose indices are the
+ * byte offsets of the source vertices relative to the draw's raw base (a push constant). ge_pull.vert
+ * decodes position, colour, normal, weights and texture coordinates and does the transform, so the
+ * CPU does not decode or expand anything here. */
+
+static int reserve_u32(uint32_t **p, uint32_t *cap, uint32_t need) {
+    if (need <= *cap) return 1;
+    uint32_t nc = *cap ? *cap : 1024u;
+    while (nc < need) { if (nc > (1u << 30)) return 0; nc <<= 1; }
+    uint32_t *q = (uint32_t *)realloc(*p, (size_t)nc * sizeof *q);
+    if (!q) return 0;
+    *p = q; *cap = nc;
+    return 1;
+}
+
+static int reserve_bytes(uint8_t **p, uint32_t *cap, uint32_t need) {
+    if (need <= *cap) return 1;
+    uint32_t nc = *cap ? *cap : 65536u;
+    while (nc < need) { if (nc > (1u << 30)) return 0; nc <<= 1; }
+    uint8_t *q = (uint8_t *)realloc(*p, (size_t)nc);
+    if (!q) return 0;
+    *p = q; *cap = nc;
+    return 1;
+}
+
+static inline uint32_t pull_src(const vformat *f, const uint8_t *ip, uint32_t i) {
+    if (!f->idx) return i;
+    if (f->idx == 1) return ip[i];
+    if (f->idx == 2) return rdu16(ip + i * 2);
+    uint32_t v;
+    memcpy(&v, ip + i * 4, 4);
+    return v;
+}
+
+/* Alpha of every source vertex in [min, max] is 255, read from the raw colours as the CPU would. */
+static int pull_range_opaque(const vformat *f, uint32_t ambient, const uint8_t *vp, uint64_t ostride,
+                             uint32_t range) {
+    if (!(f->col >= 4 && f->col <= 7)) return ((ambient >> 24) & 0xFFu) == 0xFFu;
+    if (f->col == 4) return 1;                   /* 565: alpha is always 255 */
+    for (uint32_t j = 0; j < range; j++) {
+        const uint8_t *cp = vp + (uint64_t)j * ostride + f->col_off;
+        if (f->col == 5) {
+            uint16_t v; memcpy(&v, cp, 2);
+            if (!(v & 0x8000u)) return 0;
+        } else if (f->col == 6) {
+            uint16_t v; memcpy(&v, cp, 2);
+            if (((v >> 12) & 0xFu) != 0xFu) return 0;
+        } else if (cp[3] != 0xFF) return 0;
+    }
+    return 1;
+}
+
+/* Queue one primitive as a GPU vertex pull. Returns 1 if it was handled (even if it produced no
+ * triangles), 0 to fall back to the CPU decode path in draw_prim. */
+GE_STAGE static int gl_draw_pull(const draw_ctx *c, uint32_t type, uint32_t count,
+                                 const vformat *f, const vshared *sh, int mode, const uint8_t *ip) {
+    const uint32_t n = count < MAX_VERTS ? count : MAX_VERTS;
+    const uint32_t ntri = type == 3 ? n / 3 : (n >= 3 ? n - 2 : 0);
+    if (!ntri) {
+        gl_state st;
+        if (gl_state_of(c, type, &st)) G.prims++;
+        return 1;
+    }
+    if (f->idx && !ip) return 0;
+    const uint32_t ncorners = ntri * 3u;
+    if (!reserve_u32(&g_corners, &g_corners_cap, ncorners)) return 0;
+    uint32_t k = 0, vmin = UINT32_MAX, vmax = 0;
+#define PULL_CORNER(I) do { uint32_t _s = pull_src(f, ip, (I)); g_corners[k++] = _s; \
+                            if (_s < vmin) vmin = _s; if (_s > vmax) vmax = _s; } while (0)
+    if (type == 3) {
+        for (uint32_t i = 0; i < ncorners; i++) PULL_CORNER(i);
+    } else if (type == 4) {
+        for (uint32_t i = 0; i + 2 < n; i++) {
+            PULL_CORNER(i + (i & 1)); PULL_CORNER(i + 1 - (i & 1)); PULL_CORNER(i + 2);
+        }
+    } else {
+        for (uint32_t i = 1; i + 1 < n; i++) { PULL_CORNER(0); PULL_CORNER(i); PULL_CORNER(i + 1); }
+    }
+#undef PULL_CORNER
+
+    const uint64_t ostride = (uint64_t)f->size * (uint32_t)f->morph;
+    const uint64_t span = (uint64_t)(vmax - vmin) * ostride + (uint64_t)f->size;
+    const uint64_t raw_range = (uint64_t)(vmax - vmin) + 1;
+    const uint64_t raw_bytes64 = raw_range * (uint64_t)f->size;
+    if (span > 0xFFFFFFFFull || raw_bytes64 > GL_MAX_RAW) return 0;
+    const uint32_t raw_bytes = (uint32_t)raw_bytes64;
+    const uint32_t vaddr = S.vaddr + vmin * (uint32_t)ostride;
+    const uint8_t *vp = (const uint8_t *)psp_mem_ptr(vaddr, (uint32_t)span);
+    if (!vp) return 0;
+
+    gl_state st;
+    if (!gl_state_of(c, type, &st)) return 1;
+    if (!g_cmds && !(g_cmds = (gl_cmd *)malloc(sizeof(gl_cmd) * GL_MAX_CMDS))) { g_xf_prim = 0; return 0; }
+    /* Room for this draw in the flush being built (a full flush or command table starts another). */
+    if (g_ncmds >= GL_MAX_CMDS || g_nidx + ncorners > GL_MAX_IDX || g_nraw + raw_bytes + 8u > GL_MAX_RAW) {
+        gl_flush();
+        if (g_nidx + ncorners > GL_MAX_IDX || g_nraw + raw_bytes + 8u > GL_MAX_RAW) return 0;
+    }
+    g_xf_prim = mode; g_xf_bone = -1;
+    const int bi = xf_block_new(sh, f->col >= 4, mode, f, (uint32_t)f->size, c->textured, sh->ambient);
+    if (bi < 0) { g_xf_prim = 0; return 0; }
+    g_xf_bone = bi;
+
+    const uint32_t old_raw = g_nraw;
+    const uint32_t raw_start = (old_raw + 3u) & ~3u;
+    if (!reserve_bytes(&g_raw, &g_raw_cap, raw_start + raw_bytes + 4u)) { g_xf_prim = 0; return 0; }
+    if (raw_start > old_raw) memset(g_raw + old_raw, 0, raw_start - old_raw);
+    for (uint32_t j = 0; j < (uint32_t)raw_range; j++)
+        memcpy(g_raw + raw_start + j * f->size, vp + (uint64_t)j * ostride, f->size);
+    memset(g_raw + raw_start + raw_bytes, 0, 4);
+    g_nraw = raw_start + raw_bytes + 4u;
+    const int vopaque = pull_range_opaque(f, sh->ambient, vp, ostride, (uint32_t)raw_range);
+
+    st.pull = 1; st.gx = mode; st.bone = bi;
+    gl_settle_opaque_raw(&st, vopaque);
+    const int merge = g_ncmds && memcmp(&st, &g_cmds[g_ncmds - 1].st, sizeof st) == 0;
+    const uint32_t cmd_base = merge ? g_cmds[g_ncmds - 1].raw_base : raw_start;
+    const uint32_t idx_start = g_nidx;
+    if (!reserve_u32(&g_idx, &g_idx_cap, idx_start + ncorners)) {
+        g_nraw = old_raw; g_xf_prim = 0;
+        return 0;
+    }
+    for (uint32_t i = 0; i < ncorners; i++) {
+        const uint32_t rel = raw_start + (g_corners[i] - vmin) * (uint32_t)f->size;
+        g_idx[idx_start + i] = rel - cmd_base;
+    }
+    g_nidx += ncorners;
+    if (merge) {
+        g_cmds[g_ncmds - 1].count += ncorners;
+    } else {
+        g_cmds[g_ncmds].st = st;
+        g_cmds[g_ncmds].first = idx_start;
+        g_cmds[g_ncmds].count = ncorners;
+        g_cmds[g_ncmds].raw_base = cmd_base;
+        g_ncmds++;
+    }
+    G.pull_prims++; G.pull_idx += ncorners; G.pull_raw += raw_bytes;
+    G.prims++;
+    return 1;
+}
+
 /* Queue the n transformed vertices in g_verts as primitive `type`. */
 GE_STAGE static void gl_draw(const draw_ctx *c, uint32_t type, uint32_t n) {
     const int through = (int)((S.cmd[C_VTYPE] >> 23) & 1);
@@ -2157,6 +2628,7 @@ GE_STAGE static void gl_draw(const draw_ctx *c, uint32_t type, uint32_t n) {
             g_cmds[g_ncmds].st = st;
             g_cmds[g_ncmds].first = g_nverts;
             g_cmds[g_ncmds].count = count;
+            g_cmds[g_ncmds].raw_base = 0;
             g_ncmds++;
         }
         g_nverts += count;
@@ -2607,5 +3079,10 @@ static void gl_report(FILE *f) {
         for (int i = 0; i < GL_MAX_TARGETS; i++)
             if (G.target[i].valid) fprintf(f, " 0x%06X", G.target[i].addr);
         fprintf(f, "\n");
+        if (G.pull_prims)
+            fprintf(f, "ge gpu pull: %llu primitives, %llu indices, %llu raw bytes (vertex decode on GPU)\n",
+                    (unsigned long long)G.pull_prims, (unsigned long long)G.pull_idx, (unsigned long long)G.pull_raw);
+        if (G.tex_gpu_uploads)
+            fprintf(f, "ge gpu tex: %llu uploads decoded on GPU\n", (unsigned long long)G.tex_gpu_uploads);
     }
 }

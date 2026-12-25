@@ -19,7 +19,7 @@ layout(push_constant) uniform PC {
 } pc;
 // One draw's bones, world matrix, lights, material and fog row (ge.c, xf_block_new): the same maths
 // as light_vertex, done per vertex here.
-layout(set = 0, binding = 1) uniform DrawData {
+layout(set = 1, binding = 0) uniform DrawData {
     vec4 bone[32];      // eight bones, four columns each: c0, c1, c2 and the translation
     vec4 world[4];      // the world matrix, columns
     vec4 lightv[4];     // each light's direction (or position), w = 1 for a point light
@@ -35,6 +35,11 @@ layout(set = 0, binding = 1) uniform DrawData {
     vec4 m4;            // a vertex colour is present, MATALPHA | 1
     vec4 xm[4];         // model -> clip (PES11_GPU_XFORM, docs/43)
     vec4 mode;          // x: 0 none, 1 the matrix only, 2 the bones, the lights and the fog too
+    uvec4 vfmt0;        // raw vertex decode (ge_pull.vert): pos, tc, col, nrm offsets
+    uvec4 vfmt1;        // wt offset, weight count, packed types, textured
+    uvec4 vfmt2;        // compact stride, ambient colour bits, 0, 0
+    vec4 uvx;           // texture scale/offset u, v
+    vec4 uvt;           // texture size w, h
 } dd;
 layout(location=0) out vec4 v_col;
 layout(location=1) flat out vec4 v_flat;

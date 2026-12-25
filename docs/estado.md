@@ -91,6 +91,42 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   1280 en cola y sí con 1536; el binario de escritorio arranca con el nuevo audio sin errores.
   Falta probar en partido/dispositivo.
 
+## Avance 2026-12-25: decodificación en GPU (vértices y texturas)
+
+- **Vertex pull (Vulkan 1.1)**: `ge_pull.vert` decodifica los vértices PSP en bruto (posición, UV,
+  color, normal y pesos) y hace skinning, luces, niebla y proyección, como `ge.vert`. El CPU (`ge.c`
+  `draw_prim` → `ge_vk.c` `gl_draw_pull`) ya no decodifica ni expande líneas de triángulos: copia los
+  vértices usados con paso compacto (primer objetivo de morph) al buffer de vértices del cuadro y
+  genera un índice `u32` por esquina (desplazamiento de byte relativo a la base del draw); las
+  primitivas con el mismo estado se siguen fusionando en una sola llamada (no aumenta el número de
+  draw calls). El bloque de transformación pasa a 1280 B y lleva los metadatos del formato; los push
+  constants ocupan 128 B (base de los vértices en bruto). El pipeline de pull no declara atributos
+  de vértice (`PROG_PULL`). El bloque de transformación se crea después de resolver la textura/estado
+  y de un posible flush, evitando índices de bloque obsoletos en subidas de textura. Respaldo: ruta
+  CPU completa (`PES11_GPU_PULL=0`, o si el rango no se puede copiar/validar).
+- **Decodificación de texturas (swizzle/CLUT) en compute shader**: `ge_tex.comp` convierte la
+  superficie PSP en bruto (formatos 0–8, incluido DXT1, swizzle 16 B y CLUT 4/8/16/32 bits) a RGBA8
+  en el staging del cuadro; después se copia a la imagen Vulkan (una sola subida de staging para
+  todos los niveles). El CPU ya no ejecuta `tex_fetch` por texel: copia la superficie y la paleta y,
+  para conservar la optimización de opacidad (`GLX_OPAQUE`), comprueba solo el alfa en bruto por
+  formato. `PES11_GPU_TEX=0` vuelve al bucle CPU (`vk_upload_mips`). El set 0 queda solo con la
+  textura y el set 1 lleva el bloque de transformación (offset dinámico) y el buffer de vértices en
+  bruto (SSBO); se eliminan las escrituras de descriptores por textura que repetían el UBO.
+- **Vulkan 1.1**: la instancia sigue siendo `VK_API_VERSION_1_1`; los shaders se compilan con
+  `--target-env=vulkan1.1` (SPIR-V 1.3) y el log muestra “Vulkan 1.1 (driver X.Y)”. No se usa
+  ninguna característica ni extensión posterior a 1.1 (solo `VK_KHR_swapchain` además de la superficie).
+- **Pruebas**: `llvmpipe` (API Vulkan 1.1, SPIR-V 1.3), 3000 vblancos: 8 subidas de textura por
+  GPU, capturas 1500/3000 idénticas píxel a píxel a la ruta CPU. Adreno 650 sin ventana, 480x272,
+  escala 1, 22000 vblancos con el mismo guardado/PAD: 6.401.853 primitivas por vertex pull
+  (125.682.930 índices, 3.416.867.586 B de vértices en bruto) y 326 texturas decodificadas en GPU
+  (0 subidas CPU); capturas en 3000, 6000, 9000, 12000, 15000, 18000 y 21000 idénticas a la ruta de
+  texturas CPU; frente a `PES11_GPU_PULL=0`, todo idéntico salvo 2 píxeles con diferencia máxima 8
+  en 15000. Coste con `PES11_SLOW_LOG`: en partido `[dibujo]` baja de ~26–27 a ~20 ms/cuadro
+  (escenario 17,4→14,7 ms, jugadores 9,3→6,1 ms en el último tramo); `ge_cpu` acumulado baja de
+  34,83 a 27,75 s (−20,4 %) y `ge_wait` de 27,49 a 20,39 s en 22000 vblancos. El tiempo total de la
+  prueba headless no cambia (~199 vs 203 s; el binario de escritorio del juego va a `-O0` y el ritmo
+  lo marca el hilo del juego). Falta probar en el dispositivo (Adreno 610) y en partido a escala 3.
+
 ## Pendiente
 - Probar controles más allá del primer menú; audio, vídeo y guardado.
 - Firmware sin implementar visto al ejecutar: `0x469989AD` (scePower), `sceImposeSetLanguageMode`,

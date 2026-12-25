@@ -383,7 +383,7 @@ typedef struct {
     int mip_linear;              /* blend the two nearest levels */
     int lod_mode;                /* TEXLEVEL: 0 from the slope on screen, 1 the bias alone */
     float lod_bias;
-    struct { const uint8_t *data; int w, h, bufw; } mip[7];
+    struct { const uint8_t *data; int w, h, bufw; uint32_t addr; } mip[7];
     int fog;                     /* fog on: vertices carry the factor */
     uint32_t fog_col;
     int dither;                  /* add dmx[y & 3][x & 3] before the colour is stored */
@@ -614,6 +614,7 @@ GE_STAGE static void mip_setup(draw_ctx *c) {
         const uint8_t *data = (const uint8_t *)psp_mem_ptr(addr, bytes);
         if (!data) return;
         c->mip[i - 1].data = data; c->mip[i - 1].w = w; c->mip[i - 1].h = h; c->mip[i - 1].bufw = bufw;
+        c->mip[i - 1].addr = addr;
         c->nmip = i;
     }
 }
@@ -1069,7 +1070,7 @@ static void vshared_matrix(vshared *sh) { pvw_matrix(sh->m); }
  *     the normal.
  * 0 (the default) keeps every vertex on the CPU path. g_xf_prim is set by draw_prim for one
  * primitive at a time; g_xf_backend says what the GPU back end can take (today only Vulkan). */
-#define XF_BLOCK_FLOATS 256          /* 1 KB, the same as VK_XF_BLOCK: 59 vec4 in use */
+#define XF_BLOCK_FLOATS 320          /* 1280 B, the same as VK_XF_BLOCK: 70 vec4 in use */
 #ifndef XF_MAX_BLOCKS
 #define XF_MAX_BLOCKS 12000          /* the back end's ring (VK_XF_RING): past this, the CPU transforms */
 #endif
@@ -1082,7 +1083,17 @@ static int g_xf_last1 = -1, g_xf_last1_mode;   /* the last block, to share it wh
 #ifdef PES11_USE_VK
 static int g_xf_backend;
 static int g_xf_env = -1;
+static int g_pull_env = -1;
 static float g_xf_m[16];
+
+/* PES11_GPU_PULL=0: decode the raw PSP vertices on the CPU as before (PES11_GPU_PULL on by default). */
+static int pull_wanted(void) {
+    if (g_pull_env < 0) {
+        const char *e = getenv("PES11_GPU_PULL");
+        g_pull_env = !(e && *e == '0');
+    }
+    return g_pull_env;
+}
 
 /* How much of the transform the shader takes: 0 off, 1 unskinned, 2 also skinned. Read once. */
 static int xf_wanted(void) {
@@ -1101,10 +1112,15 @@ static int xf_wanted(void) {
 #endif
 
 #ifdef PES11_USE_VK
+static inline void xf_put_u(float *b, int at, uint32_t v) { memcpy(b + at, &v, 4); }
+
 /* The block the vertex shader reads for one skinned draw, laid out as vec4 arrays (std140): eight
  * bone matrices (four columns each), the world matrix, the four lights, the material and the fog
- * row. It mirrors what light_vertex does, so the GPU and the CPU agree. Returns its index, or -1. */
-GE_STAGE static int xf_block_new(const vshared *sh, int has_col, int mode) {
+ * row. It mirrors what light_vertex does, so the GPU and the CPU agree. It also carries what the GPU
+ * vertex pull (ge_pull.vert) needs to decode the raw PSP vertices: offsets, types, compact stride,
+ * texture scale and size and the material colour for vertices without one. Returns its index, or -1. */
+GE_STAGE static int xf_block_new(const vshared *sh, int has_col, int mode, const vformat *vf,
+                                 uint32_t vstride, int textured, uint32_t ambient) {
     if (g_xf_nblocks >= XF_MAX_BLOCKS) {            /* the ring is full: this one on the CPU */
         g_xf_capped++;
         return -1;
@@ -1157,15 +1173,28 @@ GE_STAGE static int xf_block_new(const vshared *sh, int has_col, int mode) {
     }
     b[231] = sh->lit ? 1.0f : 0.0f;
     b[232] = has_col ? 1.0f : 0.0f; b[233] = (float)((S.cmd[C_MATALPHA] & 0xFF) | 1);
+    b[253] = b[254] = b[255] = 0.0f;
+    xf_put_u(b, 256, (uint32_t)vf->pos_off); xf_put_u(b, 257, (uint32_t)vf->tc_off);
+    xf_put_u(b, 258, (uint32_t)vf->col_off); xf_put_u(b, 259, (uint32_t)vf->nrm_off);
+    xf_put_u(b, 260, (uint32_t)vf->wt_off);  xf_put_u(b, 261, (uint32_t)vf->nweights);
+    xf_put_u(b, 262, (uint32_t)(vf->pos & 15) | ((uint32_t)(vf->tc & 15) << 4) |
+                      ((uint32_t)(vf->col & 15) << 8) | ((uint32_t)(vf->nrm & 15) << 12) |
+                      ((uint32_t)(vf->wt & 15) << 16));
+    xf_put_u(b, 263, textured ? 1u : 0u);
+    xf_put_u(b, 264, vstride); xf_put_u(b, 265, ambient);
+    xf_put_u(b, 266, 0); xf_put_u(b, 267, 0);
+    b[268] = sh->su; b[269] = sh->ou; b[270] = sh->sv; b[271] = sh->ov;
+    b[272] = sh->tw; b[273] = sh->th; b[274] = 0.0f; b[275] = 0.0f;
     /* The same state as the primitive before (same model, same player, same lights) shares the block:
      * the match sends thousands with the same matrices. */
     if (g_xf_last1 >= 0 && g_xf_last1_mode == mode) {
         const float *p = g_xf_blocks + (size_t)g_xf_last1 * XF_BLOCK_FLOATS;
         /* El shader ilumina y aplica niebla tambien sin huesos: se compara todo lo que lee (mundo, luces,
          * material, niebla y matriz). Con la matriz sola, una primitiva heredaba las luces de la anterior.
-         * Sin huesos (modo 1) los 128 primeros valores no se escriben ni se leen. */
+         * Sin huesos (modo 1) los 128 primeros valores no se escriben ni se leen. Los metadatos del
+         * vertex pull (256..275) separan formatos de vertice, textura y color de ambiente. */
         const int from = mode < 2 ? 128 : 0;
-        if (memcmp(p + from, b + from, (size_t)(253 - from) * sizeof(float)) == 0) return g_xf_last1;
+        if (memcmp(p + from, b + from, (size_t)(276 - from) * sizeof(float)) == 0) return g_xf_last1;
     }
     g_xf_last1 = g_xf_nblocks;
     g_xf_last1_mode = mode;
@@ -1552,6 +1581,12 @@ static void *ge_thread(void *arg) {
         }
         const ge_op op = T.ring[tail % GE_RING];
         op.fn(op.a, op.b);
+        {   /* Tiempo de CPU consumido por el hilo del GE hasta aquí (para [cpu] y las pruebas). */
+            struct timespec c;
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c);
+            atomic_store_explicit(&T.cpu_ns, (uint64_t)c.tv_sec * 1000000000ull + (uint64_t)c.tv_nsec,
+                                  memory_order_relaxed);
+        }
         /* Guardar y luego mirar al otro hilo: las dos cosas en orden secuencial. Con "release" la
          * lectura podía adelantarse a la escritura, ninguno veía al otro y los dos se dormían. */
         atomic_store(&T.tail, tail + 1);
@@ -1726,6 +1761,7 @@ GE_STAGE static void draw_prim(uint32_t arg) {
          * this primitive already folded; the chained mode (PES11_GE_FOLD=0) folds it once here,
          * still not per vertex. Skinned geometry needs the whole block. */
         const int xf = xf_wanted();
+        int xf_mode = 0;
         if (xf && G.on && !f.through && type != 6 && !c.clear) {
             const int skin = f.wt && xf >= 2;
             if (!f.wt) {
@@ -1734,10 +1770,21 @@ GE_STAGE static void draw_prim(uint32_t arg) {
             } else if (skin) {
                 pvw_matrix(g_xf_m);
             }
-            if (!f.wt || skin) {
-                const int bi = xf_block_new(&sh, f.col >= 4, skin ? 2 : 1);
-                if (bi >= 0) { g_xf_prim = skin ? 2 : 1; g_xf_bone = bi; }
+            if (!f.wt || skin) xf_mode = skin ? 2 : 1;
+        }
+        /* GPU vertex pull: the vertex shader decodes the raw PSP vertices and the primitive is
+         * drawn indexed from the GPU buffers (ge_vk.c gl_draw_pull). Falls back to the CPU decode
+         * path below if the raw range cannot be copied or the draw state does not fit. */
+        if (xf_mode && pull_wanted() && (type == 3 || type == 4 || type == 5) && g_debug_prims <= 0) {
+            if (gl_draw_pull(&c, type, count, &f, &sh, xf_mode, ip)) {
+                if (f.idx) S.iaddr += count * ISZ[f.idx];
+                else       S.vaddr += count * stride;
+                return;
             }
+        }
+        if (xf_mode) {
+            const int bi = xf_block_new(&sh, f.col >= 4, xf_mode, &f, (uint32_t)f.size, c.textured, sh.ambient);
+            if (bi >= 0) { g_xf_prim = xf_mode; g_xf_bone = bi; }
         }
 #endif
         uint32_t n = 0;
