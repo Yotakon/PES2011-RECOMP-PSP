@@ -1741,21 +1741,27 @@ static void vk_end_pass(VkCommandBuffer cb, vk_rs *rs) {
 }
 
 /* 2D commands that cover the whole 480-wide screen (backdrops, fades, gradients and bars)
- * stretch to the wide frame. The game splits some of those layers into several GE primitives
- * with the same state, so the decision is made over the whole merged command: a piece that
- * spans the full width alone is not stretched without the rest of its mesh. */
+ * stretch to the wide frame. The game splits some of those layers into strips with the same
+ * state, so the decision is made over the whole merged command. Only layers whose triangles
+ * are each full-width spans or full-height strips are stretched: a batch of menu panels,
+ * icons and text also spans the screen but is not a layer, and stretching it moved the
+ * team-selection panels out of place. */
 static void gl_stretch_2d(gl_cmd *cmd) {
     gl_state *st = &cmd->st;
     if (!st->screen2d || st->wide <= 480 || cmd->count < 3) return;
     gl_vert *v = &G.verts[cmd->first];
-    float all_lo = 1e9f, all_hi = -1e9f, min_span = 1e9f, max_span = 0.0f;
+    float all_lo = 1e9f, all_hi = -1e9f;
+    int all_w = 1, all_h = 1;
     for (uint32_t i = 0; i + 2 < cmd->count; i += 3) {
         const float lo = fminf(v[i].x, fminf(v[i + 1].x, v[i + 2].x));
         const float hi = fmaxf(v[i].x, fmaxf(v[i + 1].x, v[i + 2].x));
+        const float loy = fminf(v[i].y, fminf(v[i + 1].y, v[i + 2].y));
+        const float hiy = fmaxf(v[i].y, fmaxf(v[i + 1].y, v[i + 2].y));
         all_lo = fminf(all_lo, lo); all_hi = fmaxf(all_hi, hi);
-        min_span = fminf(min_span, hi - lo); max_span = fmaxf(max_span, hi - lo);
+        if (hi - lo < 479.0f) all_w = 0;
+        if (hiy - loy < 271.0f) all_h = 0;
     }
-    if (!(all_lo <= 0.0f && all_hi >= 480.0f && (max_span >= 200.0f || min_span >= 32.0f))) return;
+    if (!(all_lo <= 0.0f && all_hi >= 480.0f && (all_w || all_h))) return;
     const float k = (240.0f + (float)(st->wide - 480) / 2.0f) / 240.0f;
     for (uint32_t i = 0; i < cmd->count; i++) v[i].x = (v[i].x - 240.0f) * k + 240.0f;
 }
