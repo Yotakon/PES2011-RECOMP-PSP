@@ -255,6 +255,14 @@ public final class LauncherActivity extends Activity {
         }
     }
 
+    /* El mapeo vale también en los menús: la tecla asignada a un botón de PSP hace lo que hace ese botón
+     * de fábrica. Una tecla de fábrica que ya no tiene botón no hace nada (0); las demás pasan igual. */
+    private int mapped(int code) {
+        for (int i = 0; i < pad.length; i++) if (pad[i] == code) return PAD_DEFAULT[i];
+        for (int d : PAD_DEFAULT) if (d == code) return 0;
+        return code;
+    }
+
     /* La tecla queda en el botón que se estaba cambiando; si ya la tenía otro, se intercambian. */
     private void assign(int code) {
         for (int i = 0; i < pad.length; i++) if (pad[i] == code) pad[i] = pad[waiting];
@@ -989,8 +997,6 @@ public final class LauncherActivity extends Activity {
         }
 
         @Override public boolean onKeyDown(int code, KeyEvent e) {
-            final boolean ok = code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_ENTER
-                    || code == KeyEvent.KEYCODE_DPAD_CENTER;
             armed = -1;
             if (waiting >= 0) {                     /* la siguiente tecla es la elegida */
                 if (e.getRepeatCount() > 0) return true;
@@ -999,6 +1005,10 @@ public final class LauncherActivity extends Activity {
                 invalidate();
                 return true;
             }
+            code = mapped(code);
+            if (code == 0) return true;             /* consumida: Android no le inventa otra tecla */
+            final boolean ok = code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_ENTER
+                    || code == KeyEvent.KEYCODE_DPAD_CENTER;
             final int before = screen == Screen.MENU ? selected : focus;
             if (screen != Screen.MENU) {
                 final boolean dpad = code >= KeyEvent.KEYCODE_DPAD_UP && code <= KeyEvent.KEYCODE_DPAD_RIGHT;

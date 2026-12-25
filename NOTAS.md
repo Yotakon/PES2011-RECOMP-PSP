@@ -1,2 +1,3 @@
-- Juego: corregido un congelamiento entre el hilo del juego y el de los gráficos.
-- Controles: mapeo de los botones del mando físico, con iconos de PSP, en Controles > Mapear botones.
+- Juego: corregidos cierres inesperados durante el partido (al pausar y en plena jugada).
+- Controles: el mapeo del mando también vale para moverse por el menú principal.
+- Diagnóstico: el registro sigue cada línea de sonido del juego a la salida.

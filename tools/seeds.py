@@ -14,14 +14,26 @@ LO, HI = 0x08804000, 0x08AA767C   # .text del ELF
 
 
 def pair(refs, w, i):
-    """Direcciones que salen de un `lui` en w[i] y un `addiu`/`ori` sobre ese registro poco después."""
+    """Direcciones que salen de un `lui` en w[i] y los `addiu`/`ori` sobre ese registro. El compilador puede
+    separarlos muchas instrucciones (llena otros registros entre medias), así que se sigue hasta otro `lui`
+    sobre el mismo registro o el `jr $ra` que cierra la función, sin un tope fijo de instrucciones."""
     rt = (w[i] >> 16) & 31
-    for y in w[i + 1:i + 17]:
+    end = len(w)
+    j = i + 1
+    while j < end:
+        y = w[j]
+        # Las 16 primeras se miran siempre (el `lui` puede estar en una rama); más allá, solo mientras
+        # el registro siga siendo el mismo.
+        if j > i + 16 and y >> 26 == 0x0F and (y >> 16) & 31 == rt:
+            break
+        if j > i + 16 and y == 0x03E00008:                    # jr $ra: queda su hueco de retardo
+            end = min(end, j + 2)
         if y >> 26 in (0x09, 0x0D) and (y >> 21) & 31 == rt:
             low = y & 0xFFFF
             if y >> 26 == 0x09:
                 low -= (low & 0x8000) << 1
             refs.add((((w[i] & 0xFFFF) << 16) + low) & 0xFFFFFFFF)
+        j += 1
 
 
 def main():

@@ -65,6 +65,9 @@ typedef struct {
     uint64_t blocks, frames;
     uint32_t probe_wr;               /* wr at the last PES6_AUDIO_LOG line */
     float    ratio, frac;            /* resampling (PES6_AUDIO_RESAMPLE): rate and phase */
+    /* PES6_AUDIO_LOG: seguimiento de cada línea de sonido, desde el juego hasta la salida. */
+    atomic_uint in_frames, in_peak, lost;   /* lo que entrega el juego y lo que no cupo */
+    uint32_t out_from;                      /* rd en el informe anterior */
 } channel;
 
 static channel g_ch[CHANNELS];
@@ -253,10 +256,19 @@ static void emit(channel *c, const int16_t *pcm, uint32_t n) {
         fwrite(pcm, 4, n, c->dump);
         c->dump_bytes += n * 4;
     }
+    if (probe_enabled()) {                  /* antes de la salida: lo que el juego mandó de verdad */
+        unsigned peak = atomic_load(&c->in_peak);
+        for (uint32_t i = 0; i < n * 2; i++) {
+            const unsigned a = (unsigned)(pcm[i] < 0 ? -pcm[i] : pcm[i]);
+            if (a > peak) peak = a;
+        }
+        atomic_store(&c->in_peak, peak);
+        atomic_fetch_add(&c->in_frames, n);
+    }
     if (!atomic_load(&g_sink)) return;
 
     uint32_t wr = atomic_load(&c->wr), rd = atomic_load(&c->rd);
-    if (wr - rd + n > RING_FRAMES) { g_dropped += n; return; }     /* host is not keeping up */
+    if (wr - rd + n > RING_FRAMES) { g_dropped += n; atomic_fetch_add(&c->lost, n); return; }     /* host is not keeping up */
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t at = ((wr + i) & (RING_FRAMES - 1)) * 2;
         c->ring[at] = pcm[i * 2];
@@ -675,6 +687,21 @@ void pes6_audio_pull(int16_t *out, int frames) {
                         (double)g_probe_minq * 1000.0 / RATE,
                         100.0 * (double)g_lim_samples / (double)g_probe_frames,
                         (unsigned long long)g_lim_hard, atomic_load(&g_underruns));
+                static int seconds;
+                if (++seconds >= 5) {       /* cada 5 s, una línea por canal que se haya usado */
+                    seconds = 0;
+                    for (int k = 0; k < CHANNELS; k++) {
+                        channel *c = &g_ch[k];
+                        const uint32_t rd = atomic_load(&c->rd), in = atomic_exchange(&c->in_frames, 0);
+                        const uint32_t out_n = rd - c->out_from;
+                        c->out_from = rd;
+                        if (!c->blocks) continue;
+                        fprintf(stderr, "[canal] t=%.0f ch%d: juego %u muestras (pico %u%%), salida %u, "
+                                "en cola %u, perdidas %u, reservado %d\n",
+                                pes6_audio_clock(), k, in, atomic_exchange(&c->in_peak, 0) * 100 / 32768,
+                                out_n, atomic_load(&c->wr) - rd, atomic_exchange(&c->lost, 0), c->reserved);
+                    }
+                }
                 g_probe_frames = 0; g_probe_peak = 0; g_probe_minq = 0xFFFFFFFFu;
                 g_lim_samples = 0; g_lim_hard = 0;
             }
