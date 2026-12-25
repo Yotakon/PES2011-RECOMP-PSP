@@ -37,27 +37,23 @@ void (*psp_site_limiter_skip)(void);
 /* Lo usan algunas lecturas con desplazamiento escalado del generador (ALLEGREX_MEM_SCALE). */
 int pes11_match_at_60;
 
-static int g_enabled;
 static int g_rate_logged;
 static int g_limiter_logged;
 
 static void frame_rate60_hook(void) {
     const uint32_t requested = psp_cpu.r[PSP_REG_A0];
-    if (g_enabled) {
-        if (requested == 2) {
-            psp_cpu.r[PSP_REG_A0] = 0;         /* PS2: modo 0 = 60 Hz */
-        }
-        if (!g_rate_logged) {
-            fprintf(stderr, "[60fps] reloj nativo: modo %u -> modo %u\n",
-                    (unsigned)requested, (unsigned)psp_cpu.r[PSP_REG_A0]);
-            g_rate_logged = 1;
-        }
+    if (requested == 2) {
+        psp_cpu.r[PSP_REG_A0] = 0;             /* PS2: modo 0 = 60 Hz */
+    }
+    if (!g_rate_logged) {
+        fprintf(stderr, "[60fps] reloj nativo: modo %u -> modo %u\n",
+                (unsigned)requested, (unsigned)psp_cpu.r[PSP_REG_A0]);
+        g_rate_logged = 1;
     }
     psp_orig_frame_rate60();
 }
 
 static void limiter_skip_hook(void) {
-    if (!g_enabled) return;
     /* Sitio 0x08810D44, antes de addiu $v1,$v1,1. Con $v1=$v0, el addiu deja
      * $v1=$v0+1 != $v0: el bne de 0x08810D48 salta a 0x08810D60 y no espera el
      * segundo vblank. */
@@ -68,26 +64,16 @@ static void limiter_skip_hook(void) {
     }
 }
 
-int pes11_mode60_enabled(void) { return g_enabled; }
-
-void pes11_mode60_set(int on) {
-    if (on) {
-        const uint8_t old = psp_read8(PSP_STEP_TABLE);
-        if (old == 30) {
-            psp_write8(PSP_STEP_TABLE, 60);
-        } else if (old != 60) {
-            fprintf(stderr, "[60fps] tabla 0x%08X inesperada: %u (se esperaba 30 o 60)\n",
-                    PSP_STEP_TABLE, (unsigned)old);
-        }
-        g_enabled = 1;
-        pes11_match_at_60 = 1;
-        psp_hook_frame_rate60 = frame_rate60_hook;
-        psp_site_limiter_skip = limiter_skip_hook;
-        fprintf(stderr, "[60fps] modo nativo activo (60 pasos/s, sin doble paso)\n");
-    } else {
-        g_enabled = 0;
-        pes11_match_at_60 = 0;
-        psp_hook_frame_rate60 = NULL;
-        psp_site_limiter_skip = NULL;
+void pes11_mode60_enable(void) {
+    const uint8_t old = psp_read8(PSP_STEP_TABLE);
+    if (old == 30) {
+        psp_write8(PSP_STEP_TABLE, 60);
+    } else if (old != 60) {
+        fprintf(stderr, "[60fps] tabla 0x%08X inesperada: %u (se esperaba 30 o 60)\n",
+                PSP_STEP_TABLE, (unsigned)old);
     }
+    pes11_match_at_60 = 1;
+    psp_hook_frame_rate60 = frame_rate60_hook;
+    psp_site_limiter_skip = limiter_skip_hook;
+    fprintf(stderr, "[60fps] modo nativo activo (60 pasos/s, sin doble paso)\n");
 }

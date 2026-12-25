@@ -59,7 +59,7 @@ int main(int argc, char **argv) {
     size_t n = f ? fread(elf, 1, sizeof elf, f) : 0;
     if (f) fclose(f);
     if (pes2011_boot(elf, n, "run")) { fprintf(stderr, "load failed\n"); return 1; }
-    pes11_mode60_set(getenv("PES2011_60FPS") && atoi(getenv("PES2011_60FPS")) != 0);
+    pes11_mode60_enable();
     signal(SIGALRM, on_end); signal(SIGSEGV, on_end); signal(SIGABRT, on_end);
     alarm(argc > 2 ? atoi(argv[2]) : 20);
     psp_display_on_vblank = on_vblank;
