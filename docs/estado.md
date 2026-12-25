@@ -37,15 +37,18 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - `runtime/common/ge_vk.c` tiene destinos del ancho máximo (`pes11_ge_gl_set_wide_max`) y un ancho
   actual (`pes11_ge_gl_set_wide`, aplicado en el hilo del GE). `ge.c` ensancha el viewport solo si la
   proyección tiene la forma del cuadro (`vp_xscale`), centra el 2D de 480 en el medio y estira solo
-  el 2D que ocupa toda la pantalla. Sin `set_stretch`: la imagen no se deforma.
+  el 2D que ocupa toda la pantalla. Sin `set_stretch`: la imagen no se deforma. El estirado se decide
+  sobre el comando ya fusionado (el juego parte algunas capas en varias primitivas con el mismo
+  estado) y se aplica a los vértices antes de subirlos a la GPU; así no se deforman mallas como los
+  paneles de selección de uniforme.
 - Android: "Pantalla completa" calcula el ancho del cuadro como el par más cercano a
   `272·anchoVentana/altoVentana` (`480..1024`); "Original (PSP)" mantiene 480x272. El ancho se
   actualiza al cambiar la ventana y se aplica también a `camera.c`.
 - Pruebas de escritorio sin ventana: `PES11_GPU=1` con `-DPES11_USE_VK -DPES11_VK_HEADLESS` (lavapipe)
   y `PES11_WIDE=<ancho>`; `PES2011_SHOTS` captura el cuadro ancho y `PES11_CAPTURE_FULL=1` la
-  resolución interna. Comprobado en escritorio (Vulkan/lavapipe) a 604x272: menús y secuencia 3D
-  previa al partido (estadio, túnel y alineaciones) a todo el ancho sin deformarse. Falta probar el
-  partido en juego y el dispositivo.
+  resolución interna. Comprobado en escritorio (Vulkan/lavapipe) a 604x272: menús (incluida la
+  selección de uniforme) y secuencia 3D previa al partido (estadio, túnel y alineaciones) a todo el
+  ancho sin deformarse. Falta probar el partido en juego y el dispositivo.
 
 ## Pendiente
 - Probar controles más allá del primer menú; audio, vídeo y guardado.

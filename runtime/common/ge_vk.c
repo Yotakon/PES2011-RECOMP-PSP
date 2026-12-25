@@ -1585,6 +1585,7 @@ typedef struct {
     int ztest, ztest_func, zwrite;
     int blend, blend_a, blend_b, blend_eq;
     int wide;                        /* the frame's width in PSP pixels (480, or more in widescreen) */
+    int screen2d;                    /* vertices in x,y are 480-space screen pixels (through or sprite) */
     int keep_alpha;                  /* blending was dropped (gl_settle_opaque): destination alpha stays */
     int cull;                        /* face culling: 0 none, 1 back, 2 front (front = counter-clockwise on screen) */
 } gl_state;
@@ -1736,6 +1737,26 @@ static void vk_end_pass(VkCommandBuffer cb, vk_rs *rs) {
     if (!rs->tgt) return;
     vkCmdEndRenderPass(cb);
     rs->tgt = 0; rs->pipe = VK_NULL_HANDLE; rs->set = VK_NULL_HANDLE; rs->xoff = ~0u;
+}
+
+/* 2D commands that cover the whole 480-wide screen (backdrops, fades, gradients and bars)
+ * stretch to the wide frame. The game splits some of those layers into several GE primitives
+ * with the same state, so the decision is made over the whole merged command: a piece that
+ * spans the full width alone is not stretched without the rest of its mesh. */
+static void gl_stretch_2d(gl_cmd *cmd) {
+    gl_state *st = &cmd->st;
+    if (!st->screen2d || st->wide <= 480 || cmd->count < 3) return;
+    gl_vert *v = &G.verts[cmd->first];
+    float all_lo = 1e9f, all_hi = -1e9f, min_span = 1e9f, max_span = 0.0f;
+    for (uint32_t i = 0; i + 2 < cmd->count; i += 3) {
+        const float lo = fminf(v[i].x, fminf(v[i + 1].x, v[i + 2].x));
+        const float hi = fmaxf(v[i].x, fmaxf(v[i + 1].x, v[i + 2].x));
+        all_lo = fminf(all_lo, lo); all_hi = fmaxf(all_hi, hi);
+        min_span = fminf(min_span, hi - lo); max_span = fmaxf(max_span, hi - lo);
+    }
+    if (!(all_lo <= 0.0f && all_hi >= 480.0f && (max_span >= 200.0f || min_span >= 32.0f))) return;
+    const float k = (240.0f + (float)(st->wide - 480) / 2.0f) / 240.0f;
+    for (uint32_t i = 0; i < cmd->count; i++) v[i].x = (v[i].x - 240.0f) * k + 240.0f;
 }
 
 /* Apply one command's state and draw it from the bound vertex buffer. */
@@ -1931,6 +1952,7 @@ static void gl_flush(void) {
         }
         f->voff = 0;
     }
+    for (uint32_t i = 0; i < g_ncmds; i++) gl_stretch_2d(&g_cmds[i]);
     memcpy((char *)f->vmap + f->voff, G.verts, (size_t)bytes);
     /* The skinned blocks of this flush go into the frame's region; the draw binds its own. */
     const VkDeviceSize xbytes = (VkDeviceSize)g_xf_nblocks * VK_XF_BLOCK;
@@ -2017,6 +2039,7 @@ GE_STAGE static int gl_state_of(const draw_ctx *c, uint32_t type, gl_state *out)
     st.fbo = (int)(tg - G.target) + 1;
     st.sx0 = c->sx0; st.sy0 = c->sy0; st.sx1 = c->sx1; st.sy1 = c->sy1;
     st.wide = G.wide;
+    st.screen2d = screen;
     if (!screen && g_xf_prim) {          /* the matrix and the mode travel in the draw's block */
         st.gx = g_xf_prim;
         st.bone = g_xf_bone;
@@ -2118,26 +2141,6 @@ GE_STAGE static void gl_draw(const draw_ctx *c, uint32_t type, uint32_t n) {
         for (uint32_t i = 0; i + 2 < n; i += 3) { PUT(&g_verts[i]); PUT(&g_verts[i + 1]); PUT(&g_verts[i + 2]); }
     }
 #undef PUT
-    /* Widescreen: 2D across the whole screen (a backdrop, a fade, a title bar) is stretched to the
-     * whole wide frame; the rest of the 2D stays in the middle 480 (docs/estado.md). Across the whole
-     * screen: one triangle, or a draw of pieces at least 32 wide that together are (backdrops and
-     * clears come in 64-wide slices; a line of text is narrower pieces). */
-    if (screen && pad > 0 && count >= 3) {
-        const float k = (240.0f + pad) / 240.0f;
-        float all_lo = 1e9f, all_hi = -1e9f, narrowest = 1e9f;
-        for (uint32_t i = 0; i + 2 < count; i += 3) {
-            const gl_vert *t = &out[i];
-            const float lo = fminf(t[0].x, fminf(t[1].x, t[2].x)), hi = fmaxf(t[0].x, fmaxf(t[1].x, t[2].x));
-            all_lo = fminf(all_lo, lo); all_hi = fmaxf(all_hi, hi); narrowest = fminf(narrowest, hi - lo);
-        }
-        const int whole = all_lo <= 0.0f && all_hi >= 480.0f && narrowest >= 32.0f;
-        for (uint32_t i = 0; i + 2 < count; i += 3) {
-            gl_vert *t = &out[i];
-            const float lo = fminf(t[0].x, fminf(t[1].x, t[2].x)), hi = fmaxf(t[0].x, fmaxf(t[1].x, t[2].x));
-            if (whole || (lo <= 0.0f && hi >= 480.0f))
-                for (int m = 0; m < 3; m++) t[m].x = (t[m].x - 240.0f) * k + 240.0f;
-        }
-    }
     if (count) {
         gl_settle_opaque(&st, out, count);
         /* Same state as the previous command: it simply grows. */
