@@ -1,1 +1,1 @@
-- Menú principal: descripción de categorías y botones en la barra inferior, selección animada como en el juego y sonidos de interfaz.
+- Gráficos: suavizado de las texturas a distancia ajustado al del juego original.
