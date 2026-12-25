@@ -131,11 +131,12 @@ static void map_path(const char *guest, char *out, size_t cap) {
 }
 
 /* ---- files served from the disc image ------------------------------------
- * PES11PORT: the game's assets (0_sound.afs, 0_text.afs, ...) total >1 GB.
- * Rather than extract them, a read-only `disc0:/path` that has no host file is
- * looked up in the ISO9660 directory tree of the disc image and served as a
- * byte window into it. Host files under <root>/disc/ still take precedence, so
- * a patched/extracted file can override the disc. */
+ * PES11PORT: the game's assets (PES 2011: 0SOUND.cpk, 0TEXT.cpk, OVER.cpk,
+ * ... inside the ISO) total >1 GB. Rather than extract them, a read-only
+ * `disc0:/path` that has no host file is looked up in the ISO9660 directory
+ * tree of the disc image and served as a byte window into it. Host files under
+ * <root>/disc/ still take precedence, so an extracted file can override the
+ * disc. */
 static uint32_t rd_le32(const uint8_t *p) {
     return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
 }
@@ -356,9 +357,9 @@ static int32_t do_open(const char *guest, uint32_t flags) {
             int64_t off, size;
             /* PES11PORT: "sce_lbn0x<sector>_size0x<bytes>" is the firmware's
              * raw-extent syntax -- a window of the disc by sector number, no
-             * directory lookup. Games that index their own archives (PES11
-             * resolves .afs members to sectors itself) read everything this
-             * way. */
+             * directory lookup. PES 2011's CPK files carry their own offsets,
+             * but the firmware syntax is generic and games that index an
+             * archive themselves read this way. */
             const char *lbn = rel;
             while (*lbn == '/') lbn++;
             if (!strncmp(lbn, "sce_lbn", 7)) {
@@ -372,8 +373,8 @@ static int32_t do_open(const char *guest, uint32_t flags) {
                             FILE *vf = g_vext[vi].path ? fopen(g_vext[vi].path, "rb")
                                                        : fmemopen(g_vext[vi].data, g_vext[vi].len, "rb");
                             if (getenv("PES11_BODY_READ"))
-                                fprintf(stderr, "[afs] extent virtual abierto: lbn 0x%X, %u B%s\n",
-                                        sector, g_vext[vi].len, g_vext[vi].path ? " (fichero, sin RAM)" : "");
+                                fprintf(stderr, "[disc] extent virtual abierto: lbn 0x%X, %u B%s\n",
+                                        (unsigned)sector, g_vext[vi].len, g_vext[vi].path ? " (fichero, sin RAM)" : "");
                             if (vf) { fclose(iso); return alloc_fd(vf, 0, g_vext[vi].len); }
                         }
 #endif
@@ -448,7 +449,7 @@ static void hle_Close(void) {
     psp_ret(0);
 }
 
-/* PES11PORT: whoever is interested in the image's reads (kits.c: which archive member a read is).
+/* PES11PORT: whoever is interested in the image's reads (which file or member a read is).
  * Weak here, replaced by the runtime when it has something to say. */
 __attribute__((weak)) void psp_io_disc_read_notify(int64_t pos, size_t n) {
     (void)pos;

@@ -147,16 +147,17 @@ void psp_io_reset(void);
 void psp_io_set_root(const char *root);
 const char *psp_io_root(void);
 uint64_t psp_io_bytes_read(void);
-/* PES11PORT: byte ranges of the disc image replaced on read (mods, docs/28).
- * psp_io_disc_extent: where a disc file (path from the disc root) lies in the
- * image; psp_io_disc_patch: from then on, reads of the image covering
+/* PES11PORT: byte ranges of the disc image replaced on read (legacy mod hook of the base port;
+ * the PES 2011 port does not call it). psp_io_disc_extent: where a disc file (path from the disc
+ * root) lies in the image; psp_io_disc_patch: from then on, reads of the image covering
  * [off, off+len) see `data` there (copied). Both return 0 on success. */
 int psp_io_disc_extent(const char *path, int64_t *off, int64_t *size);
 int psp_io_disc_patch(int64_t off, const void *data, uint32_t len);
-/* PES11PORT: virtual disc extents (Kitserver-style entries, docs/45). A raw-extent open of absolute
- * sector `lbn` (sce_lbn0x<lbn>_size0x...) is served from `data` (copied, padded to whole sectors)
- * instead of the image. psp_io_disc_lbn: absolute sector of a disc file, or -1. psp_io_disc_read:
- * n bytes at `off` inside a disc file (0 on success). */
+/* PES11PORT: virtual disc extents (legacy Kitserver-style entries of the base port; unused by the
+ * PES 2011 port). A raw-extent open of absolute sector `lbn` (sce_lbn0x<lbn>_size0x...) is served
+ * from `data` (copied, padded to whole sectors) instead of the image. psp_io_disc_lbn: absolute
+ * sector of a disc file, or -1. psp_io_disc_read: n bytes at `off` inside a disc file (0 on
+ * success). */
 int     psp_io_disc_virtual(uint32_t lbn, const void *data, uint32_t len);
 int     psp_io_disc_virtual_file(uint32_t lbn, const char *path, uint32_t len);
 int64_t psp_io_disc_lbn(const char *path);

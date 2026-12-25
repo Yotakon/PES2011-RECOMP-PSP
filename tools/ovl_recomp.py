@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Recompile the MWo3 code overlays to C.
 
-Reads build/overlays/overlays.tsv (written by tools/afs_overlays.py), runs
-`allegrexrecomp emit-ovl` on every overlay image and writes, next to the
-generated sources, a registry the desktop host links against:
+Reads build/overlays/overlays.tsv (written by tools/overlays_cpk.py from the
+PES 2011 OVER.cpk), runs `allegrexrecomp emit-ovl` on every overlay image and
+writes, next to the generated sources, a registry the desktop host links
+against:
 
     build/gen_ovl/ovl_<id>_funcs.h              prototypes
     build/gen_ovl/ovl_<id>_funcs_partNN.c       the code, in ~6 MB parts

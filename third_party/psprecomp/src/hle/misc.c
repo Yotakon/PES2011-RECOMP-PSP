@@ -41,9 +41,10 @@ static void hle_CpuResumeIntr(void) {
 static void hle_CacheOp(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
 
 /* PES11PORT: the libc clocks run on the virtual time base from a fixed date
- * (2006-10-13 12:00 UTC), like sceRtc below. A host clock here makes every run
- * different -- games seed their random numbers from it -- and it cannot stall:
- * virtual time advances with every vblank and thread wait. */
+ * (2006-10-13 12:00 UTC; constant inherited from the base port, PES 2011 does
+ * not depend on the concrete date), like sceRtc below. A host clock here makes
+ * every run different -- games seed their random numbers from it -- and it
+ * cannot stall: virtual time advances with every vblank and thread wait. */
 #define LIBC_EPOCH_SEC 1160740800u
 
 static void hle_LibcTime(void) {
@@ -298,7 +299,8 @@ static int      g_sd_status;
 static uint32_t g_sd_param;
 /* PES11PORT: the host's save list; NULL (desktop, tests) keeps the silent completion. */
 psp_savedata_chooser_fn psp_savedata_chooser;
-/* PES11PORT: optional host observer of each load/save/delete (runtime/common/ml_dev_game.c). */
+/* PES11PORT: optional host observer of each load/save/delete (no caller in the PES 2011 port;
+ * inherited from the base port). */
 psp_savedata_notify_fn psp_savedata_notify;
 static char g_sd_pick[21];                          /* the save the player chose, "" the game's */
 
@@ -656,7 +658,7 @@ static void hle_OskShutdownStart(void) {
 /* ---- sceRtc (PES11PORT) ------------------------------------------------------
  * The clock runs on the virtual time base from a fixed date, so a run is
  * reproducible. pspTime: u16 year, month, day, hour, minute, second; u32 usec. */
-#define RTC_EPOCH_TICKS 63296640000000000ull   /* 2006-10-13 00:00:00, in usec since year 1 */
+#define RTC_EPOCH_TICKS 63296640000000000ull   /* fixed date of the base port: 2006-10-13 00:00:00, in usec since year 1 */
 
 static void hle_RtcGetCurrentClock(void) {
     uint32_t p = psp_arg(0);

@@ -5,7 +5,7 @@
  * GetStatus / Update until FINISHED, then ShutdownStart. With a host prompt
  * (pes11_osk_show, Android's own dialog and keyboard) the utility stays RUNNING
  * until the player answers; without one it answers PES11_OSK_TEXT at once
- * (net.c makes that PES<nnnn>, different per device).
+ * (the game may use it as a player nickname, different per device).
  *
  * SceUtilityOskParams: +0x1C base result, +0x34 SceUtilityOskData*.
  * SceUtilityOskData: +0x1C desc (UTF-16), +0x20 intext, +0x24 outtextlength

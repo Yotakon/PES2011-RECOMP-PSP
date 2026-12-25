@@ -2,3 +2,4 @@
 - Menú: notas de actualización ajustadas en varias líneas y ventana desplazable si no caben todos los cambios.
 - Gráficos: 60 fps nativos siempre activos (modo 60 Hz del propio juego, sin doble paso; mando a 60 Hz con la cadencia y repetición de PS2); pendiente de probar en el juego.
 - Datos: guardado del Archivo de opciones con escritura atómica (temporal + rename) y comprobación de `fflush`/`fclose`/errores en el savedata, con registro de la causa si falla; pendiente de probar en el juego.
+- Diagnóstico: revisados los restos de PES 6; comentarios y nombres de archivos adaptados a los CPK de PES 2011 y anotado lo heredado sin uso en `docs/revision-restos-pes6.md`.
