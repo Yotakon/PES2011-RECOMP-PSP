@@ -15,4 +15,4 @@ python3 tools/overlays_cpk.py "$CPK" build/overlays
 python3 tools/ovl_recomp.py
 python3 tools/seeds.py > build/seeds.txt
 cat tools/seeds_runtime.txt >> build/seeds.txt
-ALLEGREX_SEEDS="$PWD/build/seeds.txt" build/tk/tools/allegrexrecomp/allegrexrecomp emit "$EBOOT" build/gen pes2011
+ALLEGREX_SEEDS="$PWD/build/seeds.txt" ALLEGREX_HOOKS="$PWD/tools/hooks.txt" build/tk/tools/allegrexrecomp/allegrexrecomp emit "$EBOOT" build/gen pes2011

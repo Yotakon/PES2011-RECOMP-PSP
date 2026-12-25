@@ -1,3 +1,1 @@
-- Juego: corregidos cierres inesperados durante el partido (al pausar y en plena jugada).
-- Controles: el mapeo del mando también vale para moverse por el menú principal.
-- Diagnóstico: el registro sigue cada línea de sonido del juego a la salida.
+- Gráficos: cámara de partido de PS2, con más campo a la vista; la de PSP se puede elegir en el menú.

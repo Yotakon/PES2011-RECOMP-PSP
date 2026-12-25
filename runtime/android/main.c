@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include "audio.h"
 #include "boot.h"
+#include "camera.h"
 #include <jni.h>
 #include <stdatomic.h>
 #include "ge.h"
@@ -114,8 +115,9 @@ static void graphics_prefs(int *scale, int *full) {
     snprintf(path, sizeof path, "%s/graficos.txt", g_app->activity->internalDataPath);
     FILE *f = fopen(path, "r");
     if (!f) return;
-    int s = 0, c = -1;
-    if (fscanf(f, "escala=%d completa=%d", &s, &c) == 2) {
+    int s = 0, c = -1, cam = 1;
+    if (fscanf(f, "escala=%d completa=%d camara=%d", &s, &c, &cam) >= 2) {
+        pes_camera_set_ps2(cam != 0);
         if (s >= 1 && s <= 4) *scale = s;
         if (c == 0 || c == 1) *full = c;
     }

@@ -231,6 +231,7 @@ public final class LauncherActivity extends Activity {
     private int focus;
     private int scaleChoice;                      /* 0: automática; 1..4 */
     private int fullChoice;                       /* 0: original; 1: pantalla completa */
+    private int cameraChoice;                     /* 1: cámara de PS2; 0: la de PSP */
     private int controlsChoice;                   /* 0: ocultar con mando; 1: visibles; 2: ocultos */
     private int volume = 100, mono;               /* volumen general 0..100; 1: salida mono */
 
@@ -289,6 +290,7 @@ public final class LauncherActivity extends Activity {
         scaleChoice = pref.getInt("escala", 0);
         fullChoice = pref.getInt("completa", wide * 9 > tall * 16 ? 1 : 0);
         controlsChoice = pref.getInt("tactiles", 0);
+        cameraChoice = pref.getInt("camara", 1);
         iso = pref.getString("iso", DEFAULT_ISO);
         volume = pref.getInt("volumen", 100);
         mono = pref.getInt("mono", 0);
@@ -304,7 +306,7 @@ public final class LauncherActivity extends Activity {
 
     private void saveChoices() {
         prefs().edit().putInt("escala", scaleChoice).putInt("completa", fullChoice)
-                .putInt("tactiles", controlsChoice).putString("iso", iso)
+                .putInt("tactiles", controlsChoice).putString("iso", iso).putInt("camara", cameraChoice)
                 .putInt("volumen", volume).putInt("mono", mono).apply();
         final SharedPreferences.Editor map = prefs().edit();
         final StringBuilder keys = new StringBuilder();
@@ -314,7 +316,7 @@ public final class LauncherActivity extends Activity {
         }
         map.apply();
         write("mando.txt", keys.toString().trim() + "\n");
-        write("graficos.txt", "escala=" + scaleChoice + " completa=" + fullChoice + "\n");
+        write("graficos.txt", "escala=" + scaleChoice + " completa=" + fullChoice + " camara=" + cameraChoice + "\n");
         write("controles.txt", "tactiles=" + controlsChoice + "\n");
         write("iso.txt", iso + "\n");
         write("sonido.txt", "volumen=" + volume + " mono=" + mono + "\n");
@@ -467,15 +469,20 @@ public final class LauncherActivity extends Activity {
             }
             line(c, p, scaleChoice == 0 ? t("Auto: según el alto de la pantalla, hasta 3x.", "Auto: from the screen height, up to 3x.")
                     : (480 * scaleChoice) + " x " + (272 * scaleChoice)
-                      + (scaleChoice == 4 ? t("  (puede bajar la fluidez)", "  (may lower the frame rate)") : ""), 406, 24, dim, false);
-            line(c, p, t("Formato de la imagen", "Picture format"), 468, 30, GREEN, true);
-            add(rect(286, 500, 540, 74), "Original (PSP)", fullChoice == 0, false, () -> { fullChoice = 0; saveChoices(); });
-            add(rect(846, 500, 540, 74), t("Pantalla completa", "Full screen"), fullChoice == 1, false,
+                      + (scaleChoice == 4 ? t("  (puede bajar la fluidez)", "  (may lower the frame rate)") : ""), 392, 24, dim, false);
+            line(c, p, t("Formato de la imagen", "Picture format"), 442, 30, GREEN, true);
+            add(rect(286, 466, 540, 74), "Original (PSP)", fullChoice == 0, false, () -> { fullChoice = 0; saveChoices(); });
+            add(rect(846, 466, 540, 74), t("Pantalla completa", "Full screen"), fullChoice == 1, false,
                     () -> { fullChoice = 1; saveChoices(); });
             line(c, p, fullChoice == 1 ? t("La imagen llena la pantalla; si es más ancha que 16:9, se estira.",
                                             "The picture fills the screen; wider than 16:9, it is stretched.")
                     : t("Como el juego original, con bordes negros donde sobre pantalla.",
-                        "As the original game, with black bars on spare screen."), 616, 24, dim, false);
+                        "As the original game, with black bars on spare screen."), 566, 24, dim, false);
+            line(c, p, t("Cámara del partido", "Match camera"), 618, 30, GREEN, true);
+            add(rect(286, 642, 540, 74), "PS2", cameraChoice == 1, false, () -> { cameraChoice = 1; saveChoices(); });
+            add(rect(846, 642, 540, 74), "Original (PSP)", cameraChoice == 0, false, () -> { cameraChoice = 0; saveChoices(); });
+            line(c, p, cameraChoice == 1 ? t("Encuadre de PS2: se ve más campo.", "PS2 framing: more of the pitch is visible.")
+                    : t("Como el juego original de PSP.", "As the original PSP game."), 746, 24, dim, false);
         } else if (screen == Screen.CONTROLS) {
             title(c, p, t("CONTROLES", "CONTROLS"), later);
             line(c, p, t("Botones táctiles en pantalla", "On-screen touch buttons"), 258, 30, GREEN, true);
