@@ -49,23 +49,30 @@ jobs:
       - name: Capturar
         run: |
           EBOOT=$PWD/build/datos/ULUS10553_EBOOT.BIN
-          PAD=$(for k in $(seq 1 10); do printf '%d:0x4000,' $((k*900)); done)
-          caso() {   # nombre binario [variable=valor]
-            mkdir -p "build/caso/$1/run"
-            ( cd "build/caso/$1" && env PES6_DISC_ISO="$RUNNER_TEMP/ULUS10553.iso" PES2011_PAD="$PAD" PES2011_SHOTS=900 $3 \
-                "$2" "$EBOOT" 600 > log 2>&1 || true ) &
+          # Primer arranque sin guardado, hasta Editar > Editar jugador > Liga inglesa > primer equipo.
+          PAD="10000:0x40,10100:0x40,10200:0x40,10300:0x40,10400:0x40,10500:0x40,10600:0x40,10700:0x40,10800:0x40,10900:0x40,11000:0x40,11100:0x40,11200:0x40,11300:0x40,11400:0x40,11500:0x40,11600:0x40,11700:0x40,11800:0x40,11900:0x40,12000:0x40,12100:0x40,12200:0x40,12300:0x40,12400:0x40,12500:0x40,12600:0x40,12700:0x40,12800:0x40,12900:0x40,13500:0x4000,14400:0x4000,15300:0x4000,16500:0x80,16700:0x80,16900:0x80,17400:0x4000,18600:0x4000,19800:0x40,20100:0x4000,21000:0x4000,22500:0x40,23400:0x40,24300:0x40,25200:0x40"
+          CASOS="software vulkan vulkan_cpu vulkan_x3"
+          caso() {   # nombre binario [variables...]
+            n=$1; bin=$2; shift 2
+            mkdir -p "build/caso/$n/run"
+            ( cd "build/caso/$n" && env PES6_DISC_ISO="$RUNNER_TEMP/ULUS10553.iso" PES2011_PAD="$PAD" PES2011_SHOTS=450 "$@" \
+                timeout 2400 "$bin" "$EBOOT" 2300 > log 2>&1 || true ) &
           }
           caso software "$PWD/build/run/pes2011"
           caso vulkan "$PWD/build/run/pes2011-vk"
           caso vulkan_cpu "$PWD/build/run/pes2011-vk" PES6_GPU_XFORM=0
-          wait
+          caso vulkan_x3 "$PWD/build/run/pes2011-vk" PES2011_VK_SCALE=3 PES6_CAPTURE_FULL=1
+          for i in $(seq 1 240); do          # acaba en cuanto todos pasan de la última captura
+            n=0; for c in $CASOS; do [ ! -f build/caso/$c/run/shot-26100.ppm ] || n=$((n+1)); done
+            [ $n -lt 4 ] || break; sleep 10
+          done
+          pkill -f pes2011 || true; wait
           mkdir -p build/out
-          for c in software vulkan vulkan_cpu; do
-            tail -20 build/caso/$c/log
-            for v in 10800 12600; do
-              [ ! -f build/caso/$c/run/shot-$v.ppm ] || python3 -c "from PIL import Image; Image.open('build/caso/$c/run/shot-$v.ppm').save('build/out/cara_${c}_$v.png')"
+          for c in $CASOS; do
+            ls build/caso/$c/run | tail -1
+            for v in 12150 22050 22950 23850 24750 25650; do
+              [ ! -f build/caso/$c/run/shot-$v.ppm ] || python3 -c "from PIL import Image; Image.open('build/caso/$c/run/shot-$v.ppm').save('build/out/editar_${c}_$v.png')"
             done
-            grep -a '^ge_vk' build/caso/$c/log > build/out/cara_$c.log || true
           done
           ls -l build/out
       - name: Subir capturas

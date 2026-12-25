@@ -65,8 +65,9 @@ int main(int argc, char **argv) {
     alarm(argc > 2 ? atoi(argv[2]) : 20);
     psp_display_on_vblank = on_vblank;
 #ifdef PES6_USE_VK
-    if (pes6_ge_gl_enable(1)) { fprintf(stderr, "Vulkan no arrancó\n"); return 1; }
-    pes6_ge_gl_configure(1, 0, 1);
+    const int scale = getenv("PES2011_VK_SCALE") ? atoi(getenv("PES2011_VK_SCALE")) : 1;
+    if (pes6_ge_gl_enable(scale)) { fprintf(stderr, "Vulkan no arrancó\n"); return 1; }
+    pes6_ge_gl_configure(scale, 0, 1);
 #endif
     if (getenv("PES2011_REALTIME")) psp_threadman_set_realtime(1);
     pes2011_run();
