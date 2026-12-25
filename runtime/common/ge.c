@@ -1533,6 +1533,8 @@ GE_STAGE static int xf_block_new(const vshared *sh, int has_col, int mode) {
     /* Only the fields the shader reads are written: no 1 KB memset per primitive (the match sends
      * thousands). An unskinned primitive that shares the previous matrix shares its block too. */
     float *b = g_xf_blocks + (size_t)g_xf_nblocks * XF_BLOCK_FLOATS;
+    /* Lo que no se rellena (luces apagadas, niebla sin usar) queda a cero para poder comparar bloques. */
+    memset(b + 128, 0, (236 - 128) * sizeof(float));
     memcpy(b + 236, g_xf_m, 16 * sizeof(float));        /* model -> clip */
     b[252] = (float)mode;
     for (int i = 0; mode >= 2 && i < 8; i++) {          /* columns of the 4x3, translation last */
@@ -1564,16 +1566,20 @@ GE_STAGE static int xf_block_new(const vshared *sh, int has_col, int mode) {
     b[215] = (float)sh->mat_update;
     b[216] = sh->mat_amb[0]; b[217] = sh->mat_amb[1]; b[218] = sh->mat_amb[2]; b[219] = sh->nsign;
     b[220] = sh->mat_dif[0]; b[221] = sh->mat_dif[1]; b[222] = sh->mat_dif[2]; b[223] = (float)sh->nlights;
-    b[224] = sh->fog_z[0]; b[225] = sh->fog_z[1]; b[226] = sh->fog_z[2]; b[227] = sh->fog_z[3];
-    b[228] = sh->fog_end; b[229] = sh->fog_scale; b[230] = sh->fog ? 1.0f : 0.0f; b[231] = sh->lit ? 1.0f : 0.0f;
+    if (sh->fog) {
+        b[224] = sh->fog_z[0]; b[225] = sh->fog_z[1]; b[226] = sh->fog_z[2]; b[227] = sh->fog_z[3];
+        b[228] = sh->fog_end; b[229] = sh->fog_scale; b[230] = 1.0f;
+    }
+    b[231] = sh->lit ? 1.0f : 0.0f;
     b[232] = has_col ? 1.0f : 0.0f; b[233] = (float)((S.cmd[C_MATALPHA] & 0xFF) | 1);
     /* The same state as the primitive before (same model, same player, same lights) shares the block:
      * the match sends thousands with the same matrices. */
     if (g_xf_last1 >= 0 && g_xf_last1_mode == mode) {
         const float *p = g_xf_blocks + (size_t)g_xf_last1 * XF_BLOCK_FLOATS;
-        /* Mode 1 only writes 236..252 (model->clip and mode): world/lights/bones are not used by
-         * the shader there and the rest of a fresh block is uninitialised. Mode 2 writes 0..252. */
-        const int from = mode < 2 ? 236 : 0;
+        /* El shader ilumina y aplica niebla tambien sin huesos: se compara todo lo que lee (mundo, luces,
+         * material, niebla y matriz). Con la matriz sola, una primitiva heredaba las luces de la anterior.
+         * Sin huesos (modo 1) los 128 primeros valores no se escriben ni se leen. */
+        const int from = mode < 2 ? 128 : 0;
         if (memcmp(p + from, b + from, (size_t)(253 - from) * sizeof(float)) == 0) return g_xf_last1;
     }
     g_xf_last1 = g_xf_nblocks;
@@ -3666,8 +3672,10 @@ void pes6_ge_init(void) {
     S.proj[0] = S.proj[5] = S.proj[10] = S.proj[15] = 1.0f;
 
     raster_threads_init();
+    /* El juego descarta caras (CULLENABLE/CULL) y hay que respetarlo: sin ello las caras traseras del pelo
+     * escriben profundidad y tapan a las de delante. 2 es el sentido del hardware; PES6_GE_CULL=0 lo quita. */
     const char *cull = getenv("PES6_GE_CULL");
-    g_cull_mode = cull && *cull ? atoi(cull) : 0;
+    g_cull_mode = cull && *cull ? atoi(cull) : 2;
     const char *zf = getenv("PES6_GE_ZFAIL");
     g_zfail_log = zf && *zf ? atol(zf) : 0;
     const char *nd = getenv("PES6_GE_NODRAW");

@@ -395,7 +395,8 @@ typedef struct {
     int blend, eq, src, dst, cmask, ztest, zfunc, zwrite, variant;
 } vk_key;
 
-enum { PROG_ATEST = 1, PROG_FAST = 2, PROG_COUNT = 4 };
+enum { PROG_ATEST = 1, PROG_FAST = 2, PROG_COUNT = 4,
+       PROG_CULL_BACK = 4, PROG_CULL_FRONT = 8 };      /* pipeline state, in vk_key.variant: the saved key lists keep their size */
 
 typedef struct {
     VkCommandPool pool;
@@ -1191,7 +1192,8 @@ static VkPipeline vk_pipeline_make(const vk_key *k) {
     VkPipelineViewportStateCreateInfo vp = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
     vp.viewportCount = 1; vp.scissorCount = 1;
     VkPipelineRasterizationStateCreateInfo rs = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
-    rs.polygonMode = VK_POLYGON_MODE_FILL; rs.cullMode = VK_CULL_MODE_NONE; rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rs.polygonMode = VK_POLYGON_MODE_FILL; rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rs.cullMode = k->variant & PROG_CULL_BACK ? VK_CULL_MODE_BACK_BIT : k->variant & PROG_CULL_FRONT ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE;
     rs.lineWidth = 1.0f; rs.depthClampEnable = G.depth_clamp ? VK_TRUE : VK_FALSE;   /* the GE clamps depth */
     VkPipelineMultisampleStateCreateInfo ms = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -1734,6 +1736,7 @@ typedef struct {
     int blend, blend_a, blend_b, blend_eq;
     int wide;                        /* the frame's width in PSP pixels (480, or more in widescreen) */
     int keep_alpha;                  /* blending was dropped (gl_settle_opaque): destination alpha stays */
+    int cull;                        /* face culling: 0 none, 1 back, 2 front (front = counter-clockwise on screen) */
 } gl_state;
 /* PES6_GL_TIMING=1: wall time spent in each stage of gl_flush, printed every
  * 300 presents. The way to find which GL call a mobile driver stalls on. */
@@ -1978,7 +1981,8 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
     const int fast = (g_glx & GLX_FAST_MOD) && !st->clear && st->tex && st->tex_func == 0 && st->tex_alpha && !st->flat;
     vk_key k;
     memset(&k, 0, sizeof k);
-    k.variant = (st->atest || !(g_glx & GLX_OPAQUE) ? PROG_ATEST : 0) | (fast ? PROG_FAST : 0);
+    k.variant = (st->atest || !(g_glx & GLX_OPAQUE) ? PROG_ATEST : 0) | (fast ? PROG_FAST : 0) |
+                (st->cull == 1 ? PROG_CULL_BACK : st->cull == 2 ? PROG_CULL_FRONT : 0);
     vk_pc pc;
     memset(&pc, 0, sizeof pc);
     const int pad = (st->wide - 480) / 2;            /* the 480 wide picture sits in the middle */
@@ -2231,6 +2235,9 @@ GE_STAGE static int gl_state_of(const draw_ctx *c, uint32_t type, gl_state *out)
     }
     st.flat = !c->gouraud;
     st.tex_size[0] = st.tex_size[1] = 1;
+    /* The same triangles the software raster drops (draw_triangle): never sprites, clears or 2D. */
+    if (g_cull_mode && (S.cmd[C_CULLENABLE] & 1) && !c->clear && !through && type >= 3 && type <= 5)
+        st.cull = ((int)(S.cmd[C_CULL] & 1) ^ (g_cull_mode == 2)) ? 1 : 2;
     if (c->clear) {
         st.clear = 1; st.clear_color = c->clear_color; st.clear_alpha = c->clear_alpha; st.clear_depth = c->clear_depth;
     } else {
@@ -2407,7 +2414,8 @@ GE_STAGE static void gl_draw(const draw_ctx *c, uint32_t type, uint32_t n) {
     } else if (type == 4) {
         /* Strips and fans become plain triangles so they can share a call.
          * The last vertex stays last: it is the one flat shading takes. */
-        for (uint32_t i = 0; i + 2 < n; i++) { PUT(&g_verts[i]); PUT(&g_verts[i + 1]); PUT(&g_verts[i + 2]); }
+        /* A strip alternates winding: the odd triangles swap their first two, as raster() does. */
+        for (uint32_t i = 0; i + 2 < n; i++) { PUT(&g_verts[i + (i & 1)]); PUT(&g_verts[i + 1 - (i & 1)]); PUT(&g_verts[i + 2]); }
     } else if (type == 5) {
         for (uint32_t i = 1; i + 1 < n; i++) { PUT(&g_verts[0]); PUT(&g_verts[i]); PUT(&g_verts[i + 1]); }
     } else {

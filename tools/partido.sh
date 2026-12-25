@@ -16,6 +16,7 @@ if [ "$modo" = original ]; then
     t=95; for b in $CFG; do press="$press,$t:$b"; t=$(( t + 2 )); done
     for t in $(seq 132 6 ${FIN:-300}); do press="$press,$t:0x4000"; done
     shots=""; for t in $(seq 46 6 ${FIN:-300}); do shots="$shots$t:s$(printf %03d $t).png,"; done
+    press=${PRESS:-$press}; shots=${SHOTS:-$shots}      # otro recorrido (tools/editar.sh)
     mkdir -p ms/PSP/SAVEDATA/$id ms/PSP/SYSTEM
     cp "$save" ms/PSP/SAVEDATA/$id/DATA.BIN
     # PARAM.SFO que declara el guardado sin cifrar (sin él, PPSSPP lo da por dañado).
@@ -42,6 +43,7 @@ else
     for k in $(seq 0 7); do pad="$pad,$(( 6000 + k * 1800 )):0x4000"; done
     t=20400; for b in $CFG; do pad="$pad,$t:$b"; t=$(( t + 600 )); done
     for k in $(seq 0 ${PULSOS:-40}); do pad="$pad,$(( 31200 + k * 1800 )):0x4000"; done
+    pad=${PAD:-$pad}
     mkdir -p run/SAVEDATA/$id
     cp "$save" run/SAVEDATA/$id/DATA.BIN; cp "${PARAM_BIN:?falta PARAM_BIN}" run/SAVEDATA/$id/PARAM.BIN
     chmod u+w run/SAVEDATA/$id/*

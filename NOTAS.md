@@ -1,1 +1,1 @@
-- Gráficos: suavizado de las texturas a distancia ajustado al del juego original.
+- Gráficos: ajuste en la iluminación y el dibujo de los modelos 3D (caras y cabellos como en el juego original).
