@@ -50,6 +50,22 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   selección de uniforme) y secuencia 3D previa al partido (estadio, túnel y alineaciones) a todo el
   ancho sin deformarse. Falta probar el partido en juego y el dispositivo.
 
+
+## Avance 2026-12-25: mando nativo de PS2
+
+- El EBOOT de PSP conserva el módulo de mando de PS2 (estado de 88 B por puerto en `0x08B09CE4`,
+  procesado `0x08821B8C` = PS2 `0x00150240`, repetición `0x08AA9B04` = PS2 `0x003FEA20`), pero el
+  adaptador `0x08A3891C` solo convierte 12 botones PSP y un stick, y genera L2/R2 con los extremos
+  del nub. Detalle y direcciones en `docs/mando_ps2.md`.
+- `runtime/common/ps2pad.c` sustituye `0x08A3891C` por la entrada nativa de PS2 (16 botones, dos
+  sticks, presiones 0/255) y ajusta con hooks de sitio los dos umbrales que PSP cambió en el
+  procesado: zona muerta 38 (PSP 65) y bit analógico >0x60 (PSP ≥129). Sin opción de menú.
+- Mando táctil Android con botones PS2 (L1/L2/R1/R2, L3/R3, SELECT/START, cruceta y acciones) y dos
+  sticks; mapeo físico de 16 botones con L2/R2 (teclas/ejes) y stick derecho. `mando.txt` de 12
+  botones sigue siendo compatible. La tabla de reloj queda `{60,50}` como en PS2 y el mando se
+  actualiza a 60 Hz.
+- Host: compilado y probado con el arnés de escritorio (pendiente: prueba en partido/dispositivo).
+
 ## Pendiente
 - Probar controles más allá del primer menú; audio, vídeo y guardado.
 - Firmware sin implementar visto al ejecutar: `0x469989AD` (scePower), `sceImposeSetLanguageMode`,
@@ -68,6 +84,6 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 
 ## Avance 2026-12-25: 60 fps nativos
 
-- **60 fps nativos siempre activos** (sin opción en el menú): engancha `0x088FD868` para pedir el modo 0 (60 Hz) del propio juego, salta el limitador (`0x08810D44`, rama de `0x08810D48`) y pone a 60 la tabla de pasos `0x08AA92B4`. Un paso de lógica y una lectura de mando por vblank, sin doble paso.
+- **60 fps nativos siempre activos** (sin opción en el menú): engancha `0x088FD868` para pedir el modo 0 (60 Hz) del propio juego, salta el limitador (`0x08810D44`, rama de `0x08810D48`) y deja la tabla de pasos `0x08AA92B4` = `{60, 50}`, como la de PS2 `0x003FD838`. Un paso de lógica y una lectura de mando por vblank, sin doble paso.
 - Referencia PS2 (`SLUS_219.42`, Ghidra): `0x0026E5B0` llama a `0x0026E4A0` con modo 0 = 60 Hz; el mando se actualiza una vez por bucle (`0x0014FA70` -> `0x00150150` -> `0x00150240`) y su tabla de repetición `0x003FEA20` coincide con la PSP `0x08AA9B04` (14/4 cuadros en el perfil 1); a 60 Hz el mando se lee una vez por cuadro (16,7 ms), como en PS2.
 - Probado en host: el arranque con savedata llama al reloj real y el hook registra `modo 2 -> modo 0`; llamada directa a `0x088FD868` con modo 2 -> `Hz=60`, factor `1.0`, divisor `256`; el site hook del limitador queda enlazado. Sin probar en partido (el arranque con savedata tiene un `bad write32` en 0x0 que también ocurre con el modo anterior de 30 Hz).

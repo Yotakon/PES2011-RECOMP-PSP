@@ -12,7 +12,7 @@ rm -rf build/obj
 mkdir -p build/obj build/run
 ls build/gen/*.c build/gen_ovl/*.c | xargs -P"$(nproc)" -I{} sh -c \
     "$CC -c -O0 -w $INC -Ibuild/gen_ovl {} -o build/obj/\$(basename {} .c).o"
-for f in ge boot mpeg h264 osk at3 audio atrac camera mode60; do
+for f in ge boot mpeg h264 osk at3 audio atrac camera mode60 ps2pad; do
     $CC -c -O2 -w $INC runtime/common/$f.c -o build/obj/$f.o
 done
 $CC -O1 -g $INC runtime/desktop/main.c runtime/desktop/overlays.c build/obj/*.o \

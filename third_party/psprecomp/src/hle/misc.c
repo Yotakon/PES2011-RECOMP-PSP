@@ -9,6 +9,7 @@
 
 #include "psprecomp/hle.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -124,16 +125,58 @@ static void hle_ModuleOk(void)             { psp_ret(SCE_KERNEL_ERROR_OK); }
 
 /* ---- sceCtrl ------------------------------------------------------------- */
 
-static uint32_t g_buttons;
-static uint8_t  g_analog_x = 128, g_analog_y = 128;
+/* PES11PORT: the game's own pad module speaks the PS2 DualShock 2 layout (16
+ * buttons, two sticks, analog button pressures), so the host also provides the
+ * state in that layout. PSP layout stays for legacy sceCtrl reads and the host
+ * overlays: PSP L/R (0x100/0x200) map to PS2 L1/R1 (0x400/0x800), while PS2
+ * L2/R2 (0x100/0x200) and L3/R3 (0x2/0x4) have no PSP equivalent. */
+static _Atomic uint32_t g_buttons;
+static _Atomic uint8_t  g_analog_x = 128, g_analog_y = 128;
 static uint32_t g_ctrl_frame;
+static _Atomic uint64_t g_ps2_state = 0x8080808000000000ull;   /* buttons, lx, ly, rx, ry */
 
-uint32_t psp_ctrl_buttons(void) { return g_buttons; }
+static uint64_t ps2_pack(uint32_t b, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry) {
+    return (uint64_t)(b & 0xFFFFu) | (uint64_t)lx << 16 | (uint64_t)ly << 24 |
+           (uint64_t)rx << 32 | (uint64_t)ry << 40;
+}
+
+static uint32_t ps2_from_psp(uint32_t b) {
+    uint32_t r = b & ~0x300u;
+    if (b & 0x100u) r |= 0x400u;       /* PSP L -> PS2 L1 */
+    if (b & 0x200u) r |= 0x800u;       /* PSP R -> PS2 R1 */
+    return r & 0xFFFFu;
+}
+
+static uint32_t psp_from_ps2(uint32_t b) {
+    uint32_t r = b & ~(0x100u | 0x200u | 0x400u | 0x800u);
+    if (b & 0x400u) r |= 0x100u;       /* PS2 L1 -> PSP L */
+    if (b & 0x800u) r |= 0x200u;       /* PS2 R1 -> PSP R */
+    return r & 0xFFFFu;
+}
+
+uint32_t psp_ctrl_buttons(void) { return (uint32_t)atomic_load(&g_buttons); }
 
 void psp_ctrl_set(uint32_t buttons, uint8_t ax, uint8_t ay) {
-    g_buttons = buttons;
-    g_analog_x = ax;
-    g_analog_y = ay;
+    atomic_store(&g_buttons, buttons & 0xFFFFu);
+    atomic_store(&g_analog_x, ax);
+    atomic_store(&g_analog_y, ay);
+    atomic_store(&g_ps2_state, ps2_pack(ps2_from_psp(buttons), ax, ay, 128, 128));
+}
+
+void psp_ctrl_set_ps2(uint32_t buttons, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry) {
+    atomic_store(&g_ps2_state, ps2_pack(buttons, lx, ly, rx, ry));
+    atomic_store(&g_buttons, psp_from_ps2(buttons));
+    atomic_store(&g_analog_x, lx);
+    atomic_store(&g_analog_y, ly);
+}
+
+void psp_ctrl_get_ps2(uint16_t *buttons, uint8_t *lx, uint8_t *ly, uint8_t *rx, uint8_t *ry) {
+    const uint64_t s = atomic_load(&g_ps2_state);
+    if (buttons) *buttons = (uint16_t)(s & 0xFFFFu);
+    if (lx) *lx = (uint8_t)(s >> 16);
+    if (ly) *ly = (uint8_t)(s >> 24);
+    if (rx) *rx = (uint8_t)(s >> 32);
+    if (ry) *ry = (uint8_t)(s >> 40);
 }
 
 static void hle_CtrlSet(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
@@ -145,9 +188,9 @@ static void hle_ReadBufferPositive(void) {
     for (uint32_t i = 0; i < count; i++) {
         uint32_t at = buf + i * 16;
         psp_write32(at, g_ctrl_frame++);
-        psp_write32(at + 4, g_buttons);
-        psp_write8(at + 8, g_analog_x);
-        psp_write8(at + 9, g_analog_y);
+        psp_write32(at + 4, atomic_load(&g_buttons));
+        psp_write8(at + 8, atomic_load(&g_analog_x));
+        psp_write8(at + 9, atomic_load(&g_analog_y));
         for (int k = 10; k < 16; k++) psp_write8(at + (uint32_t)k, 0);
     }
     psp_ret(count);
@@ -216,8 +259,10 @@ static int      g_umd_active;
 void psp_misc_reset(void) {
     g_intr_enabled = 1;
     g_exit_requested = 0;
-    g_buttons = 0;
-    g_analog_x = g_analog_y = 128;
+    atomic_store(&g_buttons, 0);
+    atomic_store(&g_analog_x, 128);
+    atomic_store(&g_analog_y, 128);
+    atomic_store(&g_ps2_state, ps2_pack(0, 128, 128, 128, 128));
     g_ctrl_frame = 0;
     memset(g_audio, 0, sizeof g_audio);
     g_audio_blocks = 0;

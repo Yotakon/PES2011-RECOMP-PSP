@@ -229,7 +229,7 @@ public final class LauncherActivity extends Activity {
     /* ---- paneles propios: cada uno es una lista de botones (zona, texto, acción) ---- */
     private static final class Item {
         final float[] r; final String label; final boolean chosen, twice; final Runnable action;
-        int icon = -1;                      /* botón de PSP que se dibuja delante del texto */
+        int icon = -1;                      /* botón de PS2 que se dibuja delante del texto */
         Item(float[] r, String label, boolean chosen, boolean twice, Runnable action) {
             this.r = r; this.label = label; this.chosen = chosen; this.twice = twice; this.action = action;
         }
@@ -241,14 +241,16 @@ public final class LauncherActivity extends Activity {
     private int controlsChoice;                   /* 0: ocultar con mando; 1: visibles; 2: ocultos */
     private int volume = 100, mono;               /* volumen general 0..100; 1: salida mono */
 
-    /* Mapeo del mando: qué tecla de Android hace de cada botón de PSP (el mismo orden que en main.c). */
+    /* Mapeo del mando: qué tecla de Android hace de cada botón de PS2 (el mismo orden que en main.c).
+     * Los 12 primeros conservan el orden de las versiones anteriores. */
     private static final int[] PAD_DEFAULT = { KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_BUTTON_A,
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
             KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_START,
-            KeyEvent.KEYCODE_BUTTON_SELECT };
+            KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
+            KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR };
     private final int[] pad = PAD_DEFAULT.clone();
-    private int waiting = -1;                     /* botón de PSP que espera su tecla */
+    private int waiting = -1;                     /* botón de PS2 que espera su tecla */
     private boolean trigL, trigR;                 /* gatillos que llegan como eje */
 
     private static String keyName(int code) {
@@ -262,8 +264,8 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    /* El mapeo vale también en los menús: la tecla asignada a un botón de PSP hace lo que hace ese botón
-     * de fábrica. Una tecla de fábrica que ya no tiene botón no hace nada (0); las demás pasan igual. */
+    /* El mapeo vale también en los menús: la tecla asignada a un botón de PS2 hace lo que hace ese
+     * botón de fábrica. Una tecla de fábrica que ya no tiene botón no hace nada (0); las demás pasan igual. */
     private int mapped(int code) {
         for (int i = 0; i < pad.length; i++) if (pad[i] == code) return PAD_DEFAULT[i];
         for (int d : PAD_DEFAULT) if (d == code) return 0;
@@ -549,15 +551,15 @@ public final class LauncherActivity extends Activity {
             add(rect(286, 500, 540, 74), t("MAPEAR BOTONES", "MAP BUTTONS"), false, false, () -> open(Screen.MAPPING));
         } else if (screen == Screen.MAPPING) {
             title(c, p, t("MANDO", "GAMEPAD"), later);
-            for (int i = 0; i < pad.length; i++) {          /* tres columnas por cuatro filas */
+            for (int i = 0; i < pad.length; i++) {          /* cuatro columnas por cuatro filas */
                 final int v = i;
-                add(rect(286 + (i / 4) * 372, 230 + (i % 4) * 92, 356, 74),
+                add(rect(178 + (i / 4) * 336, 246 + (i % 4) * 92, 318, 74),
                         waiting == i ? t("pulsa...", "press...") : keyName(pad[i]),
                         waiting == i, false, () -> waiting = waiting == v ? -1 : v);
                 items.get(items.size() - 1).icon = i;
             }
             line(c, p, waiting >= 0 ? t("Pulsa en el mando el botón que quieres usar.", "Press the gamepad button to use.")
-                    : t("Elige un botón de PSP para cambiarlo.", "Choose a PSP button to change it."), 640, 24, dim, false);
+                    : t("Elige un botón de PS2 para cambiarlo.", "Choose a PS2 button to change it."), 640, 24, dim, false);
             add(rect(404, 776, 420, 74), t("RESTABLECER", "RESET"), false, false, () -> {
                 System.arraycopy(PAD_DEFAULT, 0, pad, 0, pad.length);
                 waiting = -1;
@@ -624,7 +626,7 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    /* Los botones de la PSP, en el orden del mapeo: cruceta, ✕ ○ □ △, L, R, START y SELECT. */
+    /* Los botones de PS2, en el orden del mapeo: cruceta, ✕ ○ □ △, L1 R1 START SELECT L2 R2 L3 R3. */
     private void pspIcon(Canvas c, Paint p, int i, float x, float y) {
         final int body = 0xFF2B2B2B, edge = 0xFF8A8A8A, white = 0xFFE7E7E7;
         p.setStyle(Paint.Style.FILL);
@@ -664,8 +666,21 @@ public final class LauncherActivity extends Activity {
                 tri.close();
                 c.drawPath(tri, p);
             }
-        } else {                                            /* gatillos y píldoras */
-            final float hw = 29, hh = i < 10 ? 18 : 12, round = i < 10 ? 8 : 12;
+        } else if (i >= 14) {                               /* L3 y R3: pulsación de los sticks */
+            c.drawCircle(x, y, 24, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2);
+            p.setColor(edge);
+            c.drawCircle(x, y, 24, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(white);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(20);
+            c.drawText(i == 14 ? "L3" : "R3", x, y + 7, p);
+            p.setTextAlign(Paint.Align.LEFT);
+        } else {                                            /* L1/R1, L2/R2, START y SELECT */
+            final boolean pill = i == 10 || i == 11;
+            final float hw = 29, hh = pill ? 12 : 18, round = pill ? 12 : 8;
             c.drawRoundRect(x - hw, y - hh, x + hw, y + hh, round, round, p);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(2);
@@ -674,8 +689,10 @@ public final class LauncherActivity extends Activity {
             p.setStyle(Paint.Style.FILL);
             p.setColor(white);
             p.setTextAlign(Paint.Align.CENTER);
-            p.setTextSize(i < 10 ? 24 : 13);
-            c.drawText(i == 8 ? "L" : i == 9 ? "R" : i == 10 ? "START" : "SELECT", x, y + (i < 10 ? 9 : 5), p);
+            p.setTextSize(pill ? 13 : 22);
+            final String label = i == 8 ? "L1" : i == 9 ? "R1" : i == 10 ? "START" : i == 11 ? "SELECT"
+                    : i == 12 ? "L2" : "R2";
+            c.drawText(label, x, y + (pill ? 5 : 8), p);
             p.setTextAlign(Paint.Align.LEFT);
         }
         p.setStyle(Paint.Style.FILL);

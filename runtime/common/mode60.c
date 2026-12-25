@@ -9,12 +9,14 @@
  *     que el modo sea 1 (50 Hz). Por eso el partido corre a 30 Hz.
  *   - 0x08810D48 es el limitador que espera un segundo vblank en partido.
  *   - 0x08AA92B4 es la tabla de pasos por segundo (30 para el modo normal, 25 para 50 Hz).
+ *     En PS2 la tabla equivalente (0x003FD838, leída por 0x001BFD30 y 0x001F6B50) es
+ *     {60, 50}; la PSP usa la mitad porque su partido corre a 30 Hz.
  * Esta versión conserva la lógica del juego y cambia solo esas decisiones:
  *   - engancha 0x088FD868 y traduce la petición de 30 Hz (modo 2) al modo 0 de 60 Hz;
  *   - en el site hook de 0x08810D44 pone $v1 = $v0 antes del addiu $v1,$v1,1; el
  *     resultado ($v1 = $v0+1) hace que 0x08810D48 salte la espera;
- *   - cambia el primer byte de 0x08AA92B4 de 30 a 60 para que el reloj y la duración de
- *     las partes se calculen con 60 pasos/s.
+ *   - deja 0x08AA92B4 como en PS2: {60, 50} (60 pasos/s en el modo normal y 50 en el de
+ *     50 Hz), para que el reloj y la duración de las partes se calculen con 60 pasos/s.
  *
  * Mando: el PS2 actualiza el mando una vez por pasada del bucle principal
  * (0x0014FA70 -> 0x00150150 -> 8 puertos -> 0x00150240); la tabla de repetición
@@ -27,7 +29,7 @@
 #include <stdio.h>
 
 #define PSP_FRAME_RATE_FN 0x088FD868u
-#define PSP_STEP_TABLE    0x08AA92B4u   /* {30, 25}: pasos de lógica por segundo */
+#define PSP_STEP_TABLE    0x08AA92B4u   /* {30, 25} PSP -> {60, 50} PS2: pasos de lógica por segundo */
 
 /* Generados por allegrexrecomp con tools/hooks.txt. */
 extern void psp_orig_frame_rate60(void);
@@ -65,12 +67,13 @@ static void limiter_skip_hook(void) {
 }
 
 void pes11_mode60_enable(void) {
-    const uint8_t old = psp_read8(PSP_STEP_TABLE);
-    if (old == 30) {
-        psp_write8(PSP_STEP_TABLE, 60);
-    } else if (old != 60) {
-        fprintf(stderr, "[60fps] tabla 0x%08X inesperada: %u (se esperaba 30 o 60)\n",
-                PSP_STEP_TABLE, (unsigned)old);
+    const uint8_t old0 = psp_read8(PSP_STEP_TABLE), old1 = psp_read8(PSP_STEP_TABLE + 1);
+    if (old0 == 30) psp_write8(PSP_STEP_TABLE, 60);
+    if (old1 == 25) psp_write8(PSP_STEP_TABLE + 1, 50);
+    const uint8_t now0 = psp_read8(PSP_STEP_TABLE), now1 = psp_read8(PSP_STEP_TABLE + 1);
+    if (now0 != 60 || now1 != 50) {
+        fprintf(stderr, "[60fps] tabla 0x%08X inesperada: {%u, %u} (se esperaba {30, 25} o {60, 50})\n",
+                PSP_STEP_TABLE, (unsigned)now0, (unsigned)now1);
     }
     pes11_match_at_60 = 1;
     psp_hook_frame_rate60 = frame_rate60_hook;

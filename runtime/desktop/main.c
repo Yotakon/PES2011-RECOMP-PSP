@@ -11,6 +11,7 @@
 #include "camera.h"
 #include "ge.h"
 #include "mode60.h"
+#include "ps2pad.h"
 
 /* Pruebas sin ventana. PES2011_PAD="vblank:botones,..." pulsa durante 8 vblanks cada entrada;
    PES2011_SHOTS=N guarda run/shot-<vblank>.ppm cada N vblanks. */
@@ -74,6 +75,7 @@ int main(int argc, char **argv) {
     if (f) fclose(f);
     if (pes2011_boot(elf, n, "run")) { fprintf(stderr, "load failed\n"); return 1; }
     pes11_mode60_enable();
+    pes11_ps2pad_enable();
     signal(SIGALRM, on_end); signal(SIGSEGV, on_end); signal(SIGABRT, on_end);
     alarm(argc > 2 ? atoi(argv[2]) : 20);
     psp_display_on_vblank = on_vblank;

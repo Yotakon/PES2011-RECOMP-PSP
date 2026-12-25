@@ -24,6 +24,7 @@
 #include "ge.h"
 #include "iso_eboot.h"
 #include "mode60.h"
+#include "ps2pad.h"
 #include "mpeg.h"
 #include "no_iso.h"
 #include "osk.h"
@@ -40,9 +41,21 @@ static char g_iso[1024] = ISO;
 extern void (*psp_display_on_vblank)(void);
 extern void (*psp_display_on_flip)(void);
 
+/* Botones de PSP: solo para las pantallas propias (menú de partidas y teclado). */
 enum { PSP_SELECT = 0x1, PSP_START = 0x8, PSP_UP = 0x10, PSP_RIGHT = 0x20, PSP_DOWN = 0x40,
        PSP_LEFT = 0x80, PSP_L = 0x100, PSP_R = 0x200, PSP_TRIANGLE = 0x1000, PSP_CIRCLE = 0x2000,
        PSP_CROSS = 0x4000, PSP_SQUARE = 0x8000 };
+/* Botones de PS2: mapa interno que usa el juego (DualShock 2, pulsado = 1). */
+enum { PAD_SELECT = 0x1, PAD_L3 = 0x2, PAD_R3 = 0x4, PAD_START = 0x8,
+       PAD_UP = 0x10, PAD_RIGHT = 0x20, PAD_DOWN = 0x40, PAD_LEFT = 0x80,
+       PAD_L2 = 0x100, PAD_R2 = 0x200, PAD_L1 = 0x400, PAD_R1 = 0x800,
+       PAD_TRIANGLE = 0x1000, PAD_CIRCLE = 0x2000, PAD_CROSS = 0x4000, PAD_SQUARE = 0x8000 };
+static uint32_t psp_buttons_from_pad(uint32_t b) {
+    uint32_t p = b & ~(PAD_L2 | PAD_R2 | PAD_L1 | PAD_R1);
+    if (b & PAD_L1) p |= PSP_L;
+    if (b & PAD_R1) p |= PSP_R;
+    return p;
+}
 
 /* ge_vk.c (Vulkan); conserva los nombres pes11_ge_gl_* de la interfaz del GE. */
 void pes11_vk_set_window(void *w);
@@ -58,32 +71,38 @@ static pthread_cond_t g_cond = PTHREAD_COND_INITIALIZER;
 static ANativeWindow *g_want, *g_cur;
 static int g_w, g_h, g_running, g_vk;
 static uint32_t g_frame[480 * 272];
-static atomic_uint g_touch, g_keys, g_hat, g_stick;
-static uint8_t g_ax = 128, g_ay = 128;
+static atomic_uint g_touch, g_keys, g_hat;      /* botones PS2 pulsados por táctil, teclas y cruceta del mando */
+static uint8_t g_ax = 128, g_ay = 128, g_rx = 128, g_ry = 128;   /* sticks del mando físico */
 static atomic_int g_tap, g_back;                  /* toque y botón Atrás, para el menú de partidas */
 static _Atomic float g_tap_x, g_tap_y;
 static struct android_app *g_app;
 
-/* Botones táctiles con la forma de los de la PSP, en unidades PSP (alto 272); x < 0 cuenta desde la
- * derecha. hw x hh son los medios lados; shape es el de shaders/ov.frag; prm es la proporción hw/hh
- * o, en la cruceta, la dirección. */
-static const struct { float x, y, hw, hh; uint32_t bit; int shape; float prm; } BTN[] = {
-    { 56, 86.5f, 17.5f, 17.5f, PSP_UP, 25, 0 },    { 56, 137.5f, 17.5f, 17.5f, PSP_DOWN, 25, 2 },
-    { 30.5f, 112, 17.5f, 17.5f, PSP_LEFT, 25, 3 }, { 81.5f, 112, 17.5f, 17.5f, PSP_RIGHT, 25, 1 },
-    { -58, 102, 18.5f, 18.5f, PSP_TRIANGLE, 1, 1 }, { -58, 174, 18.5f, 18.5f, PSP_CROSS, 3, 1 },
-    { -94, 138, 18.5f, 18.5f, PSP_SQUARE, 4, 1 },   { -22, 138, 18.5f, 18.5f, PSP_CIRCLE, 2, 1 },
-    { 45, 21, 37, 13, PSP_L, 23, 37.0f / 13.0f },   { -45, 21, 37, 13, PSP_R, 24, 37.0f / 13.0f },
-    { -80, 246, 19, 6, PSP_SELECT, 26, 19.0f / 6.0f }, { -32, 246, 19, 6, PSP_START, 26, 19.0f / 6.0f },
+/* Botones táctiles con la forma y el mapa del mando de PS2 (DualShock 2), en unidades de 480x272;
+ * x < 0 cuenta desde la derecha. hw x hh son los medios lados; shape es el de shaders/ov.frag; prm
+ * es la proporción hw/hh o, en la cruceta, la dirección; label se dibuja encima (L1/L2/R1/R2...). */
+static const struct { float x, y, hw, hh; uint32_t bit; int shape; float prm; const char *label; } BTN[] = {
+    { 56, 86.5f, 17.5f, 17.5f, PAD_UP, 25, 0, 0 },    { 56, 137.5f, 17.5f, 17.5f, PAD_DOWN, 25, 2, 0 },
+    { 30.5f, 112, 17.5f, 17.5f, PAD_LEFT, 25, 3, 0 }, { 81.5f, 112, 17.5f, 17.5f, PAD_RIGHT, 25, 1, 0 },
+    { -58, 102, 18.5f, 18.5f, PAD_TRIANGLE, 1, 1, 0 }, { -58, 174, 18.5f, 18.5f, PAD_CROSS, 3, 1, 0 },
+    { -94, 138, 18.5f, 18.5f, PAD_SQUARE, 4, 1, 0 },   { -22, 138, 18.5f, 18.5f, PAD_CIRCLE, 2, 1, 0 },
+    { 45, 14, 32, 9, PAD_L1, 26, 32.0f / 9.0f, "L1" }, { 45, 38, 32, 9, PAD_L2, 26, 32.0f / 9.0f, "L2" },
+    { -45, 14, 32, 9, PAD_R1, 26, 32.0f / 9.0f, "R1" }, { -45, 38, 32, 9, PAD_R2, 26, 32.0f / 9.0f, "R2" },
+    { 135, 248, 18, 6, PAD_L3, 26, 18.0f / 6.0f, "L3" },
+    { 205, 248, 19, 6, PAD_SELECT, 26, 19.0f / 6.0f, "SELECT" },
+    { 255, 248, 19, 6, PAD_START, 26, 19.0f / 6.0f, "START" },
+    { 325, 248, 18, 6, PAD_R3, 26, 18.0f / 6.0f, "R3" },
 };
 #define NBTN ((int)(sizeof BTN / sizeof BTN[0]))
 
-/* Stick analógico: base, radio del mando y el dedo que lo tiene (-1: ninguno). */
-#define NUB_X 56.0f
-#define NUB_Y 210.0f
-#define NUB_R 27.0f
-#define NUB_KNOB 19.0f
-static atomic_int g_nub_id = -1;
-static _Atomic float g_nub_x, g_nub_y;           /* -1..1 */
+/* Sticks analógicos (izquierdo y derecho): centro, radio de la base, radio del mando y dedo que los
+ * tiene (-1: ninguno). x < 0 cuenta desde la derecha, como en BTN. */
+#define NNUB 2
+static const struct { float x, y, r, knob; } NUB[NNUB] = {
+    { 56, 210, 27, 19 },
+    { -50, 216, 23, 16 },
+};
+static atomic_int g_nub_id[NNUB] = { -1, -1 };
+static _Atomic float g_nub_x[NNUB], g_nub_y[NNUB];   /* -1..1 */
 
 typedef struct { float x, y, u, v, r, g, b, shape, pressed, aspect; } ov_vert;
 
@@ -167,10 +186,17 @@ static int vk_start(void) {
     return 0;
 }
 
+static uint8_t axis_u8(float v) {
+    const int i = 128 + (int)(v * 127.0f);
+    return (uint8_t)(i < 0 ? 0 : i > 255 ? 255 : i);
+}
+
 static void update_pad(void) {
-    const uint8_t x = atomic_load(&g_nub_id) >= 0 ? (uint8_t)(128 + (int)(atomic_load(&g_nub_x) * 127.0f)) : g_ax;
-    const uint8_t y = atomic_load(&g_nub_id) >= 0 ? (uint8_t)(128 + (int)(atomic_load(&g_nub_y) * 127.0f)) : g_ay;
-    psp_ctrl_set(atomic_load(&g_touch) | atomic_load(&g_keys) | atomic_load(&g_hat) | atomic_load(&g_stick), x, y);
+    const uint8_t lx = atomic_load(&g_nub_id[0]) >= 0 ? axis_u8(atomic_load(&g_nub_x[0])) : g_ax;
+    const uint8_t ly = atomic_load(&g_nub_id[0]) >= 0 ? axis_u8(atomic_load(&g_nub_y[0])) : g_ay;
+    const uint8_t rx = atomic_load(&g_nub_id[1]) >= 0 ? axis_u8(atomic_load(&g_nub_x[1])) : g_rx;
+    const uint8_t ry = atomic_load(&g_nub_id[1]) >= 0 ? axis_u8(atomic_load(&g_nub_y[1])) : g_ry;
+    psp_ctrl_set_ps2(atomic_load(&g_touch) | atomic_load(&g_keys) | atomic_load(&g_hat), lx, ly, rx, ry);
 }
 
 /* Se presenta una vez por fotograma entregado por el juego (cambio de framebuffer). */
@@ -428,48 +454,55 @@ static void draw_controls(void) {
     const float k = (float)g_h / 272.0f;
     ui_font();
     g_nui = 0;
-    for (int i = 0; i < NBTN + 2; i++) {
-        float x, y, hw, hh, prm;
-        int shape, pressed;
-        if (i < NBTN) {
-            x = BTN[i].x; y = BTN[i].y; hw = BTN[i].hw; hh = BTN[i].hh; prm = BTN[i].prm;
-            shape = BTN[i].shape;
-            pressed = (atomic_load(&g_touch) & BTN[i].bit) != 0;
-        } else {                                  /* 27: base del stick; 28: su mando */
-            const float move = i == NBTN ? 0.0f : NUB_R - NUB_KNOB;
-            const int nub = atomic_load(&g_nub_id) >= 0;
-            x = NUB_X + (nub ? atomic_load(&g_nub_x) * move : 0.0f);
-            y = NUB_Y + (nub ? atomic_load(&g_nub_y) * move : 0.0f);
-            hw = hh = i == NBTN ? NUB_R : NUB_KNOB; prm = 1;
-            shape = i == NBTN ? 27 : 28;
-            pressed = nub;
-        }
+    for (int i = 0; i < NBTN; i++) {
+        const float x = BTN[i].x, y = BTN[i].y, hw = BTN[i].hw, hh = BTN[i].hh;
+        const int pressed = (atomic_load(&g_touch) & BTN[i].bit) != 0;
         const float cx = x < 0 ? (float)g_w + x * k : x * k, cy = y * k;
         const float px = hw * k * 1.08f, py = hh * k * 1.08f, u = 1.08f * hw / hh, v = 1.08f;
-        ui_quad(cx - px, cy - py, 2 * px, 2 * py, -u, -v, u, v, 0.886f, 0.898f, 0.922f, (float)shape, prm);
+        ui_quad(cx - px, cy - py, 2 * px, 2 * py, -u, -v, u, v, 0.886f, 0.898f, 0.922f,
+                (float)BTN[i].shape, BTN[i].prm);
         for (int j = g_nui - 6; j < g_nui; j++) g_ui[j].pressed = pressed ? 1.0f : 0.0f;
     }
+    for (int n = 0; n < NNUB; n++) {              /* 27: base del stick; 28: su mando */
+        const int held = atomic_load(&g_nub_id[n]) >= 0;
+        const float cx0 = NUB[n].x < 0 ? (float)g_w + NUB[n].x * k : NUB[n].x * k;
+        const float cy0 = NUB[n].y * k;
+        const float move = NUB[n].r - NUB[n].knob;
+        const float kx = cx0 + (held ? atomic_load(&g_nub_x[n]) * move * k : 0.0f);
+        const float ky = cy0 + (held ? atomic_load(&g_nub_y[n]) * move * k : 0.0f);
+        const float rad[2] = { NUB[n].r, NUB[n].knob };
+        const float cxs[2] = { cx0, kx }, cys[2] = { cy0, ky };
+        for (int q = 0; q < 2; q++) {
+            const float px = rad[q] * k * 1.08f, v = 1.08f;
+            ui_quad(cxs[q] - px, cys[q] - px, 2 * px, 2 * px, -v, -v, v, v,
+                    0.886f, 0.898f, 0.922f, q == 0 ? 27.0f : 28.0f, 1.0f);
+            for (int j = g_nui - 6; j < g_nui; j++) g_ui[j].pressed = held ? 1.0f : 0.0f;
+        }
+    }
     for (int i = 0; i < NBTN; i++) {
-        if (BTN[i].shape != 26) continue;
-        const char *s = BTN[i].bit == PSP_SELECT ? "SELECT" : "START";
-        const float cap = 6.0f * k;
-        const float cx = (float)g_w + BTN[i].x * k;
-        ui_text(cx - 0.5f * ui_width(s, cap), 261.0f * k - 0.5f * cap, cap, s, 0.886f, 0.898f, 0.922f, 1.0f);
+        if (!BTN[i].label) continue;
+        const char *s = BTN[i].label;
+        const float cap = (BTN[i].hh >= 8 ? 10.0f : 6.0f) * k;
+        const float cx = BTN[i].x < 0 ? (float)g_w + BTN[i].x * k : BTN[i].x * k;
+        const float cy = BTN[i].y * k;
+        ui_text(cx - 0.5f * ui_width(s, cap), cy - 0.5f * cap, cap, s, 0.886f, 0.898f, 0.922f, 1.0f);
     }
     pes11_vk_overlay(g_ui, g_nui, g_w, g_h);
 }
 
-/* Dedo sobre el stick: su posición respecto al centro, recortada al círculo. */
-static void nub_move(float x, float y, float k) {
-    float dx = (x - NUB_X * k) / (NUB_R * k), dy = (y - NUB_Y * k) / (NUB_R * k);
+/* Dedo sobre un stick: su posición respecto al centro, recortada al círculo. */
+static void nub_move(int n, float x, float y, float k) {
+    const float cx = NUB[n].x < 0 ? (float)g_w + NUB[n].x * k : NUB[n].x * k;
+    const float cy = NUB[n].y * k;
+    float dx = (x - cx) / (NUB[n].r * k), dy = (y - cy) / (NUB[n].r * k);
     const float l = sqrtf(dx * dx + dy * dy);
     if (l > 1.0f) { dx /= l; dy /= l; }
-    g_nub_x = dx;
-    g_nub_y = dy;
+    atomic_store(&g_nub_x[n], dx);
+    atomic_store(&g_nub_y[n], dy);
 }
 
 static uint32_t buttons_now(void) {
-    return atomic_load(&g_touch) | atomic_load(&g_keys) | atomic_load(&g_hat) | atomic_load(&g_stick);
+    return psp_buttons_from_pad(atomic_load(&g_touch) | atomic_load(&g_keys) | atomic_load(&g_hat));
 }
 
 static const uint32_t *g_menu_base;
@@ -674,6 +707,7 @@ static void *game_thread(void *arg) {
         return NULL;
     }
     pes11_mode60_enable();
+    pes11_ps2pad_enable();
     pthread_mutex_lock(&g_lock);
     apply_window();
     const int bad = !g_cur || vk_start();
@@ -733,13 +767,16 @@ static void show_message(const unsigned char *bits) {   /* la interfaz es quien 
     pthread_mutex_unlock(&g_lock);
 }
 
-/* "Controles > Mapear botones": la tecla de Android de cada botón de PSP (mando.txt, en este orden). */
-#define NMAP 12
-static const uint32_t MAP_BIT[NMAP] = { PSP_UP, PSP_DOWN, PSP_LEFT, PSP_RIGHT, PSP_CROSS, PSP_CIRCLE,
-                                        PSP_SQUARE, PSP_TRIANGLE, PSP_L, PSP_R, PSP_START, PSP_SELECT };
+/* "Controles > Mapear botones": la tecla de Android de cada botón de PS2 (mando.txt, en este orden).
+ * Los 12 primeros mantienen el orden de antes para leer los mando.txt ya guardados. */
+#define NMAP 16
+static const uint32_t MAP_BIT[NMAP] = { PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_CROSS, PAD_CIRCLE,
+                                        PAD_SQUARE, PAD_TRIANGLE, PAD_L1, PAD_R1, PAD_START, PAD_SELECT,
+                                        PAD_L2, PAD_R2, PAD_L3, PAD_R3 };
 static int g_map[NMAP] = { AKEYCODE_DPAD_UP, AKEYCODE_DPAD_DOWN, AKEYCODE_DPAD_LEFT, AKEYCODE_DPAD_RIGHT,
                            AKEYCODE_BUTTON_A, AKEYCODE_BUTTON_B, AKEYCODE_BUTTON_X, AKEYCODE_BUTTON_Y,
-                           AKEYCODE_BUTTON_L1, AKEYCODE_BUTTON_R1, AKEYCODE_BUTTON_START, AKEYCODE_BUTTON_SELECT };
+                           AKEYCODE_BUTTON_L1, AKEYCODE_BUTTON_R1, AKEYCODE_BUTTON_START, AKEYCODE_BUTTON_SELECT,
+                           AKEYCODE_BUTTON_L2, AKEYCODE_BUTTON_R2, AKEYCODE_BUTTON_THUMBL, AKEYCODE_BUTTON_THUMBR };
 
 /* Una línea de un archivo que deja el menú (LauncherActivity) en la carpeta interna de la app. */
 static int menu_file(const char *name, char *line, size_t size) {
@@ -759,9 +796,10 @@ static void menu_choices(void) {
     g_controls_mode = 0;
     if (menu_file("controles.txt", line, sizeof line)) sscanf(line, "tactiles=%d", &g_controls_mode);
     if (menu_file("mando.txt", line, sizeof line)) {
-        int m[NMAP];
-        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5], &m[6],
-                   &m[7], &m[8], &m[9], &m[10], &m[11]) == NMAP) memcpy(g_map, m, sizeof g_map);
+        int m[NMAP], n = 0, used = 0;
+        const char *q = line;
+        while (n < NMAP && sscanf(q, "%d%n", &m[n], &used) == 1) { q += used; n++; }
+        if (n >= 12) for (int i = 0; i < n; i++) g_map[i] = m[i];
     }
     int volume = 100, mono = 0;
     if (menu_file("sonido.txt", line, sizeof line)) sscanf(line, "volumen=%d mono=%d", &volume, &mono);
@@ -875,18 +913,25 @@ static int32_t on_input(struct android_app *app, AInputEvent *ev) {
     if ((AInputEvent_getSource(ev) & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK) {
         const float x = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_X, 0);
         const float y = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_Y, 0);
+        float rx = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_Z, 0);
+        float ry = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_RZ, 0);
+        const float ax = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_RX, 0);
+        const float ay = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_RY, 0);
+        if (rx == 0.0f) rx = ax;                   /* mandos que dan el stick derecho en RX/RY */
+        if (ry == 0.0f) ry = ay;
         const float hx = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_HAT_X, 0);
         const float hy = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_HAT_Y, 0);
-        g_ax = (uint8_t)(128 + (int)(x * 127.0f));
-        g_ay = (uint8_t)(128 + (int)(y * 127.0f));
+        g_ax = axis_u8(x); g_ay = axis_u8(y);
+        g_rx = axis_u8(rx); g_ry = axis_u8(ry);
         /* La cruceta y los gatillos que llegan como ejes pasan por el mismo mapeo que las teclas. */
         const float lt = fmaxf(AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_LTRIGGER, 0),
                                AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_BRAKE, 0));
         const float rt = fmaxf(AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_RTRIGGER, 0),
                                AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_GAS, 0));
-        g_hat = (hx < -0.5f ? key_bit(AKEYCODE_DPAD_LEFT) : hx > 0.5f ? key_bit(AKEYCODE_DPAD_RIGHT) : 0) |
+        atomic_store(&g_hat,
+                (uint32_t)((hx < -0.5f ? key_bit(AKEYCODE_DPAD_LEFT) : hx > 0.5f ? key_bit(AKEYCODE_DPAD_RIGHT) : 0) |
                 (hy < -0.5f ? key_bit(AKEYCODE_DPAD_UP) : hy > 0.5f ? key_bit(AKEYCODE_DPAD_DOWN) : 0) |
-                (lt > 0.5f ? key_bit(AKEYCODE_BUTTON_L2) : 0) | (rt > 0.5f ? key_bit(AKEYCODE_BUTTON_R2) : 0);
+                (lt > 0.5f ? key_bit(AKEYCODE_BUTTON_L2) : 0) | (rt > 0.5f ? key_bit(AKEYCODE_BUTTON_R2) : 0)));
         update_pad();
         return 1;
     }
@@ -899,16 +944,21 @@ static int32_t on_input(struct android_app *app, AInputEvent *ev) {
         g_tap_y = AMotionEvent_getY(ev, 0);
         atomic_store(&g_tap, 1);
     }
-    if (what == AMOTION_EVENT_ACTION_DOWN) g_nub_id = -1;
-    if ((what == AMOTION_EVENT_ACTION_DOWN || what == AMOTION_EVENT_ACTION_POINTER_DOWN) && g_nub_id < 0) {
-        const float dx = AMotionEvent_getX(ev, up) - NUB_X * k, dy = AMotionEvent_getY(ev, up) - NUB_Y * k;
-        const float r = NUB_R * k * 1.2f;
-        if (dx * dx + dy * dy <= r * r) g_nub_id = AMotionEvent_getPointerId(ev, up);
+    if (what == AMOTION_EVENT_ACTION_DOWN) { atomic_store(&g_nub_id[0], -1); atomic_store(&g_nub_id[1], -1); }
+    if (what == AMOTION_EVENT_ACTION_DOWN || what == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+        const int pid = AMotionEvent_getPointerId(ev, up);
+        const float px = AMotionEvent_getX(ev, up), py = AMotionEvent_getY(ev, up);
+        for (int n = 0; n < NNUB; n++) {
+            if (atomic_load(&g_nub_id[n]) >= 0) continue;
+            const float cx = NUB[n].x < 0 ? (float)g_w + NUB[n].x * k : NUB[n].x * k;
+            const float dx = px - cx, dy = py - NUB[n].y * k, r = NUB[n].r * k * 1.2f;
+            if (dx * dx + dy * dy <= r * r) { atomic_store(&g_nub_id[n], pid); break; }
+        }
     }
-    g_touch = 0;
-    int nub_held = 0;
+    atomic_store(&g_touch, 0);
+    int nub_held[NNUB] = { 0, 0 };
     if (atomic_load(&g_hide)) {                   /* sin botones en pantalla no se toca nada */
-        g_nub_id = -1;
+        atomic_store(&g_nub_id[0], -1); atomic_store(&g_nub_id[1], -1);
         update_pad();
         return 1;
     }
@@ -916,11 +966,10 @@ static int32_t on_input(struct android_app *app, AInputEvent *ev) {
         if (what == AMOTION_EVENT_ACTION_CANCEL ||
             ((what == AMOTION_EVENT_ACTION_UP || what == AMOTION_EVENT_ACTION_POINTER_UP) && p == up)) continue;
         const float x = AMotionEvent_getX(ev, p), y = AMotionEvent_getY(ev, p);
-        if (AMotionEvent_getPointerId(ev, p) == g_nub_id) {
-            nub_move(x, y, k);
-            nub_held = 1;
-            continue;
-        }
+        const int pid = AMotionEvent_getPointerId(ev, p);
+        int nub = -1;
+        for (int n = 0; n < NNUB; n++) if (atomic_load(&g_nub_id[n]) == pid) nub = n;
+        if (nub >= 0) { nub_move(nub, x, y, k); nub_held[nub] = 1; continue; }
         for (int i = 0; i < NBTN; i++) {
             const float cx = BTN[i].x < 0 ? (float)g_w + BTN[i].x * k : BTN[i].x * k;
             const float dx = fabsf(x - cx), dy = fabsf(y - BTN[i].y * k);
@@ -931,10 +980,10 @@ static int32_t on_input(struct android_app *app, AInputEvent *ev) {
                 const float r = BTN[i].hh * k * 1.3f;
                 hit = dx * dx + dy * dy <= r * r;
             }
-            if (hit) g_touch |= BTN[i].bit;
+            if (hit) atomic_fetch_or(&g_touch, BTN[i].bit);
         }
     }
-    if (!nub_held) g_nub_id = -1;
+    for (int n = 0; n < NNUB; n++) if (!nub_held[n]) atomic_store(&g_nub_id[n], -1);
     update_pad();
     return 1;
 }

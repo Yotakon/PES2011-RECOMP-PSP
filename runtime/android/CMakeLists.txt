@@ -18,6 +18,7 @@ add_library(pes2011 SHARED main.c ${GLUE}/android_native_app_glue.c
     ${ROOT}/runtime/common/mpeg.c ${ROOT}/runtime/common/h264.c ${ROOT}/runtime/common/at3.c
     ${ROOT}/runtime/common/audio.c ${ROOT}/runtime/common/atrac.c ${ROOT}/runtime/common/camera.c
     ${ROOT}/runtime/common/mode60.c
+    ${ROOT}/runtime/common/ps2pad.c
     ${ROOT}/runtime/common/iso_eboot.c ${ROOT}/runtime/common/savemenu.c ${ROOT}/runtime/common/osk.c
     ${PD}/PrxDecrypter.cpp ${PD}/pspdecrypt_shim.cpp ${PD}/libkirk/kirk_engine.c ${PD}/libkirk/AES.c
     ${PD}/libkirk/SHA1.c ${PD}/libkirk/bn.c ${PD}/libkirk/ec.c

@@ -5,3 +5,12 @@
 # Sitio en el limitador (0x08810D44, antes de addiu $v1,$v1,1): el hook pone $v1=$v0
 # y tras el addiu ($v1=$v0+1) el bne de 0x08810D48 salta la espera extra.
 08810D44 limiter_skip site
+
+# Mando nativo de PS2 (ver runtime/common/ps2pad.c): sustituye el adaptador PSP->paquete PS2
+# de 0x08A3891C y ajusta los dos umbrales del procesado 0x08821B8C a los de PS2 (0x00150240).
+08A3891C ps2_pad_read
+08821C34 pad_deadzone site
+08821C5C pad_deadzone site
+08821C80 pad_deadzone site
+08821CA4 pad_deadzone site
+08821F14 pad_axis_active site
