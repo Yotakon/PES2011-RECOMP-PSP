@@ -315,10 +315,6 @@ static int g_glx = GLX_CLEAR | GLX_OPAQUE | GLX_FAST_MOD;
 /* Vertex ring: a mid-frame wrap waits the GPU (a hitch); growing it does not. Counted for the log. */
 static unsigned g_vwrap, g_vgrow;
 void pes6_ge_vb_stats(unsigned *wrap, unsigned *grow) { if (wrap) *wrap = g_vwrap; if (grow) *grow = g_vgrow; }
-/* Contadores de la ruta P6M (lotes fijos) para el log [p6m] del partido. */
-static uint64_t g_vk_p6m_cmds, g_vk_p6m_draws, g_vk_p6m_pipe, g_vk_p6m_set, g_vk_p6m_pc, g_vk_p6m_vbuf;
-static uint64_t g_vk_p6m_vp, g_vk_p6m_sc, g_vk_p6m_bc;
-
 #define GL_MAX_TARGETS  8
 #define GL_TEX_CACHE    1024
 /* Descriptor sets: 24 per texture (clamp u/v, linear; no mips, mips, mips with linear minification), and the pool must also hold the
@@ -371,8 +367,6 @@ typedef struct {
     int iw, ih;
     uint32_t addr, clut_hash, data_hash;
     int w, h, fmt, bufw, swizzled;
-    const uint32_t *repl;
-    const uint32_t *hd;
     uint64_t used_at;
     int slab;                        /* 1 + the texture slab holding the image (0: it has its own memory) */
     VkDeviceSize soff, ssize;
@@ -463,9 +457,6 @@ static struct {
     VkDeviceMemory cpu_mem;
     int cpu_w, cpu_h;
     gl_tex dummy, font;              /* a white texel; the touch controls' lettering (distance field) */
-    gl_tex img;                      /* the overlay's picture (the ball preview, docs/45) */
-    gl_tex canvas;                   /* and the one that lasts: the mini-kits */
-    int img_use;                     /* the next pes6_vk_overlay draws with: 1 img, 2 canvas */
     VkImageView sc_view[VK_MAX_SC];  /* the touch controls are drawn onto the swapchain image */
     VkFramebuffer sc_fb[VK_MAX_SC];
     VkRenderPass ov_rp;
@@ -1390,7 +1381,6 @@ static int vk_make_overlay(void) {
 
 /* ---- init ------------------------------------------------------------------------------------- */
 
-static int gl_fixed_ready(uint32_t n);
 static int vk_init_frames(void) {
     VkCommandPoolCreateInfo pi = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
     pi.queueFamilyIndex = G.qfam;
@@ -1629,7 +1619,6 @@ int pes6_ge_gl_enable(int scale) {
     G.verts = (gl_vert *)malloc(sizeof(gl_vert) * GL_MAX_VERTS);
     if (!G.verts) return -1;
     if (G.surf && vk_make_swapchain() != 0) return -1;
-    gl_fixed_ready(0);     /* las mallas fijas de los cuerpos P6M: 130 ms si se crean en el saque */
     G.ready = 1;
     G.on = 1;
     return 0;
@@ -1755,7 +1744,7 @@ static inline uint64_t gl_now(void) {
  * a mobile driver (measured on Adreno 610) every write to a vertex buffer in
  * mid-frame costs ~0.7 ms, however it is done (glBufferData, glBufferSubData
  * or an unsynchronized map): ~200 batches made a match frame take 180 ms. */
-typedef struct { gl_state st; uint32_t first, count; int fixed; uint32_t vbase; uint8_t p6m; } gl_cmd;   /* fixed: indexed, from g_fix (vbase = its first vertex) */
+typedef struct { gl_state st; uint32_t first, count; } gl_cmd;
 #define GL_MAX_CMDS 16384
 static gl_cmd *g_cmds;
 static uint32_t g_ncmds, g_nverts;
@@ -1792,29 +1781,20 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
     tex_hash((texture *)t);
     const uint32_t ch = t->clut_hash;
     if (t->w > 512 || t->h > 512) return 0;
-    /* Vulkan wants each level half the one above: stop at the first that is not. Las texturas
-     * de reemplazo P6M con c->nmip>0 generan su propia cadena (hasta 1x1). */
+    /* Vulkan wants each level half the one above: stop at the first that is not. */
     int levels = 1;
-    if (t->repl && c->nmip > 0) {
-        while (levels < 16 && ((t->w >> levels) > 0 || (t->h >> levels) > 0)) levels++;
-    } else {
-        while (levels <= c->nmip && c->mip[levels - 1].w == (t->w >> levels ? t->w >> levels : 1) &&
-               c->mip[levels - 1].h == (t->h >> levels ? t->h >> levels : 1))
-            levels++;
-    }
+    while (levels <= c->nmip && c->mip[levels - 1].w == (t->w >> levels ? t->w >> levels : 1) &&
+           c->mip[levels - 1].h == (t->h >> levels ? t->h >> levels : 1))
+        levels++;
 
-    /* Open addressing on (address, palette, shape and replacement pointer). Las texturas P6M
-     * comparten direccion/tamano/formato y solo cambian por `repl`; sin el puntero en el hash
-     * las 34 de 128x128 caian en el mismo cubo y con 8 sondas se pisaban cada cuadro. */
-    const uintptr_t rp = (uintptr_t)t->repl;
+    /* Open addressing on (address, palette and shape). */
     uint32_t h = (addr * 2654435761u) ^ (ch * 40503u) ^ (uint32_t)(t->w << 4 | t->h << 16 | t->fmt);
-    h ^= ((uint32_t)rp ^ (uint32_t)(rp >> 32)) * 2246822519u;
     h ^= h >> 15;
     gl_tex *e = NULL, *victim = NULL;
     for (int probe = 0; probe < 8; probe++) {
         gl_tex *x = &G.tex[(h + (uint32_t)probe) % GL_TEX_CACHE];
         if (x->img_valid && x->addr == addr && x->clut_hash == ch && x->w == t->w && x->h == t->h &&
-            x->fmt == t->fmt && x->bufw == t->bufw && x->swizzled == t->swizzled && x->repl == t->repl && x->hd == t->hd) {
+            x->fmt == t->fmt && x->bufw == t->bufw && x->swizzled == t->swizzled) {
             e = x;
             break;
         }
@@ -1829,31 +1809,11 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
 
     static uint32_t pixels[512 * 512 * 2];      /* all the levels, one after another */
     const uint32_t *up = pixels;
-    int uw = t->w, uh = t->h;
-    pes6_mips mm = { 0 };
-    uint32_t *hdbuf = NULL;
-    int own_chain = 0;
-    if (t->hd && t->hd_w <= 4096 && t->hd_h <= 4096) {
-        up = t->hd; uw = t->hd_w; uh = t->hd_h;      /* a larger replacement, as it is (sampled 0..1) */
-        if (levels > 1) {                            /* its own mips: the game's are sized for 256x128 */
-            hdbuf = pes6_ge_mip_chain(t->hd, t->hd_w, t->hd_h, levels, &mm);
-            if (hdbuf) { up = hdbuf; levels = mm.n; own_chain = 1; }
-            else levels = 1;                         /* no chain: level 0 only, never mismatched mips */
-        }
-    } else if (t->repl && levels > 1) {
-        hdbuf = pes6_ge_mip_chain(t->repl, t->w, t->h, levels, &mm);
-        if (hdbuf) { up = hdbuf; uw = mm.w[0]; uh = mm.h[0]; levels = mm.n; own_chain = 1; }
-        else levels = 1;
-    } else {
-        for (int y = 0; y < t->h; y++)
-            for (int x = 0; x < t->w; x++) pixels[y * t->w + x] = tex_fetch(t, x, y);
-    }
-    size_t texels = (size_t)uw * (size_t)uh;
+    const int uw = t->w, uh = t->h;
+    for (int y = 0; y < t->h; y++)
+        for (int x = 0; x < t->w; x++) pixels[y * t->w + x] = tex_fetch(t, x, y);
+    size_t texels = (size_t)t->w * (size_t)t->h;
     for (int i = 1; i < levels; i++) {
-        if (own_chain) {
-            texels += (size_t)mm.w[i] * (size_t)mm.h[i];
-            continue;
-        }
         const texture l = mip_level(c, i);
         for (int y = 0; y < l.h; y++)
             for (int x = 0; x < l.w; x++) pixels[texels + (size_t)(y * l.w + x)] = tex_fetch(&l, x, y);
@@ -1864,17 +1824,16 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
      * filled in the middle of a batch (one render pass per frame instead of one per texture). */
     if (e->queued == g_flush_seq) gl_flush();
     const int up_rc = vk_upload_mips(e, up, uw, uh, levels);
-    if (up_rc != 0) { free(hdbuf); return 0; }
+    if (up_rc != 0) return 0;
     e->queued = g_flush_seq;
     e->addr = addr; e->w = t->w; e->h = t->h; e->fmt = t->fmt; e->bufw = t->bufw;
-    e->swizzled = t->swizzled; e->clut_hash = ch; e->data_hash = dh; e->repl = t->repl; e->hd = t->hd;
+    e->swizzled = t->swizzled; e->clut_hash = ch; e->data_hash = dh;
     e->used_at = G.tick;
     {
         uint32_t all = 0xFF000000u;
         for (size_t i = 0; i < texels; i++) all &= up[i];
         e->opaque = g_tex_opaque = (all >> 24) == 0xFF;
     }
-    free(hdbuf);
     G.tex_uploads++;
     return (int)(e - G.tex) + 1;
 }
@@ -1910,7 +1869,6 @@ typedef struct {
     int end_frame;                                           /* this flush ends the frame: last passes need not keep their depth */
     const int *last;                                         /* last command of each target in this flush */
     VkViewport vp; VkRect2D sc; float bc[4]; vk_pc pc;
-    int fixed;                       /* the bound vertex buffer is g_fix */
 } vk_rs;
 
 static void vk_end_pass(VkCommandBuffer cb, vk_rs *rs) {
@@ -1919,14 +1877,10 @@ static void vk_end_pass(VkCommandBuffer cb, vk_rs *rs) {
     rs->tgt = 0; rs->pipe = VK_NULL_HANDLE; rs->set = VK_NULL_HANDLE; rs->xoff = ~0u;
 }
 
-static VkBuffer g_fix, g_fix_idx;         /* fixed meshes and their 16-bit indices (below, gl_fixed_add) */
-static uint32_t g_fix_used, g_fix_iused, g_fix_n;   /* (defined again below) */
-
 /* Apply one command's state and draw it from the bound vertex buffer. */
 static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
     const gl_state *st = &cmd->st;
     const int s = G.scale;
-    int began = 0;
     gl_target *tg = &G.target[st->fbo - 1];
     const int clear_now = st->clear && gl_full_clear(cmd);
     int began_cleared = 0;
@@ -1958,9 +1912,7 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
         vkCmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
         rs->tgt = st->fbo;
         VkDeviceSize off = rs->vbase;
-        if (cmd->p6m) g_vk_p6m_vbuf++;
         vkCmdBindVertexBuffers(cb, 0, 1, &rs->vbuf, &off);
-        began = 1;
         G.target_switches++;
     }
     if (clear_now && began_cleared) { G.draws++; return; }          /* the pass itself cleared */
@@ -1977,7 +1929,6 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
         G.draws++;
         return;
     }
-    if (cmd->p6m) g_vk_p6m_cmds++;
     const int fast = (g_glx & GLX_FAST_MOD) && !st->clear && st->tex && st->tex_func == 0 && st->tex_alpha && !st->flat;
     vk_key k;
     memset(&k, 0, sizeof k);
@@ -2017,9 +1968,9 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
     }
     VkPipeline p = vk_pipeline(&k);
     if (!p) return;
-    if (p != rs->pipe) { if (cmd->p6m) g_vk_p6m_pipe++; vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); rs->pipe = p; }
+    if (p != rs->pipe) { vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); rs->pipe = p; }
     VkViewport vp = { 0, 0, (float)(st->wide * s), (float)(272 * s), 0.0f, 1.0f };
-    if (!rs->have_vp || memcmp(&rs->vp, &vp, sizeof vp)) { if (cmd->p6m) g_vk_p6m_vp++; vkCmdSetViewport(cb, 0, 1, &vp); rs->vp = vp; rs->have_vp = 1; }
+    if (!rs->have_vp || memcmp(&rs->vp, &vp, sizeof vp)) { vkCmdSetViewport(cb, 0, 1, &vp); rs->vp = vp; rs->have_vp = 1; }
     VkRect2D sc;
     if (pad && st->sx0 <= 0 && st->sx1 >= 479) {     /* the whole screen: the whole wide frame */
         sc.offset.x = 0; sc.extent.width = (uint32_t)(st->wide * s);
@@ -2027,8 +1978,8 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
         sc.offset.x = (st->sx0 + pad) * s; sc.extent.width = (uint32_t)((st->sx1 - st->sx0 + 1) * s);
     }
     sc.offset.y = st->sy0 * s; sc.extent.height = (uint32_t)((st->sy1 - st->sy0 + 1) * s);
-    if (!rs->have_sc || memcmp(&rs->sc, &sc, sizeof sc)) { if (cmd->p6m) g_vk_p6m_sc++; vkCmdSetScissor(cb, 0, 1, &sc); rs->sc = sc; rs->have_sc = 1; }
-    if (!rs->have_bc || memcmp(rs->bc, blendc, sizeof blendc)) { if (cmd->p6m) g_vk_p6m_bc++; vkCmdSetBlendConstants(cb, blendc); memcpy(rs->bc, blendc, sizeof blendc); rs->have_bc = 1; }
+    if (!rs->have_sc || memcmp(&rs->sc, &sc, sizeof sc)) { vkCmdSetScissor(cb, 0, 1, &sc); rs->sc = sc; rs->have_sc = 1; }
+    if (!rs->have_bc || memcmp(rs->bc, blendc, sizeof blendc)) { vkCmdSetBlendConstants(cb, blendc); memcpy(rs->bc, blendc, sizeof blendc); rs->have_bc = 1; }
     const gl_tex *tx = (!st->clear && st->tex) ? &G.tex[st->tex - 1] : &G.dummy;
     VkDescriptorSet ds = tx->set[(st->clamp_u ? 1 : 0) | (st->clamp_v ? 2 : 0) | (st->linear ? 4 : 0) | (st->mip ? (st->min_linear ? 16 : 8) : 0)];
     /* Without a block the draw reads the zeroed first one: mode 0, the CPU did everything. */
@@ -2036,26 +1987,14 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
         ? (uint32_t)(rs->xbase + (VkDeviceSize)st->bone * VK_XF_BLOCK)
         : 0;                                     /* the zero block */
     if (ds != rs->set || xoff != rs->xoff) {
-        if (cmd->p6m) g_vk_p6m_set++;
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, G.pl, 0, 1, &ds, 1, &xoff);
         rs->set = ds; rs->xoff = xoff;
     }
     if (!rs->have_pc || memcmp(&rs->pc, &pc, sizeof pc)) {
-        if (cmd->p6m) g_vk_p6m_pc++;
         vkCmdPushConstants(cb, G.pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, g_pc_bytes, &pc);
         rs->pc = pc; rs->have_pc = 1;
     }
-    if (began) rs->fixed = 0;
-    if (cmd->fixed != rs->fixed) {          /* between this frame's vertices and the fixed ones */
-        if (cmd->p6m) g_vk_p6m_vbuf++;
-        const VkDeviceSize off = cmd->fixed ? 0 : rs->vbase;
-        vkCmdBindVertexBuffers(cb, 0, 1, cmd->fixed ? &g_fix : &rs->vbuf, &off);
-        if (cmd->fixed) vkCmdBindIndexBuffer(cb, g_fix_idx, 0, VK_INDEX_TYPE_UINT16);
-        rs->fixed = cmd->fixed;
-    }
-    if (cmd->p6m) g_vk_p6m_draws++;
-    if (cmd->fixed) vkCmdDrawIndexed(cb, cmd->count, 1, cmd->first, (int32_t)cmd->vbase, 0);
-    else            vkCmdDraw(cb, cmd->count, 1, cmd->first, 0);
+    vkCmdDraw(cb, cmd->count, 1, cmd->first, 0);
     G.draws++;
 }
 /* A primitive whose every pixel comes out with alpha 255 replaces what's behind it, whatever the
@@ -2096,7 +2035,6 @@ static void gl_note_frame(void) {
         if (!st->ztest) g_gl_mix[3] += tris;
     }
     const gl_cmd *c = &g_cmds[0];
-    if (c->fixed) return;
     const gl_vert *v = &G.verts[c->first];
     snprintf(g_gl_first, sizeof g_gl_first, "first clear=%d c%d a%d d%d scissor %d,%d-%d,%d verts %u x %.0f..%.0f y %.0f..%.0f z %.0f col %08X",
              c->st.clear, c->st.clear_color, c->st.clear_alpha, c->st.clear_depth, c->st.sx0, c->st.sy0, c->st.sx1, c->st.sy1,
@@ -2181,15 +2119,15 @@ static void gl_flush(void) {
     vk_up_flush();                   /* the textures this frame needed, one submit, before the draws */
     VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
     si.commandBufferCount = 1; si.pCommandBuffers = &cb;
-    {   /* con cuerpos PS2: una linea por envio, para ver en el log que pasaba justo antes de un cierre */
+    {   /* una linea por envio, para ver en el log que pasaba justo antes de un cierre */
         static int trace = -1;
         static unsigned n_trace;
         if (trace < 0) trace = getenv("PES6_VK_TRACE") != NULL;
-        if (trace && n_trace < 3000 && (g_fix_n || g_nverts > 20000)) {
+        if (trace && n_trace < 3000 && g_nverts > 20000) {
             n_trace++;
-            fprintf(stderr, "[vk] envio %u: %u vertices, %u ordenes, %u bloques de huesos, buffer %u/%u KB, fijas %u v %u i, %u mallas\n",
+            fprintf(stderr, "[vk] envio %u: %u vertices, %u ordenes, %u bloques de huesos, buffer %u/%u KB\n",
                     n_trace, (unsigned)g_nverts, (unsigned)g_ncmds, (unsigned)g_xf_nblocks, (unsigned)(f->voff >> 10),
-                    (unsigned)(f->vsize >> 10), g_fix_used, g_fix_iused, g_fix_n);
+                    (unsigned)(f->vsize >> 10));
         }
     }
     {
@@ -2281,109 +2219,6 @@ static inline void gl_put_vert(gl_vert *o, const svert *v, int through) {
     if (g_xf_prim) { memcpy(o->nrm, v->nrm, sizeof o->nrm); if (g_xf_prim == 2) memcpy(o->wt, v->wt, sizeof o->wt); }
 }
 
-/* Meshes that never change (the PS2 bodies: model space, the bones travel in the draw's block) live in
- * a buffer of their own: written once, then drawn every frame without the CPU touching a vertex.
- * They are indexed: a body repeats each vertex in about three triangles, so only the distinct ones are
- * stored (3x less memory) and the triangles are 16-bit indices into them. */
-#define GL_FIXED_VERTS (1u << 19)                /* 24 MB of distinct vertices: all the kits of a match */
-#define GL_FIXED_IDX   (1u << 21)                /* 4 MB of 16-bit indices */
-#define GL_FIXED_SLOTS 4096
-typedef struct { uint64_t key; uint32_t first, count, vfirst; int opaque; } gl_fixed;   /* first/count: indices */
-static VkBuffer g_fix, g_fix_idx;
-static VkDeviceMemory g_fix_mem, g_fix_idx_mem;
-static void *g_fix_map, *g_fix_idx_map;
-static gl_fixed g_fixed[GL_FIXED_SLOTS];
-static uint32_t g_fix_used, g_fix_iused, g_fix_n;
-static uint32_t g_fix_peak_v, g_fix_peak_i, g_fix_resets;     /* for the memory line of the log */
-
-static const gl_fixed *gl_fixed_find(uint64_t key) {
-    for (uint32_t i = 0; i < 16; i++) {
-        const gl_fixed *e = &g_fixed[(key + i) % GL_FIXED_SLOTS];
-        if (e->key == key) return e;
-    }
-    return NULL;
-}
-
-/* Room for one more draw, and for up to n new vertices (the triangles' corners: the distinct ones are
- * fewer): called before the draw's bone block is made, because a flush here forgets the blocks. */
-static int gl_fixed_ready(uint32_t n) {
-    if (!g_cmds && !(g_cmds = (gl_cmd *)malloc(sizeof(gl_cmd) * GL_MAX_CMDS))) return 0;
-    if (!g_fix) {
-        if (vk_make_buffer(sizeof(gl_vert) * (VkDeviceSize)GL_FIXED_VERTS, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                           &g_fix, &g_fix_mem, &g_fix_map) != 0) { g_fix = VK_NULL_HANDLE; return 0; }
-        if (vk_make_buffer(sizeof(uint16_t) * (VkDeviceSize)GL_FIXED_IDX, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                           &g_fix_idx, &g_fix_idx_mem, &g_fix_idx_map) != 0) {
-            vk_free_buffer(&g_fix, &g_fix_mem);
-            g_fix = g_fix_idx = VK_NULL_HANDLE;
-            return 0;
-        }
-        fprintf(stderr, "ge_vk: fixed meshes: %u MB of vertices, %u MB of indices\n",
-                (unsigned)((sizeof(gl_vert) * GL_FIXED_VERTS) >> 20), (unsigned)((sizeof(uint16_t) * GL_FIXED_IDX) >> 20));
-    }
-    if (g_ncmds == GL_MAX_CMDS) gl_flush();
-    if (g_fix_used + n > GL_FIXED_VERTS || g_fix_iused + n > GL_FIXED_IDX || g_fix_n >= GL_FIXED_SLOTS / 2) {     /* full: start over */
-        gl_flush();
-        vkQueueWaitIdle(G.queue);
-        memset(g_fixed, 0, sizeof g_fixed);
-        g_fix_used = g_fix_iused = g_fix_n = 0;
-        g_fix_resets++;
-    }
-    return n <= GL_FIXED_VERTS && n <= GL_FIXED_IDX;
-}
-
-/* Keep the triangles in g_verts[0..n) (g_xf_prim set) under `key`; gl_fixed_ready(n) came first.
- * src[k] is the mesh vertex that corner k was made from (0xFFFFFFFF: no sharing): corners from the
- * same one are the same vertex, so it is stored once. */
-static const gl_fixed *gl_fixed_add(uint64_t key, uint32_t n, const uint32_t *src) {
-    static uint32_t slot_of[65536], stamp_of[65536], gen;
-    for (uint32_t i = 0; i < 16; i++) {
-        gl_fixed *e = &g_fixed[(key + i) % GL_FIXED_SLOTS];
-        if (e->key) continue;
-        gl_vert *out = (gl_vert *)g_fix_map + g_fix_used;
-        uint16_t *idx = (uint16_t *)g_fix_idx_map + g_fix_iused;
-        uint32_t nv = 0;
-        int opaque = 1;
-        gen++;
-        for (uint32_t k = 0; k < n; k++) {
-            const uint32_t s = src[k];
-            if (s < 65536 && stamp_of[s] == gen) { idx[k] = (uint16_t)slot_of[s]; continue; }
-            if (nv >= 65536) return NULL;                   /* does not fit 16 bits: drawn the plain way */
-            gl_vert v;
-            memset(&v, 0, sizeof v);
-            gl_put_vert(&v, &g_verts[k], 0);
-            opaque &= (v.col >> 24) == 0xFF;
-            out[nv] = v;
-            if (s < 65536) { stamp_of[s] = gen; slot_of[s] = nv; }
-            idx[k] = (uint16_t)nv++;
-        }
-        *e = (gl_fixed){ key, g_fix_iused, n, g_fix_used, opaque };
-        g_fix_used += nv;
-        g_fix_iused += n;
-        g_fix_n++;
-        if (g_fix_used > g_fix_peak_v) g_fix_peak_v = g_fix_used;
-        if (g_fix_iused > g_fix_peak_i) g_fix_peak_i = g_fix_iused;
-        return e;
-    }
-    return NULL;
-}
-
-GE_STAGE static void gl_draw_fixed(const draw_ctx *c, const gl_fixed *e) {
-    gl_state st;
-    if (!gl_state_of(c, 3, &st)) return;
-    if (g_ncmds == GL_MAX_CMDS) return;
-    gl_vert probe;
-    probe.col = e->opaque ? 0xFF000000u : 0;
-    gl_settle_opaque(&st, &probe, 1);
-    g_cmds[g_ncmds].st = st;
-    g_cmds[g_ncmds].first = e->first;
-    g_cmds[g_ncmds].count = e->count;
-    g_cmds[g_ncmds].fixed = 1;
-    g_cmds[g_ncmds].vbase = e->vfirst;
-    g_cmds[g_ncmds].p6m = (uint8_t)(g_p6m_scene_active != 0);
-    g_ncmds++;
-    G.prims++;
-}
-
 /* Queue the n transformed vertices in g_verts as primitive `type`. */
 GE_STAGE static void gl_draw(const draw_ctx *c, uint32_t type, uint32_t n) {
     const int through = (int)((S.cmd[C_VTYPE] >> 23) & 1);
@@ -2445,16 +2280,12 @@ GE_STAGE static void gl_draw(const draw_ctx *c, uint32_t type, uint32_t n) {
     if (count) {
         gl_settle_opaque(&st, out, count);
         /* Same state as the previous command: it simply grows. */
-        const uint8_t p6m_tag = (uint8_t)(g_p6m_scene_active != 0);
-        if (g_ncmds && !g_cmds[g_ncmds - 1].fixed && g_cmds[g_ncmds - 1].p6m == p6m_tag &&
-            memcmp(&st, &g_cmds[g_ncmds - 1].st, sizeof st) == 0) {
+        if (g_ncmds && memcmp(&st, &g_cmds[g_ncmds - 1].st, sizeof st) == 0) {
             g_cmds[g_ncmds - 1].count += count;
         } else {
             g_cmds[g_ncmds].st = st;
             g_cmds[g_ncmds].first = g_nverts;
             g_cmds[g_ncmds].count = count;
-            g_cmds[g_ncmds].fixed = 0;
-            g_cmds[g_ncmds].p6m = p6m_tag;
             g_ncmds++;
         }
         g_nverts += count;
@@ -2697,26 +2528,7 @@ void pes6_vk_overlay_font(const uint8_t *r8, int w, int h) {
     free(px);
 }
 
-/* The overlay's picture: the RGBA texels of the ball preview (main.c, docs/45). The next
- * pes6_vk_overlay draws with it; uploading mid-frame is what the game's own texture swaps do. */
-void pes6_vk_overlay_image(const uint32_t *px, int w, int h) {
-    if (!G.ready || !px || w <= 0 || h <= 0) return;
-    if (vk_upload_texture(&G.img, px, w, h) != 0) return;
-    vk_up_flush();          /* ahead of the frame: pes6_vk_swap submits only the draws */
-    G.img_use = 1;
-}
-
-/* A second picture that lasts between frames (the mini-kits): uploaded when `changed`. */
-void pes6_vk_overlay_canvas(const uint32_t *px, int w, int h, int changed) {
-    if (!G.ready || !px || w <= 0 || h <= 0) return;
-    if (changed || !G.canvas.img_valid) {
-        if (vk_upload_texture(&G.canvas, px, w, h) != 0) return;
-        vk_up_flush();
-    }
-    G.img_use = 2;
-}
-
-/* The window's name for the GPU (settings.c pes6_gpu_scale_cap), after pes6_ge_gl_enable. */
+/* The window's name for the GPU, after pes6_ge_gl_enable. */
 const char *pes6_vk_gpu_name(void) { return G.gpu_name; }
 
 /* Draw `n` vertices of the touch controls (OV_STRIDE bytes each, main.c ov_vert) over the picture that
@@ -2731,10 +2543,7 @@ void pes6_vk_overlay(const void *verts, int n, int w, int h) {
     f->voff += (bytes + 15) & ~(VkDeviceSize)15;
     VkCommandBuffer cb = G.pend.cb;
     if (!G.pend.in_ov) vk_ov_begin(cb);
-    VkDescriptorSet ds = G.img_use == 1 && G.img.img_valid ? G.img.set[0]
-                        : G.img_use == 2 && G.canvas.img_valid ? G.canvas.set[0]
-                        : G.font.img_valid ? G.font.set[0] : G.dummy.set[0];
-    G.img_use = 0;
+    VkDescriptorSet ds = G.font.img_valid ? G.font.set[0] : G.dummy.set[0];
     const uint32_t zero_off = 0;
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, G.ov_pl, 0, 1, &ds, 1, &zero_off);
     const float size[3] = { (float)w, (float)h, (float)G.rot };
@@ -2834,10 +2643,10 @@ int pes6_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
         size_t pc = 0;
         if (G.pcache) vkGetPipelineCacheData(G.dev, G.pcache, &pc, NULL);
         fprintf(stderr, "ge_vk: memory: textures %.0f MB, vertex buffers %.0f MB, xf blocks %.0f MB, "
-                "pipelines %d, pipeline cache %.0f kB; fixed meshes: %u of %u vertices, %u of %u indices at most, %u restarts\n",
+                "pipelines %d, pipeline cache %.0f kB\n",
                 (double)g_tex_bytes / (1024.0 * 1024.0), (double)vb / (1024.0 * 1024.0),
                 (double)g_xf_maxblocks * XF_BLOCK_FLOATS * sizeof(float) / (1024.0 * 1024.0),
-                G.npipes, (double)pc / 1024.0, g_fix_peak_v, GL_FIXED_VERTS, g_fix_peak_i, GL_FIXED_IDX, g_fix_resets);
+                G.npipes, (double)pc / 1024.0);
     }
     if (g_gl_timing > 0 && G.tick % 300 == 0) {
         fprintf(stderr, "[vk] %llu flushes, %llu commands; ms: copy %.0f  record+submit %.0f  GPU wait %.0f\n",
@@ -2921,18 +2730,6 @@ static int gl_capture_full(const char *path, uint32_t addr) {
         for (int x = 0; x < w; x++) fwrite(buf + ((size_t)y * w + x) * 4, 1, 3, f);
     fclose(f);
     return 0;
-}
-
-static void gl_p6m_extra(FILE *f, uint64_t frames) {
-    if (!frames) frames = 1;
-    const double d = (double)frames;
-    fprintf(f, "; VK: %.1f draws P6M, %.1f cmds, %.1f binds pipeline, %.1f set, %.1f push, %.1f vbuf, "
-               "%.1f vp/sc/bc",
-            (double)g_vk_p6m_draws / d, (double)g_vk_p6m_cmds / d, (double)g_vk_p6m_pipe / d,
-            (double)g_vk_p6m_set / d, (double)g_vk_p6m_pc / d, (double)g_vk_p6m_vbuf / d,
-            (double)(g_vk_p6m_vp + g_vk_p6m_sc + g_vk_p6m_bc) / d);
-    g_vk_p6m_cmds = g_vk_p6m_draws = g_vk_p6m_pipe = g_vk_p6m_set = g_vk_p6m_pc = g_vk_p6m_vbuf = 0;
-    g_vk_p6m_vp = g_vk_p6m_sc = g_vk_p6m_bc = 0;
 }
 
 static void gl_report(FILE *f) {

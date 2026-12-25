@@ -14,8 +14,8 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   (28 con código). En PES 2011 los tamaños de la cabecera MWo3 cuentan desde `+0x40`.
 - Puntos de entrada: `tools/seeds.py` (referencias desde overlays) y `tools/seeds_runtime.txt`
   (direcciones vistas solo al ejecutar).
-- Gráficos: `runtime/common/ge*.c`, `inner.c`, `png.c`, tomados de PES6-RECOMP-PSP y sin las
-  partes ligadas a direcciones de PES 6.
+- Gráficos: `runtime/common/ge.c` y `ge_vk.c`, tomados de PES6-RECOMP-PSP y sin las partes
+  ligadas a PES 6 (mods, P6M, rec, overlays y swap retirados).
 - Mutex y LwMutex: solo caminos de éxito; un error sin verificar detiene el programa. La contención
   entre hilos no está probada y al liberar se despiertan todos (no respeta orden FIFO).
 

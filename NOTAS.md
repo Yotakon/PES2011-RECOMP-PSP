@@ -1,1 +1,1 @@
-- Gráficos: nueva opción "Gráficos en hilo aparte" (No por defecto); antes iba siempre activado.
+- Gráficos: base del motor limpia de restos de PES 6 (mods, P6M, overlays, grabación y swap); pendiente de probar en el juego.

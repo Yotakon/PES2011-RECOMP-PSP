@@ -17,17 +17,12 @@
  * logic ops, dithering, colour test.
  */
 #include "ge.h"
-#include "inner.h"
-#include "png.h"
-#include "p6mbody.h"
 
 #include <psprecomp/hle.h>
-#include "eye_uv.h"
 #include <psprecomp/mem.h>
 #include <psprecomp/cpu.h>
 #include <psprecomp/dispatch.h>
 
-#include <dirent.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -89,7 +84,6 @@ static struct {
 
 static pes6_ge_stats g_stats;
 static uint32_t g_clut_gen;      /* bumped when a CLUT load changes the palette */
-static atomic_int g_rec_on;      /* captura de un fotograma (ge_rec.c): 0 libre, 1 pedida, 2 grabando */
 static uint32_t g_tex_epoch;     /* bumped when texels may have changed under the GE (texture_setup) */
 static uint64_t g_tex_memo_hits, g_tex_memo_miss;
 static uint64_t g_ophist[256];   /* commands executed, by opcode */
@@ -161,11 +155,6 @@ typedef struct {
     int w, h, bufw, fmt, swizzled;
     int clamp_u, clamp_v;
     int clut_fmt, clut_shift, clut_mask, clut_start;
-    const uint32_t *repl;        /* replacement texels from mods/ (w x h), or NULL */
-    const uint32_t *hd;          /* the replacement at its own, larger size (hd_w x hd_h): GPU only */
-    int hd_w, hd_h;
-    uint64_t name;               /* its texrepl name, when texture replacement is on (else 0) */
-    uint32_t addr;               /* where its texels are (guest address) */
     int hashed;                  /* sample and clut_hash below are set (tex_hash, once per draw) */
     uint32_t sample, clut_hash;  /* content sample of the texels; palette and its use (0: none) */
 } texture;
@@ -217,7 +206,6 @@ static inline uint32_t tex_fetch(const texture *t, int x, int y) {
     else x &= t->w - 1;
     if (t->clamp_v) { if (y < 0) y = 0; else if (y >= t->h) y = t->h - 1; }
     else y &= t->h - 1;
-    if (t->repl) return t->repl[y * t->w + x];
 
     switch (t->fmt) {
     case 0: case 1: case 2: {
@@ -253,173 +241,9 @@ static inline uint32_t tex_fetch(const texture *t, int x, int y) {
     }
 }
 
-/* ---- 3b. texture replacement (mods) --------------------------------------
- * A texture is named by a 64-bit FNV-1a hash of its decoded texels (RGBA,
- * palette applied) and its size: the same image gets the same name whatever its
- * format, swizzling or address, and the same texels under another palette get
- * another. mods/<mod>/textures/<16 hex digits>.pam (RGBA PAM) replaces it; the
- * image is resampled to the texture's size. PES6_TEX_DUMP=dir writes every new
- * texture as <name>.pam, which is how the names are found (docs/16 §7).
- * PES6_MOD picks which mod directory applies (the game version, docs/17).
- *
- * Hashing decodes the whole texture, so the result is cached per (address,
- * shape, palette, content sample) -- the same check the GPU path's cache uses
- * -- and nothing runs at all without a mod or a dump directory. */
-/* ge_rec.c: mientras se graba (g_rec_on 2) o se reproduce (3), lo que viene de fuera de la memoria
- * de la PSP pasa por estas. */
-static void rec_texture(texture *t, int ok);
-static void rec_overlay_tex(const uint32_t *px, int w, int h, const pes6_ge_tpt *pts, int count);
-static const pes6_ge_mesh *hook_mesh(uint32_t a, int w, int h);
-static int hook_body(const uint32_t *cmd, int ncmd, uint32_t v, uint32_t t, int n, const pes6_ge_mesh **mesh);
-static int hook_ball(pes6_ge_ball_fn fn, uint32_t v, uint32_t c, const pes6_ge_mesh **mesh);
-static const pes6_ge_mesh *hook_scene(const float camera[12], int *count);
-static int hook_overlay(const float view[12], pes6_ge_pt *out, int max);
-
-typedef struct { uint64_t name; char path[480]; uint32_t *px; int w, h, common; uint32_t *hd; int hd_w, hd_h; } tr_file;
-typedef struct {
-    uint32_t addr, clut, sample, shape;
-    const uint32_t *repl, *hd;
-    int hd_w, hd_h;
-    uint64_t name;
-    int used;
-} tr_slot;
-
-#define TR_SLOTS 4096
-static struct {
-    int on, inited;
-    const char *dump;
-    FILE *uv;                    /* PES6_GE_UVDUMP=file,name: where texture `uv_name` lands */
-    uint64_t uv_name;
-    int uv_all;                  /* ...,all: the texture of every primitive instead */
-    int uv_w, uv_h;              /* ...,WxH: every texture of that size, its name and vblank first */
-    uint64_t uv_from;            /* PES6_GE_UVDUMP_FROM=vblank: per-vertex lines from then on */
-    tr_file *files;
-    int nfiles;
-    tr_slot slot[TR_SLOTS];
-    FILE *dl;                    /* PES6_GE_DLLOG=file: where in the display lists each texture is drawn */
-} g_tr;
-
-/* The display list running now: the command's address and the CALLs that led to it. */
-#define CALL_DEPTH 32
-static uint32_t g_dl_pc;
-static const uint32_t (*g_dl_stack)[2];
-static const int *g_dl_sp;
-
-static int tr_cmp(const void *a, const void *b) {
-    const uint64_t x = ((const tr_file *)a)->name, y = ((const tr_file *)b)->name;
-    return x < y ? -1 : x > y;
-}
-
-/* ... and among equal names, the version's before mods/common's. */
-static int tr_cmp_version_first(const void *a, const void *b) {
-    const int c = tr_cmp(a, b);
-    return c ? c : ((const tr_file *)a)->common - ((const tr_file *)b)->common;
-}
-
-#define TR_COMMON "common"           /* mods/common/: loaded with every mod version (not the original) */
-
-static void tr_scan(const char *mods, const char *only) {
-    DIR *top = opendir(mods);
-    if (!top) return;
-    struct dirent *m;
-    while ((m = readdir(top))) {
-        const int common = !strcmp(m->d_name, TR_COMMON);
-        if (m->d_name[0] == '.' || (only && strcmp(m->d_name, only) && !(common && *only))) continue;
-        char dir[400];
-        snprintf(dir, sizeof dir, "%s/%s/textures", mods, m->d_name);
-        DIR *d = opendir(dir);
-        if (!d) continue;
-        struct dirent *f;
-        while ((f = readdir(d))) {
-            char *end;
-            const uint64_t name = strtoull(f->d_name, &end, 16);
-            if (end != f->d_name + 16 || strcmp(end, ".pam")) continue;
-            tr_file *n = realloc(g_tr.files, sizeof *n * (size_t)(g_tr.nfiles + 1));
-            if (!n) break;
-            g_tr.files = n;
-            memset(&n[g_tr.nfiles], 0, sizeof *n);
-            n[g_tr.nfiles].name = name;
-            n[g_tr.nfiles].common = common;
-            snprintf(n[g_tr.nfiles].path, sizeof n->path, "%s/%s", dir, f->d_name);
-            g_tr.nfiles++;
-        }
-        closedir(d);
-    }
-    closedir(top);
-    qsort(g_tr.files, (size_t)g_tr.nfiles, sizeof *g_tr.files, tr_cmp_version_first);
-    int k = 0;                                   /* one file per name: the version's */
-    for (int i = 0; i < g_tr.nfiles; i++)
-        if (!k || g_tr.files[i].name != g_tr.files[k - 1].name) g_tr.files[k++] = g_tr.files[i];
-    g_tr.nfiles = k;
-}
-
-/* RGBA PAM (P7, DEPTH 4, MAXVAL 255) -> 0xAABBGGRR texels. */
-static uint32_t *tr_read_pam(const char *path, int *w, int *h) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    char line[128];
-    int depth = 0, maxval = 0;
-    *w = *h = 0;
-    if (!fgets(line, sizeof line, f) || strncmp(line, "P7", 2)) { fclose(f); return NULL; }
-    while (fgets(line, sizeof line, f) && strncmp(line, "ENDHDR", 6)) {
-        sscanf(line, "WIDTH %d", w); sscanf(line, "HEIGHT %d", h);
-        sscanf(line, "DEPTH %d", &depth); sscanf(line, "MAXVAL %d", &maxval);
-    }
-    uint32_t *px = NULL;
-    if (depth == 4 && maxval == 255 && *w > 0 && *h > 0 && *w <= 2048 && *h <= 2048 &&
-        (px = malloc((size_t)*w * (size_t)*h * 4)) &&
-        fread(px, 4, (size_t)*w * (size_t)*h, f) != (size_t)*w * (size_t)*h) {
-        free(px);
-        px = NULL;
-    }
-    fclose(f);
-    return px;
-}
-
-/* A replacement larger than the texture it replaces is kept at its own size too (*hd): the GPU
- * rasterizer draws it as it is (a sharper picture, docs/31); the software one samples px. */
-static const uint32_t *tr_lookup(uint64_t name, int w, int h, const tr_file **hd) {
-    tr_file key = { .name = name };
-    tr_file *e = bsearch(&key, g_tr.files, (size_t)g_tr.nfiles, sizeof key, tr_cmp);
-    *hd = NULL;
-    if (!e) return NULL;
-    if (!e->px || e->w != w || e->h != h) {
-        int sw, sh;
-        uint32_t *src = tr_read_pam(e->path, &sw, &sh);
-        if (!src) { fprintf(stderr, "[ge] cannot read %s\n", e->path); return NULL; }
-        uint32_t *px = malloc((size_t)w * (size_t)h * 4);
-        if (!px) { free(src); return NULL; }
-        for (int y = 0; y < h; y++)               /* nearest-neighbour resample */
-            for (int x = 0; x < w; x++) px[y * w + x] = src[(y * sh / h) * sw + x * sw / w];
-        free(e->px);
-        free(e->hd);
-        e->hd = NULL;
-        if (sw > w || sh > h) { e->hd = src; e->hd_w = sw; e->hd_h = sh; }
-        else free(src);
-        e->px = px; e->w = w; e->h = h;
-    }
-    if (e->hd) *hd = e;
-    return e->px;
-}
-
-static void tr_dump(uint64_t name, const uint32_t *px, int w, int h) {
-    char path[600];
-    snprintf(path, sizeof path, "%s/%016llx.pam", g_tr.dump, (unsigned long long)name);
-    FILE *f = fopen(path, "rb");
-    if (f) { fclose(f); return; }
-    if (!(f = fopen(path, "wb"))) return;
-    fprintf(f, "P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", w, h);
-    fwrite(px, 4, (size_t)w * (size_t)h, f);
-    fclose(f);
-    char png[600];
-    snprintf(png, sizeof png, "%s/%016llx.png", g_tr.dump, (unsigned long long)name);
-    pes6_png_save(png, px, w, h);        /* la misma textura ya decodificada, en PNG (docs/49) */
-}
-
-/* What identifies a bound texture's content, for the replacement lookup and the GPU path's texture
- * cache alike: 48 evenly spaced 8-byte samples of its texels, and its palette. Worked out once
- * per draw (both used to do it, and to hash the 1 KB palette byte by byte on each of its ~8 000
- * changes a second: 10 % of the game thread, docs/32). The palette's hash follows its generation. */
+/* What identifies a bound texture's content, for the GPU path's texture cache: 48 evenly spaced
+ * 8-byte samples of its texels, and its palette. Worked out once per draw. The palette's hash
+ * follows g_clut_gen. */
 static void tex_hash(texture *t) {
     static const int BITS[8] = { 16, 16, 16, 32, 4, 8, 16, 32 };
     static uint32_t clut_gen = 0xFFFFFFFFu, clut_hash;
@@ -444,9 +268,8 @@ static void tex_hash(texture *t) {
             acc = (acc ^ v) * 1099511628211ull;
         }
     /* The game's glyph caches (128x128, 4-bit, menu text) gain a character in place, a few hundred
-     * bytes the samples rarely hit (PES6_TEX_MISSCHECK found two before kick-off): the GPU path
-     * would keep the cell's old texels. Small 4-bit textures are hashed whole, once per vblank and
-     * address (~15 a vblank in a match, ~100 KB). */
+     * bytes the samples rarely hit: small 4-bit textures are hashed whole, once per vblank and
+     * address. */
     if (t->fmt == 4 && bytes <= 16384) {
         static struct { const uint8_t *data; uint64_t vblank; uint64_t hash; } memo[1024];
         const uint64_t vb = psp_display_vblanks();
@@ -459,246 +282,18 @@ static void tex_hash(texture *t) {
         acc ^= memo[k].hash * 31u;
     }
     t->sample = (uint32_t)(acc ^ (acc >> 32));
-    /* PES6_TEX_MISSCHECK=1: report a texture whose content changed while its identity did not.
-     * Checked on its first draw of each vblank (cheap enough for the phone); the first 4 misses of
-     * each address are logged, with the size in memory (bufw) that decides the hashing. */
-    static int misscheck = -1;
-    if (misscheck < 0) misscheck = getenv("PES6_TEX_MISSCHECK") != NULL;
-    if (misscheck && bytes >= 8 && bytes <= 512 * 1024) {
-        static struct { const uint8_t *data; uint64_t vblank; uint32_t sample; uint64_t hash; int told; } seen[4096];
-        const uint64_t vb = psp_display_vblanks();
-        const size_t k = ((uintptr_t)t->data >> 4) & 4095;
-        if (seen[k].data != t->data || seen[k].vblank != vb) {
-            uint64_t f = 1469598103934665603ull, v;
-            for (size_t i = 0; i + 8 <= bytes; i += 8) { memcpy(&v, t->data + i, 8); f = (f ^ v) * 1099511628211ull; }
-            if (seen[k].data == t->data && seen[k].sample == t->sample && seen[k].hash != f && seen[k].told < 4) {
-                seen[k].told++;
-                fprintf(stderr, "[texmiss] vblank %llu %dx%d bufw %d fmt %d swz %d (%zu bytes) at %08X: content changed, identity did not\n",
-                        (unsigned long long)vb, t->w, t->h, t->bufw, t->fmt, t->swizzled, bytes,
-                        (unsigned)((S.cmd[C_TEXBUFW0] & 0xFF0000u) << 8 | S.cmd[C_TEXADDR0]));
-            }
-            if (seen[k].data != t->data) seen[k].told = 0;
-            seen[k].data = t->data; seen[k].vblank = vb; seen[k].sample = t->sample; seen[k].hash = f;
-        }
-    }
 }
 
-static void texrepl_apply(texture *t, uint32_t addr) {
-    tex_hash(t);
-    const uint32_t ch = t->clut_hash, sample = t->sample;
-    const uint32_t shape = (uint32_t)(t->w | t->h << 11 | t->fmt << 22 | t->swizzled << 26) ^ (uint32_t)t->bufw << 27;
-    uint32_t hsh = (addr * 2654435761u) ^ (ch * 40503u) ^ sample ^ shape;
-    hsh ^= hsh >> 15;
-    tr_slot *victim = NULL;
-    for (int p = 0; p < 8; p++) {
-        tr_slot *e = &g_tr.slot[(hsh + (uint32_t)p) % TR_SLOTS];
-        if (e->used && e->addr == addr && e->clut == ch && e->sample == sample && e->shape == shape) {
-            t->repl = e->repl;
-            t->hd = e->hd; t->hd_w = e->hd_w; t->hd_h = e->hd_h;
-            t->name = e->name;
-            return;
-        }
-        if (!victim || !e->used) victim = e;
-    }
-
-    static uint32_t px[1024 * 1024];
-    uint64_t name = 1469598103934665603ull;
-    for (int y = 0; y < t->h; y++)
-        for (int x = 0; x < t->w; x++) {
-            const uint32_t c = px[y * t->w + x] = tex_fetch(t, x, y);
-            for (int k = 0; k < 4; k++) name = (name ^ ((c >> (8 * k)) & 0xFF)) * 1099511628211ull;
-        }
-    name = (name ^ (uint64_t)(t->w << 16 | t->h)) * 1099511628211ull;
-    if (g_tr.dump) tr_dump(name, px, t->w, t->h);
-    victim->used = 1;
-    victim->addr = addr; victim->clut = ch; victim->sample = sample; victim->shape = shape;
-    const tr_file *hd = NULL;
-    victim->repl = g_tr.nfiles ? tr_lookup(name, t->w, t->h, &hd) : NULL;
-    victim->hd = hd ? hd->hd : NULL;
-    victim->hd_w = hd ? hd->hd_w : 0; victim->hd_h = hd ? hd->hd_h : 0;
-    victim->name = t->name = name;
-    t->repl = victim->repl;
-    t->hd = victim->hd; t->hd_w = victim->hd_w; t->hd_h = victim->hd_h;
-}
-
-/* pes6_ge_set_tex_swap: the texture being bound, for base(). Several subscribers (faces, kits):
- * the first one that returns texels wins. */
-#define MAX_SWAPS 6
-static pes6_ge_tex_swap_fn g_swap[MAX_SWAPS];
-static int g_nswap;
-static struct { const uint32_t *px; int w, h; } g_swap_hd;   /* what the last swap offered as HD */
-static const texture *g_swap_tex;
-
-static const uint32_t *swap_base(void) {
-    static uint32_t px[1024 * 1024];
-    const texture *t = g_swap_tex;
-    if (t->repl) return t->repl;
-    for (int y = 0; y < t->h; y++)
-        for (int x = 0; x < t->w; x++) px[y * t->w + x] = tex_fetch(t, x, y);
-    return px;
-}
-
-uint32_t *pes6_ge_mip_chain(const uint32_t *px, int w, int h, int max, pes6_mips *m) {
-    if (!px || w <= 0 || h <= 0) return NULL;
-    if (max > 16) max = 16;
-    int n = 1;
-    size_t total = (size_t)w * h;
-    m->w[0] = w;
-    m->h[0] = h;
-    m->off[0] = 0;
-    while (n < max && (m->w[n - 1] > 1 || m->h[n - 1] > 1)) {
-        const int lw = m->w[n - 1] > 1 ? m->w[n - 1] / 2 : 1, lh = m->h[n - 1] > 1 ? m->h[n - 1] / 2 : 1;
-        m->w[n] = lw;
-        m->h[n] = lh;
-        m->off[n] = total;
-        total += (size_t)lw * lh;
-        n++;
-    }
-    uint32_t *buf = malloc(total * 4);
-    if (!buf) return NULL;
-    memcpy(buf, px, (size_t)w * h * 4);
-    for (int i = 1; i < n; i++) {
-        const uint32_t *up = buf + m->off[i - 1];
-        uint32_t *out = buf + m->off[i];
-        const int pw = m->w[i - 1], ph = m->h[i - 1];
-        for (int y = 0; y < m->h[i]; y++)
-            for (int x = 0; x < m->w[i]; x++) {
-                const uint32_t a = up[(size_t)(2 * y) * pw + 2 * x];
-                const uint32_t b = up[(size_t)(2 * y) * pw + (2 * x + 1 < pw ? 2 * x + 1 : 2 * x)];
-                const uint32_t c = up[(size_t)(2 * y + 1 < ph ? 2 * y + 1 : 2 * y) * pw + 2 * x];
-                const uint32_t d = up[(size_t)(2 * y + 1 < ph ? 2 * y + 1 : 2 * y) * pw + (2 * x + 1 < pw ? 2 * x + 1 : 2 * x)];
-                uint32_t r = ((a & 0xFF) + (b & 0xFF) + (c & 0xFF) + (d & 0xFF)) / 4;
-                uint32_t g = (((a >> 8) & 0xFF) + ((b >> 8) & 0xFF) + ((c >> 8) & 0xFF) + ((d >> 8) & 0xFF)) / 4;
-                uint32_t bl = (((a >> 16) & 0xFF) + ((b >> 16) & 0xFF) + ((c >> 16) & 0xFF) + ((d >> 16) & 0xFF)) / 4;
-                uint32_t al = ((a >> 24) + (b >> 24) + (c >> 24) + (d >> 24)) / 4;
-                out[(size_t)y * m->w[i] + x] = r | g << 8 | bl << 16 | al << 24;
-            }
-    }
-    m->n = n;
-    m->buf = buf;
-    return buf;
-}
-
-void pes6_ge_swap_hd(const uint32_t *px, int w, int h) {
-    g_swap_hd.px = px;
-    g_swap_hd.w = w;
-    g_swap_hd.h = h;
-}
-
-int pes6_ge_tex_format(void) {
-    return g_swap_tex ? g_swap_tex->fmt : -1;
-}
-
-uint32_t pes6_ge_tex_clut(int index) {
-    if (!g_swap_tex || !g_swap_tex->clut_mask) return 0;
-    return clut_lookup(g_swap_tex, (uint32_t)index & 0xFF);
-}
-
-float pes6_ge_model_scale(void) {
-    const float *W = S.world, *V = S.view, *P = S.proj;
-    const float vx = W[9] * V[0] + W[10] * V[3] + W[11] * V[6] + V[9];
-    const float vy = W[9] * V[1] + W[10] * V[4] + W[11] * V[7] + V[10];
-    const float vz = W[9] * V[2] + W[10] * V[5] + W[11] * V[8] + V[11];
-    const float cw = vx * P[3] + vy * P[7] + vz * P[11] + P[15];
-    return cw > 1e-6f ? P[5] * 136.0f / cw : 1e9f;
-}
-
-void pes6_ge_set_tex_swap(pes6_ge_tex_swap_fn fn) {
-    g_nswap = 0;
-    g_swap[g_nswap++] = fn;
-    g_tr.on = g_tr.on || fn;
-}
-
-void pes6_ge_add_tex_swap(pes6_ge_tex_swap_fn fn) {
-    if (!fn) return;
-    for (int i = 0; i < g_nswap; i++)                 /* already there (a second init) */
-        if (g_swap[i] == fn) return;
-    if (g_nswap == MAX_SWAPS) return;
-    g_swap[g_nswap++] = fn;
-    g_tr.on = 1;
-}
-
-/* Run on the first texture, not at GE init: the host may pick the game version
- * (and with it PES6_MOD) after starting the GE -- its launcher draws with it.
- * PES6_MOD=<name> loads only mods/<name>; set but empty (the original game), none; unset, all.
- * mods/common/ comes with every mod (a version's own file wins over its copy there). */
-static void texrepl_init(void) {
-    g_tr.inited = 1;
-    const char *mods = getenv("PES6_MODS"), *only = getenv("PES6_MOD");
-    tr_scan(mods && *mods ? mods : "mods", only);
-    g_tr.dump = getenv("PES6_TEX_DUMP");
-    if (g_tr.dump && !*g_tr.dump) g_tr.dump = NULL;
-    /* PES6_GE_UVDUMP=file,<16 hex>: every vertex drawn with that texture, as
-     * "u v x y z" (texels; model-space position, after skinning) -- which part of
-     * a model each area of its texture covers (docs/28 §3); with "all" instead
-     * of a name, one line per (texture, vertex buffer, vertex type), the first
-     * time it is drawn: name, vblank, primitive, size, vertices, vertex type,
-     * vertex address (which mesh it dresses); and every 30 vblanks, for skinned
-     * textures of kit size, "P name vblank x y z" (the first bone's place in view
-     * space: which side of the pitch a kit plays on); with WxH (e.g. 32x64, the faces), the
-     * vertices of every texture of that size, each line starting with its name and vblank */
-    const char *uv = getenv("PES6_GE_UVDUMP");
-    const char *comma = uv ? strchr(uv, ',') : NULL;
-    if (comma) {
-        char path[400];
-        snprintf(path, sizeof path, "%.*s", (int)(comma - uv), uv);
-        g_tr.uv_name = strtoull(comma + 1, NULL, 16);
-        g_tr.uv_all = !strcmp(comma + 1, "all");
-        if (sscanf(comma + 1, "%dx%d", &g_tr.uv_w, &g_tr.uv_h) == 2) g_tr.uv_name = 0;
-        else g_tr.uv_w = g_tr.uv_h = 0;
-        const char *from = getenv("PES6_GE_UVDUMP_FROM");
-        g_tr.uv_from = from ? strtoull(from, NULL, 10) : 0;
-        g_tr.uv = fopen(path, "w");
-    }
-    /* PES6_GE_DLLOG=file: for each (texture, vertex buffer, vertex type), the first time,
-     * "name WxH texels pc call..." -- where the texels are, the PRIM's address and the return addresses of the CALLs that
-     * reached it (which display list, and which model inside it, draws a texture) */
-    const char *dl = getenv("PES6_GE_DLLOG");
-    if (dl && *dl && (g_tr.dl = fopen(dl, "w"))) setvbuf(g_tr.dl, NULL, _IOLBF, 0);
-    g_tr.on = g_tr.nfiles > 0 || g_tr.dump || g_tr.uv || g_tr.dl || g_nswap > 0;
-    if (g_tr.nfiles) fprintf(stderr, "[ge] %d replacement texture(s) from %s\n", g_tr.nfiles,
-                             mods && *mods ? mods : "mods");
-}
-
-/* Resolve the level-0 texture from the registers. Returns 0 if texturing is
- * off or the texture cannot be read (then the primitive is drawn untextured,
- * which shows its shape and vertex colour instead of nothing). */
 static int texture_setup_slow(texture *t, uint32_t addr);
-static void texture_swap(texture *t, uint32_t addr) {
-    if (!t->data || !g_nswap || !t->name) return;
-    g_swap_tex = t;
-    g_swap_hd.px = NULL;
-    for (int i = 0; i < g_nswap; i++) {
-        const uint32_t *r = g_swap[i](t->name, t->w, t->h, addr, swap_base);
-        if (r) {
-            t->repl = r;
-            t->hd = NULL;
-            if (g_swap_hd.px && g_swap_hd.w > t->w && g_swap_hd.h >= t->h) {
-                t->hd = g_swap_hd.px;
-                t->hd_w = g_swap_hd.w;
-                t->hd_h = g_swap_hd.h;
-            }
-            return;
-        }
-    }
-}
 
-static int texture_setup_live(texture *t);
 static int texture_setup(texture *t) {
-    const int ok = texture_setup_live(t);
-    if (atomic_load_explicit(&g_rec_on, memory_order_relaxed) >= 2) rec_texture(t, ok);
-    return ok;
-}
-
-static int texture_setup_live(texture *t) {
     if (!(S.cmd[C_TEXENABLE] & 1)) return 0;
     uint32_t addr = ((S.cmd[C_TEXBUFW0] & 0xFF0000u) << 8) | S.cmd[C_TEXADDR0];
     if (addr < 0x04000000u) addr = vram_addr(addr);
     /* Most PRIMs draw with the texture of the one before. Resolving it again (48 scattered reads of
-     * its texels, the replacement lookup) was ~15 % of the GE thread (docs/32 §13). Reused while the
-     * registers, the palette and g_tex_epoch (new list, block transfer) are the same; textures in
-     * VRAM (render targets) are always resolved again. The face swap depends on who is drawn: it
-     * still runs every time. */
+     * its texels) was ~15 % of the GE thread. Reused while the registers, the palette and
+     * g_tex_epoch (new list, block transfer) are the same; textures in VRAM (render targets) are
+     * always resolved again. */
     static struct { uint32_t k[9]; texture t; int ok, valid; } memo;
     const uint32_t key[9] = { S.cmd[C_TEXADDR0], S.cmd[C_TEXBUFW0], S.cmd[C_TEXSIZE0], S.cmd[C_TEXFORMAT],
                               S.cmd[C_TEXMODE], S.cmd[C_TEXWRAP], S.cmd[C_CLUTFORMAT], g_clut_gen, g_tex_epoch };
@@ -709,7 +304,6 @@ static int texture_setup_live(texture *t) {
         g_tex_memo_hits++;
         if (!memo.ok) return 0;
         *t = memo.t;
-        texture_swap(t, addr);
         return t->data != NULL;
     }
     g_tex_memo_miss++;
@@ -721,11 +315,14 @@ static int texture_setup_live(texture *t) {
         if (ok) { tex_hash(t); memo.t = *t; }
         memo.valid = 1;
     }
-    texture_swap(t, addr);
     return ok;
 }
 
+/* Resolve the level-0 texture from the registers. Returns 0 if texturing is
+ * off or the texture cannot be read (then the primitive is drawn untextured,
+ * which shows its shape and vertex colour instead of nothing). */
 static int texture_setup_slow(texture *t, uint32_t addr) {
+    memset(t, 0, sizeof *t);
     t->bufw = (int)(S.cmd[C_TEXBUFW0] & 0xFFFF);
     t->w = 1 << (S.cmd[C_TEXSIZE0] & 0xF);
     t->h = 1 << ((S.cmd[C_TEXSIZE0] >> 8) & 0xF);
@@ -747,26 +344,18 @@ static int texture_setup_slow(texture *t, uint32_t addr) {
         if (t->bufw < 4) t->bufw = 4;
         t->data = (const uint8_t *)psp_mem_ptr(addr, (uint32_t)(t->bufw >> 2) * (uint32_t)((t->h + 3) >> 2) * 8);
         t->swizzled = 0;
-        t->repl = NULL; t->hd = NULL; t->hashed = 0; t->name = 0; t->addr = addr;
         return t->data != NULL;
     }
     if (t->fmt > 7) return 0;
     /* A swizzled texture is at least one 16-byte block wide: a 16x16 4-bit one (the replay
      * banner's single digits) has 16-byte rows although its bufw says 8. With the 8, its rows
-     * 8-15 were read from rows 0-7: two squashed copies of the digit's top half (docs/13). */
+     * 8-15 were read from rows 0-7: two squashed copies of the digit's top half. */
     if (t->swizzled && t->bufw * bytes_per_texel_x2[t->fmt] < 32) t->bufw = 32 / bytes_per_texel_x2[t->fmt];
     uint32_t rowbytes = (uint32_t)t->bufw * (uint32_t)bytes_per_texel_x2[t->fmt] / 2;
     uint32_t rows = (uint32_t)(t->swizzled ? (t->h + 7) & ~7 : t->h);
     uint32_t need = rowbytes * rows;
     if (t->swizzled) need = (need + 127) & ~127u;
     t->data = (const uint8_t *)psp_mem_ptr(addr, need ? need : 4);
-    t->repl = NULL;
-    t->hd = NULL;
-    t->hashed = 0;
-    t->name = 0;
-    t->addr = addr;
-    if (!g_tr.inited) texrepl_init();
-    if (t->data && g_tr.on) texrepl_apply(t, addr);
     return t->data != NULL;
 }
 
@@ -1005,11 +594,10 @@ static inline uint32_t shade(const draw_ctx *c, uint32_t vc, float u, float v, f
     return RGBA(r, g, b, a);
 }
 
-/* The smaller levels of the texture, when the minification filter uses them. A replaced texture
- * has only the one it was given. */
+/* The smaller levels of the texture, when the minification filter uses them. */
 GE_STAGE static void mip_setup(draw_ctx *c) {
     c->nmip = 0;
-    if (!c->textured || c->clear || !(S.cmd[C_TEXFILTER] & 4) || c->tex.repl || c->tex.hd) return;
+    if (!c->textured || c->clear || !(S.cmd[C_TEXFILTER] & 4)) return;
     const int max = (int)((S.cmd[C_TEXMODE] >> 16) & 7);
     c->mip_linear = (int)((S.cmd[C_TEXFILTER] >> 1) & 1);
     c->lod_mode = (int)(S.cmd[C_TEXLEVEL] & 3);
@@ -1362,10 +950,6 @@ static inline float rdf(const uint8_t *p) { float f; memcpy(&f, p, 4); return f;
 static inline int   rds16(const uint8_t *p) { int16_t v; memcpy(&v, p, 2); return v; }
 static inline int   rdu16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 
-static void eye_ref_measure(const vformat *f, uint32_t vaddr, const uint8_t *ip, uint32_t count,
-                            float su, float ou, float sv, float ov);
-static const float *eye_ref_get(int lado);
-
 /* What every vertex of one primitive shares (draw_prim works it out once, docs/32). */
 typedef struct {
     float su, ou, sv, ov;        /* texture scale and offset (TEXSCALE/TEXOFFSET) */
@@ -1411,8 +995,8 @@ GE_STAGE static void vshared_lights(vshared *sh) {
 }
 
 /* The GE's vertex lighting: emissive + ambient + the diffuse term of each light, with directional
- * and point lights. Specular and spot lights are left out: PES 6's match uses neither. (px, py, pz)
- * and (nx, ny, nz) are in model space after skinning; the lights are in world space. */
+ * and point lights. Specular and spot lights are left out. (px, py, pz) and (nx, ny, nz) are in
+ * model space after skinning; the lights are in world space. */
 GE_STAGE static uint32_t light_vertex(const vshared *sh, float px, float py, float pz,
                                       float nx, float ny, float nz, uint32_t vcol, int has_col) {
     const float *W = S.world;
@@ -2037,15 +1621,6 @@ void pes6_ge_thread_stats(uint64_t *cpu_ns, uint64_t *wait_ns) {
     *wait_ns = atomic_load_explicit(&T.wait_ns, memory_order_relaxed);
 }
 
-/* P6M: estadisticas por ventana de log para la ruta de lotes fijos en GPU (Vulkan). */
-static int g_p6m_scene_active;
-static struct {
-    uint64_t scenes, meshes, tris;
-    uint64_t fixed_hits, fixed_new;
-    uint64_t fallback_flag, fallback_xf, fallback_mem, fallback_other;
-    uint64_t cpu_ns;
-} g_p6m;
-
 #ifdef PES6_HAVE_GL
 #ifdef PES6_USE_VK
 #include "ge_vk.c"          /* the same, on Vulkan (docs/43-vulkan.md) */
@@ -2054,893 +1629,9 @@ static struct {
 #endif
 #endif
 
-static uint32_t g_fixed_hits, g_fixed_new;   /* mallas fijas, para el log de los cuerpos */
-
-/* ---- a mesh from the mods in place of the game's (docs/48, docs/49) ------------------------- */
-static pes6_ge_mesh_fn g_mesh;
-static int g_mesh_skip;                 /* la malla entera ya sustituyo a la cabeza del juego... */
-static uint32_t g_mesh_tex;             /* ...y solo se oculta lo que use su textura de cara */
-static float g_hide2d[2][4];             /* screen rectangles (480x272) whose 2D primitives are not drawn */
-static int g_hide2d_n;
-void pes6_ge_hide_2d(const float (*r)[4], int n) {
-    if (n > 2) n = 2;
-    for (int i = 0; i < n; i++) memcpy(g_hide2d[i], r[i], sizeof g_hide2d[i]);
-    __atomic_store_n(&g_hide2d_n, n, __ATOMIC_RELEASE);
-}
-static int g_mesh_skinned;              /* la primitiva actual lleva huesos (cuerpo animado) */
-static uint32_t g_mesh_node;            /* ...but only this node (the head): eyes, ears and brows of the
-                                         * game keep being drawn (they are animated and textured) */
-static int g_mesh_skipped;
-static float g_morph_w[15];             /* gestos de la cara que se dibuja (pes6_ge_morph_weight) */
-static float g_eye_uv[4] = {1.0f, 1.0f, 0.0f, 0.0f}; /* matriz UV de ojos del juego: su, sv, ou, ov */
-static void set_eye_uv_job(uint64_t a, uint64_t b) {
-    const uint32_t w[4] = { (uint32_t)a, (uint32_t)(a >> 32), (uint32_t)b, (uint32_t)(b >> 32) };
-    memcpy(g_eye_uv, w, sizeof w);
-}
-void pes6_ge_face_eye_uv(float su, float sv, float ou, float ov) {
-    uint32_t w[4];
-    memcpy(&w[0], &su, 4); memcpy(&w[1], &sv, 4); memcpy(&w[2], &ou, 4); memcpy(&w[3], &ov, 4);
-    pes6_ge_post(set_eye_uv_job, (uint64_t)w[0] | (uint64_t)w[1] << 32, (uint64_t)w[2] | (uint64_t)w[3] << 32);
-}
-void pes6_ge_face_eye_uv_get(float out[4]) { memcpy(out, g_eye_uv, 4 * sizeof(float)); }
-static int g_morph_on = 1;              /* PES6_MORPH=0 */
-static int g_mesh_env = -1;
-static struct { uint32_t lo, hi, slot; } g_face[5];   /* trozos de la cabeza que se dibuja */
-static int g_nface;
-static unsigned g_face_done;                          /* ranuras ya sustituidas */
-static uint32_t g_hide_lo, g_hide_hi;                 /* el pelo del juego del modelo en curso */
-static float g_mesh_scale = 1.0f / 32768.0f;
-static float g_mesh_off[3];
-static int g_mesh_swap;
-static float g_mesh_rot[3];
-
-static pes6_ge_body_fn g_body;
-void pes6_ge_set_body(pes6_ge_body_fn fn) { g_body = fn; }
-uint32_t pes6_ge_target(void) { return ((S.cmd[C_FBW] & 0xFF0000u) << 8) | S.cmd[C_FBP]; }
-void pes6_ge_set_mesh(pes6_ge_mesh_fn fn) { g_mesh = fn; }
-static pes6_ge_ball_fn g_ball;
-void pes6_ge_set_ball(pes6_ge_ball_fn fn) { __atomic_store_n(&g_ball, fn, __ATOMIC_RELEASE); }
-pes6_ge_mesh_fn pes6_ge_mesh_current(void) { return g_mesh; }
-uint32_t pes6_ge_node(void) { return g_mesh_node; }
-int pes6_ge_skinned(void) { return g_mesh_skinned; }
-int pes6_ge_bones(const float **m) { *m = S.bone; return S.bone_n; }
-static uint32_t g_node;                     /* node of the model being drawn (PES6_BONE_LOG) */
-static void set_node_job(uint64_t node, uint64_t unused) { (void)unused; g_node = (uint32_t)node; }
-void pes6_ge_set_node(uint32_t node) { pes6_ge_post(set_node_job, node, 0); }
-void pes6_ge_mesh_model_start(void) {
-    g_mesh_skip = 0; g_mesh_tex = 0; g_mesh_skipped = 0;
-    g_nface = 0; g_face_done = 0;
-    g_hide_lo = g_hide_hi = 0;
-    memset(g_morph_w, 0, sizeof g_morph_w);
-    g_eye_uv[0] = g_eye_uv[1] = 1.0f; g_eye_uv[2] = g_eye_uv[3] = 0.0f;
-}
-void pes6_ge_hide(uint64_t lo, uint64_t hi) { g_hide_lo = (uint32_t)lo; g_hide_hi = (uint32_t)hi; }
-void pes6_ge_face_part(uint64_t range, uint64_t slot) {
-    if (slot >> 8) { g_nface = 0; g_face_done = 0; }       /* primer trozo de una cabeza */
-    if (g_nface >= 5) return;
-    g_face[g_nface].lo = (uint32_t)range; g_face[g_nface].hi = (uint32_t)(range >> 32);
-    g_face[g_nface++].slot = (uint32_t)slot & 7;
-}
-/* Densidad UV del ojo que carga el propio juego para cada cabeza (clave: su trozo de ojos). Se mide
- * al enviar ese trozo; en el primer cuadro de una cabeza aun no hay dato y la mirada va sin escalar. */
-static struct { uint32_t lo; float d[2][2]; } g_eye_ref[64];
-static unsigned g_eye_ref_next;
-static uint32_t eye_piece_lo(void) {
-    for (int i = 0; i < g_nface; i++) if (g_face[i].slot == 1) return g_face[i].lo;
-    return 0;
-}
-static const float *eye_ref_get(int lado) {
-    const uint32_t lo = eye_piece_lo();
-    for (int i = 0; lo && i < 64; i++) if (g_eye_ref[i].lo == lo) return g_eye_ref[i].d[lado];
-    return NULL;
-}
-/* El ojo del juego: posiciones en unidades int16 y UV finales (con su escala de textura). */
-static void eye_ref_measure(const vformat *f, uint32_t vaddr, const uint8_t *ip, uint32_t count,
-                            float su, float ou, float sv, float ov) {
-    enum { MAXV = 1024 };
-    static float v[MAXV * 5];
-    static uint8_t seen[MAXV];
-    const uint32_t lo = eye_piece_lo(), stride = (uint32_t)f->size * (uint32_t)f->morph;
-    if (!lo || f->through || f->wt || f->pos < 2 || !f->tc || (f->idx && !ip)) return;
-    uint32_t nmax = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        const uint32_t ix = !f->idx ? i : f->idx == 1 ? ip[i] : f->idx == 2 ? (uint32_t)rdu16(ip + i * 2) : MAXV;
-        if (ix < MAXV && ix + 1 > nmax) nmax = ix + 1;
-    }
-    const uint8_t *vp = nmax ? (const uint8_t *)psp_mem_ptr(vaddr, nmax * stride) : NULL;
-    if (!vp) return;
-    memset(seen, 0, sizeof seen);
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        const uint32_t ix = !f->idx ? i : f->idx == 1 ? ip[i] : f->idx == 2 ? (uint32_t)rdu16(ip + i * 2) : MAXV;
-        if (ix >= MAXV || seen[ix]) continue;
-        seen[ix] = 1;
-        const uint8_t *p = vp + (size_t)ix * stride;
-        float *o = v + n * 5;
-        for (int k = 0; k < 3; k++)
-            o[k] = f->pos == 2 ? (float)rds16(p + f->pos_off + 2 * k) : rdf(p + f->pos_off + 4 * k) * 32768.0f;
-        float tu, tv;
-        if (f->tc == 1) { tu = p[f->tc_off] / 128.0f; tv = p[f->tc_off + 1] / 128.0f; }
-        else if (f->tc == 2) { tu = (float)rdu16(p + f->tc_off) / 32768.0f; tv = (float)rdu16(p + f->tc_off + 2) / 32768.0f; }
-        else { tu = rdf(p + f->tc_off); tv = rdf(p + f->tc_off + 4); }
-        o[3] = tu * su + ou; o[4] = tv * sv + ov;
-        n++;
-    }
-    float d[2][2];
-    pes6_eye_uv_density(v, n, 5, d);
-    if (d[0][0] == 0.0f && d[1][0] == 0.0f) return;
-    /* el juego dibuja cada ojo en una primitiva aparte: se guarda el lado que traiga esta */
-    unsigned s = 0;                                     /* se vuelve a medir: la RAM se reutiliza */
-    while (s < 64u && g_eye_ref[s].lo != lo) s++;
-    if (s == 64u) {
-        s = g_eye_ref_next++ % 64u;
-        memset(g_eye_ref[s].d, 0, sizeof g_eye_ref[s].d);
-        g_eye_ref[s].lo = lo;
-    }
-    for (int lado = 0; lado < 2; lado++)
-        if (d[lado][0] != 0.0f) memcpy(g_eye_ref[s].d[lado], d[lado], sizeof d[lado]);
-}
-
-static int face_slot(uint32_t vaddr) {
-    for (int i = 0; i < g_nface; i++)
-        if ((vaddr & 0x0FFFFFFFu) >= g_face[i].lo && (vaddr & 0x0FFFFFFFu) < g_face[i].hi) return (int)g_face[i].slot;
-    return -1;
-}
-void pes6_ge_morph_weight(uint64_t i, uint64_t bits) {   /* el peso tal cual, con su signo */
-    const uint32_t b = (uint32_t)bits;
-    if (i < 15) memcpy(&g_morph_w[i], &b, 4);
-}
-
-/* PES6_MESH=0 turns it off; PES6_MESH_SCALE (the mesh's units) and PES6_MESH_OFF="x,y,z" place it
- * inside the model; PES6_MESH_SWAP=PES6_MESH_ROT adapt the axes of a foreign mesh. */
-static void mesh_env(void) {
-    g_mesh_env = 1;
-    const char *e = getenv("PES6_MESH");
-    if (e && *e == '0') { g_mesh = NULL; return; }
-    e = getenv("PES6_MORPH");
-    g_morph_on = !(e && *e == '0');
-    e = getenv("PES6_MESH_SCALE");
-    if (e && *e) g_mesh_scale = (float)atof(e);
-    e = getenv("PES6_MESH_OFF");
-    if (e && *e) sscanf(e, "%f,%f,%f", &g_mesh_off[0], &g_mesh_off[1], &g_mesh_off[2]);
-    e = getenv("PES6_MESH_SWAP");
-    g_mesh_swap = e && *e && *e != '0';
-    e = getenv("PES6_MESH_ROT");
-    if (e && *e) sscanf(e, "%f,%f,%f", &g_mesh_rot[0], &g_mesh_rot[1], &g_mesh_rot[2]);
-}
-
-/* P6M en Vulkan: lotes estaticos guardados una vez en los buffers fijos (gl_fixed_*), con la
- * camara en el bloque de transformacion (modo 1). PES6_P6M_BATCH=0 desactiva la ruta y deja el
- * camino anterior (transformar en CPU y subir vertices cada cuadro) para medir A/B.
- * PES6_P6M_FIXED=0 desactiva solo los buffers fijos (deja agrupados los lotes de p6mesh). */
-static int g_p6m_batch_env = -1, g_p6m_fixed_env = -1, g_p6m_opt_logged;
-
-static int p6m_batch_on(void) {
-    if (g_p6m_batch_env < 0) {
-        const char *e = getenv("PES6_P6M_BATCH");
-        g_p6m_batch_env = !(e && *e == '0');
-    }
-    return g_p6m_batch_env;
-}
-
-static int p6m_fixed_on(void) {
-    if (g_p6m_fixed_env < 0) {
-        const char *e = getenv("PES6_P6M_FIXED");
-        g_p6m_fixed_env = (e && *e) ? (atoi(e) != 0) : p6m_batch_on();
-    }
-    return p6m_batch_on() && g_p6m_fixed_env;
-}
-
-static void p6m_opt_log(void) {
-    if (g_p6m_opt_logged) return;
-    g_p6m_opt_logged = 1;
-    fprintf(stderr, "[p6m] ruta GPU fija %s (PES6_P6M_BATCH=%d, PES6_P6M_FIXED=%d)\n",
-            p6m_fixed_on() ? "activa" : "desactivada", p6m_batch_on(), p6m_fixed_on());
-}
-
-void pes6_ge_p6m_report(FILE *out) {
-    if (!out) return;
-    ge_drain();
-    if (!g_p6m.scenes) return;
-    const double frames = (double)g_p6m.scenes;
-    fprintf(out, "[p6m] %.2f ms/cuadro CPU escena (%.1f mallas, %.0f tris); fijas GPU %llu reutilizadas, "
-                 "%llu nuevas; fallback CPU: flag %llu, xf %llu, buffer %llu, otros %llu",
-            (double)g_p6m.cpu_ns / 1e6 / frames, (double)g_p6m.meshes / frames,
-            (double)g_p6m.tris / frames, (unsigned long long)g_p6m.fixed_hits,
-            (unsigned long long)g_p6m.fixed_new, (unsigned long long)g_p6m.fallback_flag,
-            (unsigned long long)g_p6m.fallback_xf, (unsigned long long)g_p6m.fallback_mem,
-            (unsigned long long)g_p6m.fallback_other);
-#ifdef PES6_HAVE_GL
-    gl_p6m_extra(out, g_p6m.scenes);
-#endif
-    fputc('\n', out);
-    memset(&g_p6m, 0, sizeof g_p6m);
-}
-
-/* slot < 0: la malla entera. slot 0: cabeza (y pelo); 1-3: ojos, cuencas o boca, con la textura y
- * las UV del juego. */
-GE_STAGE static void mesh_draw(const pes6_ge_mesh *m, const draw_ctx *base, int slot) {
-    if (!g_mesh_env) mesh_env();
-    if (!m || !m->v || !m->nv || !m->idx || !m->nt) return;
-    uint32_t first = 0, last = m->nt;
-    const uint32_t parts = m->part[0] + m->part[1] + m->part[2];
-    if (slot >= 0 && parts <= m->nt) {
-        first = 0; last = m->nt - parts;
-        for (int k = 0; k < slot; k++) { first = last; last += m->part[k]; }
-    }
-    const int game = slot > 0;                 /* textura y UV del juego */
-    draw_ctx ctx = *base, *c = &ctx;
-    if (m->probe_n && m->probe_out && !m->px && c->textured) {   /* color de la manga (docs/87) */
-        const float su = f24(S.cmd[C_TEXSCALEU]), ou = f24(S.cmd[C_TEXOFFSETU]);
-        const float sv = f24(S.cmd[C_TEXSCALEV]), ov = f24(S.cmd[C_TEXOFFSETV]);
-        uint32_t texel[256];
-        const uint32_t n = m->probe_n < 256 ? m->probe_n : 256;
-        for (uint32_t i = 0; i < n; i++) {
-            const float u = (1.0f + m->probe_uv[2 * i] / 8.0f) * su + ou;
-            const float v = (1.0f + m->probe_uv[2 * i + 1] / 8.0f) * sv + ov;
-            texel[i] = tex_fetch(&c->tex, (int)floorf(u * (float)c->tex.w), (int)floorf(v * (float)c->tex.h));
-        }
-        *m->probe_out = pes6_inner_dominant(texel, n);
-    }
-    if (!game && m->px) {                /* el atlas del mod trae alfa: se corta (atest) y no se mezcla,
-                                         * o la cara sale translucida (la paleta de PS2 va a 0x80) */
-        c->atest = 1; c->atest_func = 7; c->atest_ref = m->atest_ref ? m->atest_ref : 0x80; c->atest_mask = 0xFF;
-        c->blend = m->blend ? 1 : 0;    /* capas de estadio con alfa real: mezcla; el resto, opaco */
-        if (m->blend) { c->blend_eq = 0; c->blend_a = 2; c->blend_b = 3;
-                        if (!m->blend_zwrite) c->zwrite = 0; }
-        if (m->bilinear) c->linear = 1;    /* PS2: TEX1 bilineal (mag/min) en las texturas */
-        if (m->ground_decal) {
-            c->ztest = 0;                  /* PS2: TEST.ZTST=ALWAYS para lineas/decales de suelo */
-            c->zwrite = 0;
-        }
-        /* the mesh's own atlas (RGBA texels, not the game's format) */
-        c->tex.repl = m->px;
-        c->tex.hd = NULL;
-        c->tex.data = (const uint8_t *)m->px;
-        c->tex.w = m->tw; c->tex.h = m->th; c->tex.bufw = m->tw;
-        c->tex.fmt = 7;
-        c->tex.swizzled = 0;
-        c->tex.clamp_u = 0; c->tex.clamp_v = 0;   /* UV directas de P6M2: repetir (lineas/césped) */
-        c->tex.clut_hash = 0; c->tex.name = 0;
-        if (m->tex_hash) { c->tex.hashed = 1; c->tex.sample = m->tex_hash; }  /* atlas inmutable de P6M */
-        else { c->tex.hashed = 0; c->tex.sample = 0; }
-        c->mip_linear = 0; c->textured = 1;
-#ifdef PES6_HAVE_GL
-        /* P6M estatico en GPU: cadena de mips generada al subir la textura (sin ella el patron de
-         * sillas/rejas parpadea y hace moire al alejarse). En software se queda sin mips. */
-        c->nmip = (G.on && m->uid && !m->fixed_lod) ? 16 : 0;
-#else
-        c->nmip = 0;
-#endif
-    }
-    /* La forma original de la malla: si el juego estira la cabeza (ancho y alto de Editar), los tres
-     * ejes se igualan a su media geometrica; el giro, la posicion y el tamano medio son los suyos. */
-    float world[12];
-    memcpy(world, S.world, sizeof world);
-    float len[3];
-    for (int k = 0; k < 3; k++)
-        len[k] = sqrtf(world[k * 3] * world[k * 3] + world[k * 3 + 1] * world[k * 3 + 1] +
-                       world[k * 3 + 2] * world[k * 3 + 2]);
-    const float mean = cbrtf(len[0] * len[1] * len[2]);
-    if (mean > 0.0f) {
-        for (int k = 0; k < 9; k++) S.world[k] = world[k] * (mean / len[k / 3]);
-        static int told, log = -1;
-        if (log < 0) { const char *e = getenv("PES6_MESH_LOG"); log = e && *e && *e != '0'; }
-        if (log && told < 8 && (fabsf(len[0] / mean - 1.0f) > 0.01f || fabsf(len[1] / mean - 1.0f) > 0.01f ||
-                                fabsf(len[2] / mean - 1.0f) > 0.01f)) {
-            told++;
-            fprintf(stderr, "[mesh] el juego estira la cabeza: %.3f %.3f %.3f (se anula)\n",
-                    len[0] / mean, len[1] / mean, len[2] / mean);
-        }
-    }
-    vshared sh;
-    memset(&sh, 0, sizeof sh);              /* estado limpio: el bloque fijo se deduplica por memcmp */
-    sh.su = f24(S.cmd[C_TEXSCALEU]); sh.ou = f24(S.cmd[C_TEXOFFSETU]);
-    sh.sv = f24(S.cmd[C_TEXSCALEV]); sh.ov = f24(S.cmd[C_TEXOFFSETV]);
-    if (!game && m->ad_anim) { sh.su = 1.0f; sh.ou = 0.0f; sh.sv = 0.25f; sh.ov = m->ad_ov; }
-    sh.tw = (float)c->tex.w; sh.th = (float)c->tex.h;
-    sh.ambient = (S.cmd[C_MATAMBIENT] & 0xFFFFFFu) | ((S.cmd[C_MATALPHA] & 0xFFu) << 24);
-    sh.screen = 1;
-    sh.fog = c->fog;
-    sh.lit = (int)(S.cmd[C_LIGHTING] & 1) && !c->clear;
-    if (sh.lit) vshared_lights(&sh);
-    /* Textura sin iluminar: el pelo se ve con los colores del atlas (el GE lo atenuaba ~0.75
-     * con las luces del partido). El color de vertice blanco evita que el ambiente lo tiña. */
-    if (m->unlit) { sh.lit = 0; sh.ambient = 0xFFFFFFFFu; }
-    if (c->fog) {
-        for (int k = 0; k < 4; k++)
-            sh.fog_z[k] = S.view[2] * S.world[k * 3] + S.view[5] * S.world[k * 3 + 1] +
-                          S.view[8] * S.world[k * 3 + 2] + (k == 3 ? S.view[11] : 0.0f);
-        sh.fog_end = f24(S.cmd[C_FOGEND]);
-        sh.fog_scale = f24(S.cmd[C_FOGSCALE]);
-    }
-#ifdef PES6_HAVE_GL
-    if (G.on) sh.screen = 0;
-#endif
-    if (!sh.screen) vshared_matrix(&sh);
-#ifdef PES6_HAVE_GL
-    /* A rigid mesh (P6M1 has no weights) must not take the GPU's bone path: it would blend it with
-     * zero weights and collapse it to a point. A skinned one (P6M bodies) picks that path again per
-     * batch below. Either way the caller's hardware path is left as it was. */
-    const int xf_saved = g_xf_prim, xf_bone_saved = g_xf_bone;
-    g_xf_prim = 0;
-#endif
-
-    const float mscale = m->scale != 0.0f ? m->scale : g_mesh_scale;
-    const float rx = g_mesh_rot[0] * 3.14159265f / 180.0f, ry = g_mesh_rot[1] * 3.14159265f / 180.0f,
-                rz = g_mesh_rot[2] * 3.14159265f / 180.0f;
-    const float cx = cosf(rx), sx_ = sinf(rx), cy = cosf(ry), sy_ = sinf(ry), cz = cosf(rz), sz = sinf(rz);
-
-    vformat f;
-    memset(&f, 0, sizeof f);
-    f.size = 32; f.morph = 1;
-    f.pos = 3; f.pos_off = 0;
-    f.tc = 3;  f.tc_off = 12;
-    f.nrm = 3; f.nrm_off = 20;
-    if (m->col) { f.col = 7; f.col_off = 32; f.size = 36; }
-    const int skinned = m->wt && m->batch && m->nbatch;
-    float bones_saved[8 * 12];
-    if (skinned) {
-        f.size = 40;
-        f.wt = 1; f.wt_off = 32; f.nweights = 8;
-        memcpy(bones_saved, S.bone, sizeof bones_saved);
-    }
-
-    const uint32_t cull = S.cmd[C_CULLENABLE];
-    S.cmd[C_CULLENABLE] = 0;                       /* a foreign mesh has its own winding */
-    /* El pelo, como lo mezcla el juego, en dos pasadas: la parte solida escribe la profundidad y
-     * despues los bordes se mezclan sin escribirla (escribiendola se veia el cesped a traves). */
-    /* P6M pelo con alpha-test propio (m->atest_ref, p.ej. 64): un solo pase que respeta
-     * el umbral del material, como el visor. El doble pase 0xE0/0x04 era para P6M1
-     * heredado (atest_ref 0) y sobreescribia el umbral del pelo. */
-    const int passes = !game && m->px && m->alpha && !m->atest_ref ? 2 : 1;
-    for (int pass = 0; pass < passes; pass++) {
-    if (passes == 2) {
-        c->atest_ref = pass ? 0x04 : 0xE0;
-        c->blend = pass;
-        c->blend_eq = 0; c->blend_a = 2; c->blend_b = 3;     /* alfa del texel / 1 - alfa */
-        if (pass) c->zwrite = 0;
-    }
-    /* Cada vértice se transforma una vez por llamada: en una malla cerrada lo comparten varios
-     * triángulos (los cuerpos de PS2, unas tres esquinas por vértice). */
-    static svert cache[MAX_VERTS];
-    static uint32_t stamp[MAX_VERTS], gen;
-    if (++gen == 0) { memset(stamp, 0, sizeof stamp); gen = 1; }
-    for (uint32_t tramo = 0; tramo < (skinned ? m->nbatch : 1u); tramo++) {
-    if (skinned) {
-        const pes6_ge_batch *b = &m->batch[tramo];
-        first = b->first; last = b->first + b->count;
-        memcpy(S.bone, b->bone, sizeof bones_saved);
-#ifdef PES6_HAVE_GL
-        g_xf_prim = 0;
-        g_xf_bone = -1;
-        if (G.on && !c->clear && xf_wanted() >= 2) {
-            pvw_matrix(g_xf_m);
-            const int bi = xf_block_new(&sh, 0, 2);
-            if (bi >= 0) { g_xf_prim = 2; g_xf_bone = bi; }
-        }
-#endif
-    }
-    uint32_t done = first;
-#if defined(PES6_HAVE_GL) && defined(PES6_USE_VK)
-    /* Malla fija: los vértices del tramo se preparan una vez y se quedan en la GPU.
-     * Cuerpos PS2: modo 2 (huesos). P6M estatico (m->uid rigido): modo 1 (solo la matriz de
-     * camara en el bloque), sin transformar vertices ni subirlos cada cuadro. */
-    uint64_t fixed_key = 0;
-    static uint32_t fixed_src[MAX_VERTS];            /* de qué vértice de la malla viene cada esquina */
-    int fixed_mode = skinned ? 2 : 0;
-    int fixed_try = fixed_mode && m->uid && passes == 1 && g_xf_prim == 2;
-    if (!skinned && m->uid && passes == 1 && !m->ad_anim) {
-        p6m_opt_log();
-        fixed_try = 1;
-        if (!p6m_fixed_on()) { fixed_try = 0; if (g_p6m_scene_active) g_p6m.fallback_flag++; }
-        else if (!G.on || xf_wanted() < 1) { fixed_try = 0; if (g_p6m_scene_active) g_p6m.fallback_xf++; }
-        else if (sh.lit || c->fog || m->morph || m->eye_uv || m->wt || m->scale != 1.0f || m->game_uv) {
-            fixed_try = 0; if (g_p6m_scene_active) g_p6m.fallback_other++;
-        } else {
-            fixed_mode = 1;
-            pvw_matrix(g_xf_m);                 /* la camara de la escena va en el bloque (modo 1) */
-        }
-    }
-    if (fixed_try) {
-        const uint32_t n3 = (last - first) * 3;
-        const uint32_t what[] = { (uint32_t)m->uid, (uint32_t)(m->uid >> 32), tramo, sh.ambient,
-                                  (uint32_t)sh.lit | ((uint32_t)fixed_mode << 8) };
-        const float how[] = { sh.su, sh.sv, sh.ou, sh.ov, sh.tw, sh.th };
-        uint64_t key = 1469598103934665603ull;
-        for (size_t q = 0; q < sizeof what / 4; q++) key = (key ^ what[q]) * 1099511628211ull;
-        for (size_t q = 0; q < sizeof how / 4; q++) {
-            uint32_t bits_of;
-            memcpy(&bits_of, &how[q], 4);
-            key = (key ^ bits_of) * 1099511628211ull;
-        }
-        const gl_fixed *e = gl_fixed_find(key);
-        const int ready = n3 <= MAX_VERTS && gl_fixed_ready(e ? 0 : n3);
-        if (ready) {
-            /* un vaciado al hacer sitio olvida el bloque: se vuelve a hacer */
-            const int bi = xf_block_new(&sh, 0, fixed_mode);
-            e = gl_fixed_find(key);
-            if (bi >= 0) {
-                g_xf_prim = fixed_mode;
-                g_xf_bone = bi;
-                if (e) {
-                    g_fixed_hits++;
-                    if (g_p6m_scene_active && fixed_mode == 1) g_p6m.fixed_hits++;
-                    gl_draw_fixed(c, e);
-                    continue;
-                }
-                fixed_key = key;
-            } else {
-                g_xf_prim = 0;
-                if (g_p6m_scene_active && fixed_mode == 1) g_p6m.fallback_mem++;
-            }
-        } else {
-            if (g_p6m_scene_active && fixed_mode == 1) g_p6m.fallback_mem++;
-        }
-    }
-#endif
-    while (done < last) {
-        uint32_t n = 0;
-        for (; done < last && n + 3 <= MAX_VERTS; done++) {
-            const uint32_t *t = m->idx + (size_t)done * 3;
-            for (int k = 0; k < 3; k++, n++) {
-                uint32_t i = t[k];
-                if (i >= m->nv) i = 0;
-#if defined(PES6_HAVE_GL) && defined(PES6_USE_VK)
-                if (fixed_key) fixed_src[n] = i < MAX_VERTS ? i : 0xFFFFFFFFu;
-#endif
-                if (i < MAX_VERTS && stamp[i] == gen) { g_verts[n] = cache[i]; continue; }
-                const float *p = m->v + (size_t)i * 8;
-                if (skinned) {                   /* espacio del modelo: sin giros ni escala de mods */
-                    float vb[10];
-                    memcpy(vb, p, 8 * sizeof(float));
-                    vb[3] = 1.0f + p[3] / 8.0f;
-                    vb[4] = 1.0f + p[4] / 8.0f;
-                    memcpy(vb + 8, m->wt + (size_t)i * 8, 8);
-                    vertex_transform(&f, (const uint8_t *)vb, &sh, c->textured, &g_verts[n]);
-                    if (i < MAX_VERTS) { cache[i] = g_verts[n]; stamp[i] = gen; }
-                    continue;
-                }
-                float q[3] = { p[0], p[1], p[2] };
-                for (int t = 0; m->morph && g_morph_on && t < 15; t++) {
-                    if (g_morph_w[t] == 0.0f) continue;
-                    const float *d = m->morph + ((size_t)t * m->nv + i) * 3;
-                    for (int a = 0; a < 3; a++) q[a] += g_morph_w[t] * d[a];
-                }
-                const float x = g_mesh_swap ? q[2] : q[0], y = q[1], z = g_mesh_swap ? q[0] : q[2];
-                const float y1 = y * cx - z * sx_, z1 = y * sx_ + z * cx;
-                const float x2 = x * cy + z1 * sy_, z2 = -x * sy_ + z1 * cy;
-                const float x3 = x2 * cz - y1 * sz, y3 = x2 * sz + y1 * cz;
-                float buf[9];
-                buf[0] = x3 * mscale + g_mesh_off[0];
-                buf[1] = y3 * mscale + g_mesh_off[1];
-                buf[2] = z2 * mscale + g_mesh_off[2];
-                /* en las piezas del juego las UV van crudas como las suyas (1 + u/8), para que les
-                 * aplique su escala y su desplazamiento (la mirada); en el atlas se anulan */
-                float fu = p[3], fv = p[4];
-                if (m->eye_uv && !game && !m->game_uv) {   /* la mirada, en UV finales del juego */
-                    /* la matriz es la de los ojos del juego: mismo recorrido del iris que en ellos */
-                    const int l = p[2] > 0;
-                    const float *d = m->eye_dens[l], *r = eye_ref_get(l);
-                    fu = m->eye_scale[0] * fu + m->eye_off[0] * (r && r[0] != 0.0f && d[0] != 0.0f ? d[0] / r[0] : 1.0f);
-                    fv = m->eye_scale[1] * fv + m->eye_off[1] * (r && r[1] != 0.0f && d[1] != 0.0f ? d[1] / r[1] : 1.0f);
-                }
-                float uv_u = game || m->game_uv ? 1.0f + p[3] / 8.0f : sh.su != 0.0f ? (fu - sh.ou) / sh.su : fu;
-                float uv_v = game || m->game_uv ? 1.0f + p[4] / 8.0f : sh.sv != 0.0f ? (fv - sh.ov) / sh.sv : fv;
-                buf[3] = uv_u; buf[4] = uv_v;
-                buf[5] = p[5]; buf[6] = p[6]; buf[7] = p[7];
-                if (!game && m->ad_anim) { buf[3] = p[3]; buf[4] = p[4]; }
-                if (m->col) memcpy((uint8_t *)buf + 32, &m->col[i], 4);
-                vertex_transform(&f, (const uint8_t *)buf, &sh, c->textured, &g_verts[n]);
-                if (i < MAX_VERTS) { cache[i] = g_verts[n]; stamp[i] = gen; }
-            }
-        }
-#if defined(PES6_HAVE_GL) && defined(PES6_USE_VK)
-        const gl_fixed *kept = fixed_key ? gl_fixed_add(fixed_key, n, fixed_src) : NULL;
-        if (kept) {
-            g_fixed_new++;
-            if (!skinned && g_p6m_scene_active && fixed_key) g_p6m.fixed_new++;
-            gl_draw_fixed(c, kept);
-        } else {
-            if (!skinned && g_p6m_scene_active && fixed_key) g_p6m.fallback_mem++;
-            if (G.on) gl_draw(c, 3, n);
-            else raster_parallel(c, 3, n);
-        }
-#elif defined(PES6_HAVE_GL)
-        if (G.on) gl_draw(c, 3, n);
-        else raster_parallel(c, 3, n);
-#else
-        raster_parallel(c, 3, n);
-#endif
-    }
-    }                                               /* tramos */
-    }
-    if (skinned) memcpy(S.bone, bones_saved, sizeof bones_saved);
-    S.cmd[C_CULLENABLE] = cull;
-    memcpy(S.world, world, sizeof world);
-#ifdef PES6_HAVE_GL
-    g_xf_prim = xf_saved;
-    g_xf_bone = xf_bone_saved;
-#endif
-    if (m->hair && slot <= 0) mesh_draw(m->hair, base, -1);  /* el pelo, despues de la cara */
-}
-
-/* ---- the overlay (weather.c): see pes6_ge_set_overlay ------------------- */
-
-/* La vista principal de la camara, capturada en el hilo del juego cuando camera_apply llama a
- * camera_set_view (retorno 0x08839240). La copia de 0x089D66D0 no se puede leer desde el hilo GE:
- * el juego la cambia en los pases de capas 2D/renders temporales y la escena P6M salia con otra
- * camara (detras del estadio). */
-static float g_main_view[16];
-static int g_main_view_ok;
-static int main_camera_view(float out[12]) {
-    if (!g_main_view_ok) return 0;
-    static const int pick[12] = { 0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14 };
-    float sum = 0.0f;
-    for (int i = 0; i < 12; i++) {
-        const float v = g_main_view[pick[i]];
-        if (!isfinite(v) || fabsf(v) > 1e6f) return 0;
-        out[i] = v;
-        sum += fabsf(v);
-    }
-    return sum > 0.5f;
-}
-
-#define OVERLAY_MAX 8192
-static pes6_ge_overlay_fn g_overlay;
-static pes6_ge_scene_fn g_scene_mesh;
-static int g_scene_world_on;
-void pes6_ge_set_scene(pes6_ge_scene_fn fn) { g_scene_mesh = fn; }
-/* Textured overlay batches are drawn on the spot while the overlay callback runs: the
- * callback owns the vertex array and may reuse it for the next batch. */
-static void overlay_tex_pts_draw(const uint32_t *src_cmd, const float *src_proj, const float camera[12],
-                                 const uint32_t *px, int w, int h, const pes6_ge_tpt *pts, int count);
-static int g_ov_call;
-static const uint32_t *g_ov_call_cmd;
-static const float *g_ov_call_proj;
-static float g_ov_call_cam[12];
-void pes6_ge_overlay_tex(const uint32_t *px, int w, int h, const pes6_ge_tpt *pts, int count) {
-    if (!g_ov_call || !px || !pts || count < 3 || w <= 0 || h <= 0) return;
-    rec_overlay_tex(px, w, h, pts, count);
-    overlay_tex_pts_draw(g_ov_call_cmd, g_ov_call_proj, g_ov_call_cam, px, w, h, pts, count);
-}
-#define OVERLAY_CAMS 8
-static struct {
-    int n, cam;                        /* matrices seen this frame; the one picked */
-    struct { float world[12], view[12]; uint32_t verts; } m[OVERLAY_CAMS];
-    uint32_t cmd[256];
-    float proj[16];
-} g_ov;
-/* Estado 3D minimo de la ventana actual (primer/cada primitivo en perspectiva, aunque sea con
- * huesos): con el estadio PSP vacio (9583 minimo) pueden no existir primitivos estaticos que
- * alimenten g_ov, y la escena P6M se dibuja igualmente con la vista de la camara del juego. */
-static struct {
-    int valid, drawn;
-    uint32_t cmd[256];
-    float proj[16];
-} g_fb;
-static int g_scene_drawn;            /* escena P6M dibujada en el cuadro actual */
-
-void pes6_ge_set_overlay(pes6_ge_overlay_fn fn) { g_overlay = fn; }
-
-/* The camera of the scene being drawn. Animated models come already in view space (identity
- * matrices: the bones carry the camera), so it is the matrix of the static geometry: the one
- * that draws the most vertices in the frame (objects with a placement of their own draw few). */
-static void overlay_mark(uint32_t verts) {
-    int i = 0;
-    while (i < g_ov.n && (memcmp(g_ov.m[i].world, S.world, sizeof g_ov.m[i].world) ||
-                          memcmp(g_ov.m[i].view, S.view, sizeof g_ov.m[i].view))) i++;
-    if (i == g_ov.n) {
-        if (i == OVERLAY_CAMS) return;
-        if (!i) { memcpy(g_ov.cmd, S.cmd, sizeof g_ov.cmd); memcpy(g_ov.proj, S.proj, sizeof g_ov.proj); }
-        memcpy(g_ov.m[i].world, S.world, sizeof g_ov.m[i].world);
-        memcpy(g_ov.m[i].view, S.view, sizeof g_ov.m[i].view);
-        g_ov.m[i].verts = 0;
-        g_ov.n++;
-    }
-    g_ov.m[i].verts += verts;
-}
-
-/* view * world (both 4x3, columns first) */
-static int overlay_best(void) {
-    int best = 0;
-    for (int i = 1; i < g_ov.n; i++)
-        if (g_ov.m[i].verts > g_ov.m[best].verts) best = i;
-    return best;
-}
-static void overlay_camera_idx(int best, float out[12]) {
-    const float *W = g_ov.m[best].world, *V = g_ov.m[best].view;
-    for (int c = 0; c < 4; c++)
-        for (int r = 0; r < 3; r++)
-            out[c * 3 + r] = V[r] * W[c * 3] + V[r + 3] * W[c * 3 + 1] + V[r + 6] * W[c * 3 + 2] +
-                             (c == 3 ? V[r + 9] : 0.0f);
-}
-
-/* La vista que trae la propia lista de la GE (C_VIEWD) es la del cuadro que se esta dibujando:
- * leer 0x089D66D0 desde el hilo GE se adelantaba al hilo del juego, que lo reescribe en otros
- * pases de la lista, y el estadio P6M salia detras del estadio o cambiaba de sitio. */
-static int view_ok(const float m[12]) {
-    if (!m) return 0;
-    float sum = 0.0f;
-    for (int i = 0; i < 12; i++) {
-        if (!isfinite(m[i]) || fabsf(m[i]) > 1e6f) return 0;
-        sum += fabsf(m[i]);
-    }
-    return sum > 0.5f;
-}
-
-/* Dibuja las mallas P6PAK del estadio nativo con la camara de la escena. */
-static void scene_mesh_draw(const uint32_t *src_cmd, const float *src_proj, int best, const float camera[12]) {
-    if (!g_scene_mesh) return;
-    int count = 0;
-    const pes6_ge_mesh *list = hook_scene(camera, &count);
-    if (!list || count <= 0) { g_scene_world_on = 0; return; }
-    (void)best;
-    g_scene_world_on = 1;
-    static uint32_t cmd[256];
-    float world[12], view[12], proj[16];
-    memcpy(cmd, S.cmd, sizeof cmd);
-    memcpy(world, S.world, sizeof world);
-    memcpy(view, S.view, sizeof view);
-    memcpy(proj, S.proj, sizeof proj);
-
-    memcpy(S.cmd, src_cmd, 256 * sizeof(uint32_t));
-    memcpy(S.view, camera, sizeof S.view);
-    memcpy(S.proj, src_proj, sizeof g_ov.proj);
-    memset(S.world, 0, sizeof S.world);
-    /* El P6M PS2 esta girado 180 grados respecto al mundo de la PSP (el techo y el
-     * marcador salian en el lado contrario): rotacion de 180 sobre Y (x->-x, z->-z). */
-    S.world[0] = -1.0f;
-    S.world[4] = 1.0f;
-    S.world[8] = -1.0f;
-    S.cmd[C_CULLENABLE] = 0;
-    S.cmd[C_LIGHTING] = 0;                     /* color horneado en P6M2 */
-    S.cmd[C_MATAMBIENT] = 0xFFFFFFu;
-    S.cmd[C_MATALPHA] = 0xFFu;
-    S.cmd[C_TEXSCALEU] = S.cmd[C_TEXSCALEV] = 0x3F8000u;   /* UV de P6M2 directas */
-    S.cmd[C_TEXOFFSETU] = S.cmd[C_TEXOFFSETV] = 0;
-    /* No heredar el TEXFUNC del primer primitivo capturado en g_ov.cmd: con el estadio PSP
-     * vacio (9583 minimo) puede ser de otra capa (p. ej. blend con env) y deja el cesped
-     * plano/amarillento y las lineas y sombras transparentes. P6M usa modulate + alfa textura. */
-    S.cmd[C_TEXFUNC] = 0x100u;
-    S.cmd[C_DITHERENABLE] = 0;
-    S.cmd[C_MASKRGB] = 0;
-    S.cmd[C_MASKALPHA] = 0;
-
-    draw_ctx c;
-    if (draw_setup(&c)) {
-        c.clear = 0; c.textured = 1; c.tex_alpha = 1; c.tex_func = 0; c.env = 0; c.atest = 0;
-        c.blend = 0; c.fog = 0; c.gouraud = 1; c.dither = 0; c.write_mask = 0;
-        c.nmip = 0; c.min_linear = 0; c.linear = 0;
-        c.ztest = 1; c.zwrite = 1; c.ztest_func = 7;   /* GEQUAL: mayor profundidad = mas cerca */
-        struct timespec ct0, ct1;
-        clock_gettime(CLOCK_MONOTONIC, &ct0);
-        g_p6m_scene_active = 1;
-        uint64_t drawn = 0;
-        for (int i = 0; i < count; i++) {
-            if (list[i].hidden) continue;   /* ranura/subnodo oculto por la logica PSP del estadio */
-            /* El cielo P6M (textura 0x2718) es una sala alrededor del campo en el modelo
-             * PS2: se dibuja primero como fondo, sin escribir ni probar profundidad, para
-             * que gradas/jugadores/redes lo tapen y no oculte la estructura exterior. */
-            if (list[i].sky) { c.ztest = 0; c.zwrite = 0; }
-            else { c.ztest = 1; c.zwrite = 1; c.ztest_func = 7; }
-            mesh_draw(&list[i], &c, -1);
-            g_p6m.tris += list[i].nt;
-            drawn++;
-        }
-        g_p6m_scene_active = 0;
-        clock_gettime(CLOCK_MONOTONIC, &ct1);
-        g_p6m.scenes++;
-        g_p6m.meshes += drawn;
-        g_p6m.cpu_ns += (uint64_t)((ct1.tv_sec - ct0.tv_sec) * 1000000000ll + (ct1.tv_nsec - ct0.tv_nsec));
-    }
-    memcpy(S.cmd, cmd, sizeof cmd);
-    memcpy(S.world, world, sizeof world);
-    memcpy(S.view, view, sizeof view);
-    memcpy(S.proj, proj, sizeof proj);
-}
-
-/* Draws world-space triangles from a stage callback (weather) with the scene's
- * camera, depth-tested against the 3D scene, without writing depth, and alpha-blended. */
-static void overlay_pts_draw(const uint32_t *src_cmd, const float *src_proj, const float camera[12],
-                             const pes6_ge_pt *pts, int count, int use_ztest) {
-    if (count < 3) return;
-    static uint32_t cmd[256];
-    float world[12], view[12], proj[16];
-    memcpy(cmd, S.cmd, sizeof cmd);
-    memcpy(world, S.world, sizeof world);
-    memcpy(view, S.view, sizeof view);
-    memcpy(proj, S.proj, sizeof proj);
-
-    memcpy(S.cmd, src_cmd, 256 * sizeof(uint32_t));
-    memcpy(S.view, camera, sizeof S.view);
-    memcpy(S.proj, src_proj, sizeof g_ov.proj);
-    memset(S.world, 0, sizeof S.world);       /* camera is already view * world */
-    S.world[0] = S.world[4] = S.world[8] = 1.0f;
-    S.cmd[C_CULLENABLE] = 0;
-
-    draw_ctx c;
-    if (draw_setup(&c)) {
-        c.textured = 0; c.clear = 0; c.atest = 0; c.fog = 0; c.gouraud = 1; c.nmip = 0;
-        c.ztest = use_ztest; c.zwrite = 0;
-        c.ztest_func = 7;                    /* GEQUAL: the PSP's larger z is the nearer one */
-        c.blend = 1; c.blend_eq = 0; c.blend_a = 2; c.blend_b = 3;
-
-        vshared sh;
-        memset(&sh, 0, sizeof sh);
-        sh.su = sh.sv = 1.0f; sh.tw = sh.th = 1.0f;
-        sh.ambient = 0xFFFFFFFFu;
-        sh.screen = 1;
-#ifdef PES6_HAVE_GL
-        if (G.on) sh.screen = 0;
-        const int xf_saved = g_xf_prim;
-        g_xf_prim = 0;
-#endif
-        if (!sh.screen) vshared_matrix(&sh);
-
-        vformat f;
-        memset(&f, 0, sizeof f);
-        f.size = (int)sizeof(pes6_ge_pt); f.morph = 1;
-        f.pos = 3; f.pos_off = 0;
-        f.col = 7; f.col_off = 12;
-
-        for (int done = 0; done < count; ) {
-            uint32_t n = 0;
-            for (; done < count && n < MAX_VERTS - MAX_VERTS % 3; done++, n++)
-                vertex_transform(&f, (const uint8_t *)&pts[done], &sh, 0, &g_verts[n]);
-#ifdef PES6_HAVE_GL
-            if (G.on) gl_draw(&c, 3, n);
-            else
-#endif
-            raster_parallel(&c, 3, n);
-        }
-#ifdef PES6_HAVE_GL
-        g_xf_prim = xf_saved;
-#endif
-    }
-    memcpy(S.cmd, cmd, sizeof cmd);
-    memcpy(S.world, world, sizeof world);
-    memcpy(S.view, view, sizeof view);
-    memcpy(S.proj, proj, sizeof proj);
-}
-
-/* Textured triangles from the overlay callback: same world/camera/depth/blend as
- * overlay_pts_draw, with the caller's RGBA texture (PSMT4/8 already decoded to 0xAABBGGRR). */
-static void overlay_tex_pts_draw(const uint32_t *src_cmd, const float *src_proj, const float camera[12],
-                                 const uint32_t *px, int w, int h, const pes6_ge_tpt *pts, int count) {
-    if (!px || !pts || count < 3) return;
-    static uint32_t cmd[256];
-    float world[12], view[12], proj[16];
-    memcpy(cmd, S.cmd, sizeof cmd);
-    memcpy(world, S.world, sizeof world);
-    memcpy(view, S.view, sizeof view);
-    memcpy(proj, S.proj, sizeof proj);
-
-    memcpy(S.cmd, src_cmd, 256 * sizeof(uint32_t));
-    memcpy(S.view, camera, sizeof S.view);
-    memcpy(S.proj, src_proj, sizeof g_ov.proj);
-    memset(S.world, 0, sizeof S.world);
-    S.world[0] = S.world[4] = S.world[8] = 1.0f;
-    S.cmd[C_CULLENABLE] = 0;
-
-    draw_ctx c;
-    if (draw_setup(&c)) {
-        c.clear = 0; c.textured = 1; c.tex_func = 0; c.tex_alpha = 1; c.env = 0;
-        c.atest = 0; c.fog = 0; c.gouraud = 1; c.dither = 0; c.nmip = 0;
-        c.linear = 1; c.min_linear = 1;
-        c.ztest = 1; c.zwrite = 0; c.ztest_func = 7;
-        c.blend = 1; c.blend_eq = 0; c.blend_a = 2; c.blend_b = 3;
-        c.write_mask = 0;
-        texture *t = &c.tex;
-        memset(t, 0, sizeof *t);
-        t->data = (const uint8_t *)px;
-        t->repl = px;
-        t->hd = NULL;
-        t->w = w; t->h = h; t->bufw = w; t->fmt = 7; t->swizzled = 0;
-        t->clamp_u = 1; t->clamp_v = 1;
-        t->hashed = 1;
-        t->sample = (uint32_t)(uintptr_t)px ^ (uint32_t)(w << 16 | h);
-        t->clut_hash = 0; t->name = 0; t->addr = 0;
-
-        vshared sh;
-        memset(&sh, 0, sizeof sh);
-        sh.su = sh.sv = 1.0f; sh.ou = sh.ov = 0.0f;
-        sh.tw = (float)w; sh.th = (float)h;
-        sh.ambient = 0xFFFFFFFFu;
-        sh.screen = 1;
-#ifdef PES6_HAVE_GL
-        if (G.on) sh.screen = 0;
-        const int xf_saved = g_xf_prim;
-        g_xf_prim = 0;
-#endif
-        if (!sh.screen) vshared_matrix(&sh);
-
-        vformat f;
-        memset(&f, 0, sizeof f);
-        f.size = (int)sizeof(pes6_ge_tpt); f.morph = 1;
-        f.pos = 3; f.pos_off = 0;
-        f.tc = 3; f.tc_off = 12;
-        f.col = 7; f.col_off = 20;
-        for (int done = 0; done < count; ) {
-            uint32_t n = 0;
-            for (; done < count && n < MAX_VERTS - MAX_VERTS % 3; done++, n++)
-                vertex_transform(&f, (const uint8_t *)&pts[done], &sh, 1, &g_verts[n]);
-#ifdef PES6_HAVE_GL
-            if (G.on) gl_draw(&c, 3, n);
-            else
-#endif
-            raster_parallel(&c, 3, n);
-        }
-#ifdef PES6_HAVE_GL
-        g_xf_prim = xf_saved;
-#endif
-    }
-    memcpy(S.cmd, cmd, sizeof cmd);
-    memcpy(S.world, world, sizeof world);
-    memcpy(S.view, view, sizeof view);
-    memcpy(S.proj, proj, sizeof proj);
-}
-
-static pes6_ge_pt g_pts[OVERLAY_MAX];
-
-static void overlay_draw(void) {
-    float camera[12];
-    int best = 0;
-    /* La vista principal se captura en el hilo del juego al aplicar la camara, no se lee
-     * 0x089D66D0 desde el hilo GE. V*W de g_ov queda como respaldo. */
-    if (!main_camera_view(camera)) {
-        if (!g_ov.n) { g_ov.n = 0; g_fb.valid = 0; g_fb.drawn = 1; return; }
-        best = overlay_best();
-        overlay_camera_idx(best, camera);
-    }
-    const uint32_t *src_cmd;
-    const float *src_proj;
-    if (g_fb.valid) {
-        src_cmd = g_fb.cmd;
-        src_proj = g_fb.proj;
-    } else if (g_ov.n) {
-        src_cmd = g_ov.cmd;
-        src_proj = g_ov.proj;
-    } else {
-        g_ov.n = 0; g_fb.valid = 0; g_fb.drawn = 1;
-        return;
-    }
-    (void)best;
-    /* La escena P6M se dibuja al empezar el 3D (draw_prim), antes de los modelos del juego
-     * (jugadores, redes, banderines, vallas): aqui solo van sombras dinamicas y clima. */
-    g_ov.n = 0;
-    g_fb.valid = 0;
-    g_fb.drawn = 1;
-    if (!g_overlay) return;
-    g_ov_call_cmd = src_cmd;
-    g_ov_call_proj = src_proj;
-    memcpy(g_ov_call_cam, camera, sizeof g_ov_call_cam);
-    g_ov_call = 1;
-    const int count = hook_overlay(camera, g_pts, OVERLAY_MAX);
-    g_ov_call = 0;
-    overlay_pts_draw(src_cmd, src_proj, camera, g_pts, count, 1);
-}
-
 /* PES6_GE_NODRAW=1: lists, signals and vertex addresses as ever, but no triangle set up or drawn -- for
  * long headless runs that only need the match (bot matches). */
 static int g_nodraw;
-
-/* Lo que cuestan los cuerpos P6M en este hilo, cada 10 s y por cuadro: reconocerlos y dibujarlos. */
-static void body_cost(uint64_t find_ns, uint64_t draw_ns) {
-    static uint64_t find, draw, since, frames, prims, last_vblank;
-    const uint64_t vb = psp_display_vblanks();
-    find += find_ns; draw += draw_ns; prims++;
-    if (pes6_ge_target() != since) { since = pes6_ge_target(); frames++; }
-    if (vb - last_vblank < 600) return;
-    if (frames)
-        fprintf(stderr, "[p6mbody] por cuadro: %.1f ms reconociendo %u primitivas, %.1f ms dibujando; "
-                "mallas en la GPU %u reutilizadas, %u nuevas\n",
-                (double)find / 1e6 / (double)frames, (unsigned)(prims / frames), (double)draw / 1e6 / (double)frames,
-                (unsigned)(g_fixed_hits / frames), (unsigned)(g_fixed_new / frames));
-    find = draw = frames = prims = 0;
-    g_fixed_hits = g_fixed_new = 0;
-    last_vblank = vb;
-}
 
 static void draw_prim(uint32_t arg);
 
@@ -2995,42 +1686,6 @@ GE_STAGE static void draw_prim(uint32_t arg) {
     g_stats.prims++;
     g_stats.prims_by_type[type]++;
     g_stats.vertices += count;
-    /* El estadio nativo P6M se dibuja al empezar el 3D del cuadro, antes de los modelos del
-     * juego: asi las redes, banderines y vallas del juego (transparentes o no) quedan encima
-     * del cesped P6M en vez de que el cesped las tape al pintarse al final. */
-    if (g_scene_mesh && !f.through && count && !g_scene_drawn &&
-        S.proj[11] != 0.0f && !(S.cmd[C_CLEARMODE] & 1)) {
-        float cam[12];
-        int have_cam = main_camera_view(cam);
-        if (!have_cam && !f.wt) {
-            const float *W = S.world, *V = S.view;
-            for (int c = 0; c < 4; c++)
-                for (int r = 0; r < 3; r++)
-                    cam[c * 3 + r] = V[r] * W[c * 3] + V[r + 3] * W[c * 3 + 1] +
-                                     V[r + 6] * W[c * 3 + 2] + (c == 3 ? V[r + 9] : 0.0f);
-            have_cam = view_ok(cam);
-        }
-        if (have_cam && g_scene_mesh && !g_scene_drawn) {
-            scene_mesh_draw(S.cmd, S.proj, -1, cam);
-            g_scene_drawn = 1;
-        }
-    }
-    if (g_overlay || g_scene_mesh) {
-        if (S.cmd[C_CLEARMODE] & 1) {
-            /* el borrado de cuadro empieza una ventana nueva */
-            g_ov.n = 0; g_fb.valid = 0; g_fb.drawn = 0; g_scene_drawn = 0;
-        } else if (f.through) {
-            const int ready = (g_ov.n || (g_fb.valid && !g_fb.drawn));
-            const uint32_t *cmp = g_fb.valid ? g_fb.cmd : (g_ov.n ? g_ov.cmd : NULL);
-            if (ready && cmp && S.cmd[C_FBP] == cmp[C_FBP]) overlay_draw();
-        } else if (S.proj[11] != 0.0f) {         /* 3D en perspectiva (estatico o con huesos) */
-            if (g_fb.drawn) { g_ov.n = 0; g_fb.valid = 0; g_fb.drawn = 0; }
-            memcpy(g_fb.cmd, S.cmd, sizeof g_fb.cmd);
-            memcpy(g_fb.proj, S.proj, sizeof g_fb.proj);
-            g_fb.valid = 1;
-            if (!f.wt) overlay_mark(count);      /* geometria estatica: respaldo de camara V*W */
-        }
-    }
 
     draw_ctx c;
     int drawable = !g_nodraw && count && stride && f.pos && draw_setup(&c);
@@ -3039,36 +1694,6 @@ GE_STAGE static void draw_prim(uint32_t arg) {
         drawable = 0;
     }
 
-    if (drawable && __atomic_load_n(&g_hide2d_n, __ATOMIC_ACQUIRE) && !f.idx && !f.wt && count && count <= 64) {
-        /* the game's own mini-kit under a mod's (pes6_ge_hide_2d): small 2D primitives inside the rectangles */
-        const uint8_t *vp = (const uint8_t *)psp_mem_ptr(S.vaddr, count * stride);
-        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-        for (uint32_t i = 0; vp && f.through && (f.pos == 2 || f.pos == 3) && i < count; i++) {
-            const uint8_t *q = vp + i * stride + f.pos_off;
-            const float x = f.pos == 2 ? (float)rds16(q) : rdf(q), y = f.pos == 2 ? (float)rds16(q + 2) : rdf(q + 4);
-            x0 = fminf(x0, x); x1 = fmaxf(x1, x); y0 = fminf(y0, y); y1 = fmaxf(y1, y);
-        }
-        int hide = 0, near = 0;
-        for (int r = 0; vp && r < g_hide2d_n; r++) {
-            if (x0 >= g_hide2d[r][0] && y0 >= g_hide2d[r][1] && x1 <= g_hide2d[r][2] && y1 <= g_hide2d[r][3]) hide = 1;
-            if (x1 >= g_hide2d[r][0] && x0 <= g_hide2d[r][2] && y1 >= g_hide2d[r][1] && y0 <= g_hide2d[r][3]) near = 1;
-        }
-        static int logged, other;
-        if ((hide || near) ? logged < 40 : (!f.through && other < 25)) {
-            if (hide || near) logged++; else other++;
-            fprintf(stderr, "[minikit] primitiva del juego %s: tipo %u, %u vertices, vtype %06x%s, (%g,%g)-(%g,%g)\n",
-                    hide ? "oculta" : near ? "cercana" : "otra", type, count, S.cmd[C_VTYPE] & 0xFFFFFF,
-                    f.through ? " through" : "", x0, y0, x1, y1);
-        }
-        if (hide) drawable = 0;
-    }
-    /* Solo lo que dibuja con la textura de esa cara: el marcador, el cesped y lo demas que venga antes
-     * del siguiente modelo no son suyos (ocultandolo, la pantalla parpadeaba o se quedaba congelada). */
-    if (drawable && g_mesh_skip && c.textured &&
-        ((((S.cmd[C_TEXBUFW0] & 0xFF0000u) << 8) | S.cmd[C_TEXADDR0]) & 0x0FFFFFFFu) == g_mesh_tex) {
-        drawable = 0;
-        g_mesh_skipped++;
-    }
     if (drawable) {
         if (c.textured) g_stats.textured_prims++;
         const uint8_t *ip = f.idx ? (const uint8_t *)psp_mem_ptr(S.iaddr, count * ISZ[f.idx]) : NULL;
@@ -3089,7 +1714,7 @@ GE_STAGE static void draw_prim(uint32_t arg) {
             sh.fog_scale = f24(S.cmd[C_FOGSCALE]);
         }
 #ifdef PES6_HAVE_GL
-        if (G.on && type != 6 && g_debug_prims <= 0 && !g_tr.uv) sh.screen = 0;
+        if (G.on && type != 6 && g_debug_prims <= 0) sh.screen = 0;
 #endif
         if (!sh.screen && !f.through) {
             static int fold = -1;                /* PES6_GE_FOLD=0: the chained matrices (measuring) */
@@ -3100,9 +1725,9 @@ GE_STAGE static void draw_prim(uint32_t arg) {
         g_xf_prim = 0;
         g_xf_bone = -1;
 #ifdef PES6_HAVE_GL
-        /* Hardware transform (PES6_GPU_XFORM, docs/43-vulkan.md), once per primitive. !screen
-         * takes the projection this primitive already folded; the chained mode (PES6_GE_FOLD=0)
-         * folds it once here, still not per vertex. Skinned geometry needs the whole block. */
+        /* Hardware transform (PES6_GPU_XFORM): once per primitive. !screen takes the projection
+         * this primitive already folded; the chained mode (PES6_GE_FOLD=0) folds it once here,
+         * still not per vertex. Skinned geometry needs the whole block. */
         const int xf = xf_wanted();
         if (xf && G.on && !f.through && type != 6 && !c.clear) {
             const int skin = f.wt && xf >= 2;
@@ -3118,91 +1743,6 @@ GE_STAGE static void draw_prim(uint32_t arg) {
             }
         }
 #endif
-        /* A mesh from the mods in place of the game's model (a PS2 body, a head): the first primitive
-         * whose texture the hook recognizes is replaced by it and the instance's rest is hidden. */
-        if (f.wt && getenv("PES6_BONE_LOG")) {
-            static uint32_t seen[64];
-            static int nseen;
-            const uint32_t key = (g_node << 8) | (uint32_t)f.nweights;
-            int k = 0;
-            while (k < nseen && seen[k] != key) k++;
-            if (k == nseen && nseen < 64) {
-                seen[nseen++] = key;
-                fprintf(stderr, "[bone] nodo %08X huesos %d:", g_node, f.nweights);
-                for (int b = 0; b < f.nweights && b < 8; b++)
-                    fprintf(stderr, " (%.2f %.2f %.2f)", S.bone[b * 12 + 9], S.bone[b * 12 + 10], S.bone[b * 12 + 11]);
-                fprintf(stderr, " verts %u tex %dx%d mundo %.1f %.1f %.1f\n", count, c.tex.w, c.tex.h,
-                        S.world[9], S.world[10], S.world[11]);
-            }
-        }
-
-        g_mesh_skinned = f.wt != 0 && f.nweights > 0;   /* primitiva con huesos: cuerpo de jugador */
-        const pes6_ge_mesh *sub = NULL;
-        if ((S.vaddr & 0x0FFFFFFFu) >= g_hide_lo && (S.vaddr & 0x0FFFFFFFu) < g_hide_hi) drawable = 0;
-        /* Respaldo del estadio nativo P6M (p6mesh.c): stadiums.c sirve un 9583 minimo sin modelos
-         * ni texturas, pero si no se puede preparar se carga el original; todas sus variantes de
-         * VERTEXTYPE (0x19E, 0x459E, 0xC59E, 0x1059E, 0x1C59E, 0x1459E, 0x859E) comparten los bits
-         * bajos 0x19E (cuerpos/jugadores/balon usan 0x122) y se ocultan para no superponerlos. */
-        if (drawable && !f.through && !c.clear && g_scene_world_on &&
-            (S.cmd[C_VTYPE] & 0x1FF) == 0x19E)
-            drawable = 0;
-        const int slot = g_mesh && g_nface && c.textured ? face_slot(S.vaddr) : -1;
-        const pes6_ge_mesh *face = slot >= 0 ? hook_mesh(PES6_ANY_TEX, 0, 0) : NULL;
-        if (slot == 1 && face)
-            eye_ref_measure(&f, S.vaddr,
-                            f.idx ? (const uint8_t *)psp_mem_ptr(S.iaddr, count * ISZ[f.idx]) : NULL, count,
-                            f24(S.cmd[C_TEXSCALEU]), f24(S.cmd[C_TEXOFFSETU]),
-                            f24(S.cmd[C_TEXSCALEV]), f24(S.cmd[C_TEXOFFSETV]));
-        const int by_part = face && face->part[0] + face->part[1] + face->part[2] > 0;
-        if (by_part) {                  /* pieza a pieza: cada una en lugar de la del juego */
-            if (slot < 4 && !(g_face_done & (1u << slot))) mesh_draw(face, &c, slot);
-            g_face_done |= 1u << slot;
-            drawable = 0;
-        } else if (face && slot > 0) {  /* malla entera: los ojos y la boca del juego sobran */
-            drawable = 0;
-        }
-        if (drawable && g_body && c.textured && g_mesh_skinned) {
-            const uint32_t ta = ((S.cmd[C_TEXBUFW0] & 0xFF0000u) << 8) | S.cmd[C_TEXADDR0];
-            const pes6_ge_mesh *bm = NULL;
-            struct timespec t0, t1, t2;
-            clock_gettime(CLOCK_MONOTONIC, &t0);
-            /* la orden en curso y los CALL que llevan a ella, de dentro afuera (docs/88) */
-            uint32_t at[1 + CALL_DEPTH];
-            int nat = 0;
-            at[nat++] = g_dl_pc;
-            for (int d = g_dl_sp ? *g_dl_sp - 1 : -1; d >= 0; d--) at[nat++] = g_dl_stack[d][0] - 4;
-            const int mine = hook_body(at, nat, S.vaddr, ta & 0x0FFFFFFFu, f.nweights, &bm);
-            clock_gettime(CLOCK_MONOTONIC, &t1);
-            if (mine) {
-                if (bm) mesh_draw(bm, &c, -1);
-                drawable = 0;
-            }
-            clock_gettime(CLOCK_MONOTONIC, &t2);
-            body_cost((uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000000ll + (t1.tv_nsec - t0.tv_nsec)),
-                      (uint64_t)((t2.tv_sec - t1.tv_sec) * 1000000000ll + (t2.tv_nsec - t1.tv_nsec)));
-        }
-        if (drawable && c.textured && !f.through && !f.wt && !f.idx && count >= 3 && (S.cmd[C_VTYPE] & 0xFFFFFF) == 0x122) {
-            const pes6_ge_ball_fn bf = __atomic_load_n(&g_ball, __ATOMIC_ACQUIRE);
-            const pes6_ge_mesh *bm = NULL;
-            if (bf && hook_ball(bf, S.vaddr, count, &bm)) {                 /* the mod's PC ball instead of the game's */
-                if (bm) mesh_draw(bm, &c, -1);
-                drawable = 0;
-            }
-        }
-        if (drawable && g_mesh && !g_mesh_skip && !by_part && !g_face_done) {
-            if (!g_mesh_env) mesh_env();
-            if (g_mesh && c.textured) {
-                uint32_t ta = ((S.cmd[C_TEXBUFW0] & 0xFF0000u) << 8) | S.cmd[C_TEXADDR0];
-                sub = hook_mesh(ta & 0x0FFFFFFFu, c.tex.w, c.tex.h);
-            }
-        }
-        if (sub) { mesh_draw(sub, &c, -1); g_mesh_skip = 1;
-            g_mesh_tex = (((S.cmd[C_TEXBUFW0] & 0xFF0000u) << 8) | S.cmd[C_TEXADDR0]) & 0x0FFFFFFFu;
-            g_mesh_node = g_node; g_mesh_skipped = 0; }
-
-        /* La primitiva ya la sustituyo una malla (cara/pelo/cuerpo PS2): no transformar sus
-         * vertices en CPU para descartarlos despues. */
-        if (drawable && !sub) {
         uint32_t n = 0;
         for (uint32_t i = 0; i < count && i < MAX_VERTS; i++, n++) {
             uint32_t index = i;
@@ -3219,66 +1759,6 @@ GE_STAGE static void draw_prim(uint32_t arg) {
             if (!p) break;
 #endif
             vertex_transform(&f, p, &sh, c.textured, &g_verts[i]);
-            if (g_tr.uv && g_tr.uv_all && c.textured && !f.through && i == 0 && f.wt &&
-                (c.tex.w == 256 || c.tex.w == 128) && c.tex.w == 2 * c.tex.h && psp_display_vblanks() % 30 < 2)
-                /* where a skinned kit-sized texture is drawn: which side a kit is on */
-                fprintf(g_tr.uv, "P %016llx %llu %.1f %.1f %.1f\n", (unsigned long long)c.tex.name,
-                        (unsigned long long)psp_display_vblanks(), S.bone[9], S.bone[10], S.bone[11]);
-            if (g_tr.dl && c.textured && !f.through && i == 0 && g_dl_sp) {
-                static uint64_t seen_dl[1 << 16];
-                uint64_t key = (c.tex.name ^ (uint64_t)S.vaddr * 0x9E3779B97F4A7C15ull ^ S.cmd[C_VTYPE]) | 1;
-                uint32_t k = (uint32_t)(key >> 40) & 0xFFFF;
-                while (seen_dl[k] && seen_dl[k] != key) k = (k + 1) & 0xFFFF;
-                if (!seen_dl[k]) {
-                    seen_dl[k] = key;
-                    fprintf(g_tr.dl, "%016llx %dx%d %08X %08X", (unsigned long long)c.tex.name, c.tex.w,
-                            c.tex.h, c.tex.addr, g_dl_pc);
-                    for (int d = *g_dl_sp - 1; d >= 0; d--) fprintf(g_tr.dl, " %08X", g_dl_stack[d][0]);
-                    fputc('\n', g_tr.dl);
-                }
-            }
-            if (g_tr.uv && g_tr.uv_all && c.textured && !f.through && i == 0) {
-                /* each (texture, vertex buffer, vertex type) once */
-                static uint64_t seen[1 << 16];
-                uint64_t key = (c.tex.name ^ (uint64_t)S.vaddr * 0x9E3779B97F4A7C15ull ^ S.cmd[C_VTYPE]) | 1;
-                uint32_t k = (uint32_t)(key >> 40) & 0xFFFF;
-                while (seen[k] && seen[k] != key) k = (k + 1) & 0xFFFF;
-                if (!seen[k]) {
-                    seen[k] = key;
-                    fprintf(g_tr.uv, "%016llx %llu %llu %dx%d %u %06X %08X\n", (unsigned long long)c.tex.name,
-                            (unsigned long long)psp_display_vblanks(), (unsigned long long)g_stats.prims, c.tex.w,
-                            c.tex.h, count, S.cmd[C_VTYPE] & 0xFFFFFF, S.vaddr);
-                }
-            }
-            const int uv_size = g_tr.uv_w && c.tex.w == g_tr.uv_w && c.tex.h == g_tr.uv_h;
-            if (g_tr.uv && !g_tr.uv_all && c.textured && (uv_size || (!g_tr.uv_w && c.tex.name == g_tr.uv_name)) &&
-                !f.through && psp_display_vblanks() >= g_tr.uv_from) {
-                float x = 0, y = 0, z = 0;
-                if (f.pos == 2) { x = rds16(p + f.pos_off) / 32768.0f; y = rds16(p + f.pos_off + 2) / 32768.0f;
-                                  z = rds16(p + f.pos_off + 4) / 32768.0f; }
-                else if (f.pos == 3) { x = rdf(p + f.pos_off); y = rdf(p + f.pos_off + 4); z = rdf(p + f.pos_off + 8); }
-                else if (f.pos == 1) { x = (int8_t)p[f.pos_off] / 128.0f; y = (int8_t)p[f.pos_off + 1] / 128.0f;
-                                       z = (int8_t)p[f.pos_off + 2] / 128.0f; }
-                if (f.wt) {                      /* skinned: the model's pose, not the bones' frames */
-                    float sx = 0, sy = 0, sz = 0;
-                    for (int b = 0; b < f.nweights; b++) {
-                        const uint8_t *wp = p + f.wt_off;
-                        float w = f.wt == 1 ? (float)wp[b] / 128.0f
-                                : f.wt == 2 ? (float)rdu16(wp + b * 2) / 32768.0f : rdf(wp + b * 4);
-                        const float *B = S.bone + b * 12;
-                        sx += w * (x * B[0] + y * B[3] + z * B[6] + B[9]);
-                        sy += w * (x * B[1] + y * B[4] + z * B[7] + B[10]);
-                        sz += w * (x * B[2] + y * B[5] + z * B[8] + B[11]);
-                    }
-                    x = sx; y = sy; z = sz;
-                }
-                if (uv_size)
-                    fprintf(g_tr.uv, "%016llx %llu ", (unsigned long long)c.tex.name,
-                            (unsigned long long)psp_display_vblanks());
-                fprintf(g_tr.uv, "%.2f %.2f %.4f %.4f %.4f %llu %.3f %.3f %.3f %.3f %.3f %.3f\n", g_verts[i].u, g_verts[i].v,
-                        x, y, z, (unsigned long long)g_stats.prims, S.world[9], S.world[10], S.world[11],
-                        S.bone[9], S.bone[10], S.bone[11]);
-            }
         }
 
         if (g_debug_prims > 0 && g_stats.prims > g_debug_skip &&
@@ -3346,13 +1826,12 @@ GE_STAGE static void draw_prim(uint32_t arg) {
             }
         }
 
-        if (!sub && drawable) {    /* drawable = 0: la pieza del juego la sustituye la malla */
+        if (drawable) {
 #ifdef PES6_HAVE_GL
             if (G.on) gl_draw(&c, type, n);
             else
 #endif
             raster_parallel(&c, type, n);
-        }
         }
     }
 
@@ -3386,6 +1865,8 @@ static void block_transfer(uint32_t arg) {
 /* ---- 7. display lists ---------------------------------------------------- */
 
 #define MAX_LISTS  64
+
+#define CALL_DEPTH 32
 
 typedef struct {
     int used, done;
@@ -3452,25 +1933,19 @@ static void ge_deliver(void) {
     busy = 0;
 }
 
-static void rec_list(const ge_list *l);
-
 static void run_list(ge_list *l) {
     /* A list whose JUMPs form a cycle is ordinary (a game parks the GE on one
      * while it builds the next frame), so execution is bounded. */
     uint64_t budget = 1u << 24;
 
-    if (atomic_load_explicit(&g_rec_on, memory_order_relaxed) == 2) rec_list(l);
     g_stats.lists++;
     g_tex_epoch++;                   /* the CPU may have written texels since the last list */
-    g_dl_stack = l->stack;
-    g_dl_sp = &l->sp;
     while (budget--) {
         if (l->stall && l->pc == l->stall) return;
 
         const uint32_t word = rd32(l->pc);
         const uint32_t cmd = word >> 24, arg = word & 0x00FFFFFFu;
         const uint32_t at = l->pc;
-        g_dl_pc = at;
         l->pc += 4;
         g_stats.commands++;
         g_ophist[cmd]++;
@@ -3841,4 +2316,3 @@ int pes6_ge_capture(const char *path, uint32_t addr, uint32_t stride, int format
     return g_read.rc;
 }
 
-#include "ge_rec.c"
