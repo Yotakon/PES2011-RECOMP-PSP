@@ -675,6 +675,14 @@ static void show_message(const unsigned char *bits) {   /* la interfaz es quien 
     pthread_mutex_unlock(&g_lock);
 }
 
+/* "Controles > Mapear botones": la tecla de Android de cada botón de PSP (mando.txt, en este orden). */
+#define NMAP 12
+static const uint32_t MAP_BIT[NMAP] = { PSP_UP, PSP_DOWN, PSP_LEFT, PSP_RIGHT, PSP_CROSS, PSP_CIRCLE,
+                                        PSP_SQUARE, PSP_TRIANGLE, PSP_L, PSP_R, PSP_START, PSP_SELECT };
+static int g_map[NMAP] = { AKEYCODE_DPAD_UP, AKEYCODE_DPAD_DOWN, AKEYCODE_DPAD_LEFT, AKEYCODE_DPAD_RIGHT,
+                           AKEYCODE_BUTTON_A, AKEYCODE_BUTTON_B, AKEYCODE_BUTTON_X, AKEYCODE_BUTTON_Y,
+                           AKEYCODE_BUTTON_L1, AKEYCODE_BUTTON_R1, AKEYCODE_BUTTON_START, AKEYCODE_BUTTON_SELECT };
+
 /* Una línea de un archivo que deja el menú (LauncherActivity) en la carpeta interna de la app. */
 static int menu_file(const char *name, char *line, size_t size) {
     char path[512];
@@ -692,6 +700,11 @@ static void menu_choices(void) {
     snprintf(g_iso, sizeof g_iso, "%s", menu_file("iso.txt", line, sizeof line) ? line : ISO);
     g_controls_mode = 0;
     if (menu_file("controles.txt", line, sizeof line)) sscanf(line, "tactiles=%d", &g_controls_mode);
+    if (menu_file("mando.txt", line, sizeof line)) {
+        int m[NMAP];
+        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5], &m[6],
+                   &m[7], &m[8], &m[9], &m[10], &m[11]) == NMAP) memcpy(g_map, m, sizeof g_map);
+    }
     int volume = 100, mono = 0;
     if (menu_file("sonido.txt", line, sizeof line)) sscanf(line, "volumen=%d mono=%d", &volume, &mono);
     atomic_store(&g_volume, volume < 0 ? 0 : volume > 100 ? 100 : volume);
@@ -782,21 +795,9 @@ static void on_cmd(struct android_app *app, int32_t cmd) {
 }
 
 static uint32_t key_bit(int code) {
-    switch (code) {
-    case AKEYCODE_DPAD_UP: return PSP_UP;
-    case AKEYCODE_DPAD_DOWN: return PSP_DOWN;
-    case AKEYCODE_DPAD_LEFT: return PSP_LEFT;
-    case AKEYCODE_DPAD_RIGHT: return PSP_RIGHT;
-    case AKEYCODE_BUTTON_A: return PSP_CROSS;
-    case AKEYCODE_BUTTON_B: return PSP_CIRCLE;
-    case AKEYCODE_BUTTON_X: return PSP_SQUARE;
-    case AKEYCODE_BUTTON_Y: return PSP_TRIANGLE;
-    case AKEYCODE_BUTTON_L1: return PSP_L;
-    case AKEYCODE_BUTTON_R1: return PSP_R;
-    case AKEYCODE_BUTTON_START: return PSP_START;
-    case AKEYCODE_BUTTON_SELECT: return PSP_SELECT;
-    default: return 0;
-    }
+    for (int i = 0; i < NMAP; i++)
+        if (g_map[i] == code) return MAP_BIT[i];
+    return 0;
 }
 
 static int32_t on_input(struct android_app *app, AInputEvent *ev) {
@@ -820,7 +821,14 @@ static int32_t on_input(struct android_app *app, AInputEvent *ev) {
         const float hy = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_HAT_Y, 0);
         g_ax = (uint8_t)(128 + (int)(x * 127.0f));
         g_ay = (uint8_t)(128 + (int)(y * 127.0f));
-        g_hat = (hx < -0.5f ? PSP_LEFT : hx > 0.5f ? PSP_RIGHT : 0) | (hy < -0.5f ? PSP_UP : hy > 0.5f ? PSP_DOWN : 0);
+        /* La cruceta y los gatillos que llegan como ejes pasan por el mismo mapeo que las teclas. */
+        const float lt = fmaxf(AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_LTRIGGER, 0),
+                               AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_BRAKE, 0));
+        const float rt = fmaxf(AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_RTRIGGER, 0),
+                               AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_GAS, 0));
+        g_hat = (hx < -0.5f ? key_bit(AKEYCODE_DPAD_LEFT) : hx > 0.5f ? key_bit(AKEYCODE_DPAD_RIGHT) : 0) |
+                (hy < -0.5f ? key_bit(AKEYCODE_DPAD_UP) : hy > 0.5f ? key_bit(AKEYCODE_DPAD_DOWN) : 0) |
+                (lt > 0.5f ? key_bit(AKEYCODE_BUTTON_L2) : 0) | (rt > 0.5f ? key_bit(AKEYCODE_BUTTON_R2) : 0);
         update_pad();
         return 1;
     }

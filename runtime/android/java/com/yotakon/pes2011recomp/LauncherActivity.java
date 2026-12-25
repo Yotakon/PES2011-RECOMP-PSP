@@ -19,6 +19,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
@@ -74,7 +75,7 @@ public final class LauncherActivity extends Activity {
             "https://api.github.com/repos/Yotakon/PES2011-RECOMP-PSP/releases?per_page=30";
     private static final float[] UPDATE = { -356, 852, -26, 916 };
     private boolean checking;
-    private enum Screen { MENU, UPDATE, SOUND, INFO, GRAPHICS, CONTROLS, DATA, FILES }
+    private enum Screen { MENU, UPDATE, SOUND, INFO, GRAPHICS, CONTROLS, DATA, FILES, MAPPING }
     private Screen screen = Screen.MENU;
     private int armed = -1;                       /* casilla ya tocada: el segundo toque entra */
     private float dw = W;                         /* ancho lógico de la pantalla */
@@ -221,6 +222,7 @@ public final class LauncherActivity extends Activity {
     /* ---- paneles propios: cada uno es una lista de botones (zona, texto, acción) ---- */
     private static final class Item {
         final float[] r; final String label; final boolean chosen, twice; final Runnable action;
+        int icon = -1;                      /* botón de PSP que se dibuja delante del texto */
         Item(float[] r, String label, boolean chosen, boolean twice, Runnable action) {
             this.r = r; this.label = label; this.chosen = chosen; this.twice = twice; this.action = action;
         }
@@ -231,6 +233,36 @@ public final class LauncherActivity extends Activity {
     private int fullChoice;                       /* 0: original; 1: pantalla completa */
     private int controlsChoice;                   /* 0: ocultar con mando; 1: visibles; 2: ocultos */
     private int volume = 100, mono;               /* volumen general 0..100; 1: salida mono */
+
+    /* Mapeo del mando: qué tecla de Android hace de cada botón de PSP (el mismo orden que en main.c). */
+    private static final int[] PAD_DEFAULT = { KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_BUTTON_A,
+            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
+            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_START,
+            KeyEvent.KEYCODE_BUTTON_SELECT };
+    private final int[] pad = PAD_DEFAULT.clone();
+    private int waiting = -1;                     /* botón de PSP que espera su tecla */
+    private boolean trigL, trigR;                 /* gatillos que llegan como eje */
+
+    private static String keyName(int code) {
+        switch (code) {
+            case 0: return "\u2014";
+            case KeyEvent.KEYCODE_DPAD_UP: return "Cruceta \u2191";
+            case KeyEvent.KEYCODE_DPAD_DOWN: return "Cruceta \u2193";
+            case KeyEvent.KEYCODE_DPAD_LEFT: return "Cruceta \u2190";
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return "Cruceta \u2192";
+            default: return KeyEvent.keyCodeToString(code).replace("KEYCODE_", "").replace("BUTTON_", "");
+        }
+    }
+
+    /* La tecla queda en el botón que se estaba cambiando; si ya la tenía otro, se intercambian. */
+    private void assign(int code) {
+        for (int i = 0; i < pad.length; i++) if (pad[i] == code) pad[i] = pad[waiting];
+        pad[waiting] = code;
+        waiting = -1;
+        sound.play(UiSound.OK, volume);
+        saveChoices();
+    }
 
     private static final String DEFAULT_ISO = "/sdcard/PES2011Recomp/PES2011.iso";
     private static final int ROWS = 7;
@@ -252,6 +284,7 @@ public final class LauncherActivity extends Activity {
         iso = pref.getString("iso", DEFAULT_ISO);
         volume = pref.getInt("volumen", 100);
         mono = pref.getInt("mono", 0);
+        for (int i = 0; i < pad.length; i++) pad[i] = pref.getInt("mando" + i, PAD_DEFAULT[i]);
     }
 
     /* El juego lee estos archivos al arrancar. */
@@ -265,6 +298,14 @@ public final class LauncherActivity extends Activity {
         prefs().edit().putInt("escala", scaleChoice).putInt("completa", fullChoice)
                 .putInt("tactiles", controlsChoice).putString("iso", iso)
                 .putInt("volumen", volume).putInt("mono", mono).apply();
+        final SharedPreferences.Editor map = prefs().edit();
+        final StringBuilder keys = new StringBuilder();
+        for (int i = 0; i < pad.length; i++) {
+            map.putInt("mando" + i, pad[i]);
+            keys.append(pad[i]).append(' ');
+        }
+        map.apply();
+        write("mando.txt", keys.toString().trim() + "\n");
         write("graficos.txt", "escala=" + scaleChoice + " completa=" + fullChoice + "\n");
         write("controles.txt", "tactiles=" + controlsChoice + "\n");
         write("iso.txt", iso + "\n");
@@ -300,6 +341,7 @@ public final class LauncherActivity extends Activity {
     private boolean ready() { return Environment.isExternalStorageManager() && isPes2011(new File(iso)); }
 
     private void open(Screen next) {
+        waiting = -1;
         screen = next;
         focus = 0;
         armed = -1;
@@ -308,7 +350,7 @@ public final class LauncherActivity extends Activity {
 
     private void back() {
         sound.play(UiSound.BACK, volume);
-        open(screen == Screen.FILES ? Screen.DATA : Screen.MENU);
+        open(screen == Screen.FILES ? Screen.DATA : screen == Screen.MAPPING ? Screen.CONTROLS : Screen.MENU);
     }
 
     /* una opción de panel: "Volver" suena como atrás (lo pone back()), el resto como aceptar */
@@ -440,6 +482,24 @@ public final class LauncherActivity extends Activity {
                                                "Hidden while a gamepad is connected.")
                     : controlsChoice == 1 ? t("Visibles aunque haya un mando.", "Shown even with a gamepad.")
                     : t("Solo se puede jugar con mando.", "A gamepad is needed to play."), 406, 24, dim, false);
+            line(c, p, t("Mando físico", "Gamepad"), 468, 30, GREEN, true);
+            add(rect(286, 500, 540, 74), t("MAPEAR BOTONES", "MAP BUTTONS"), false, false, () -> open(Screen.MAPPING));
+        } else if (screen == Screen.MAPPING) {
+            title(c, p, t("MANDO", "GAMEPAD"), later);
+            for (int i = 0; i < pad.length; i++) {          /* tres columnas por cuatro filas */
+                final int v = i;
+                add(rect(286 + (i / 4) * 372, 230 + (i % 4) * 92, 356, 74),
+                        waiting == i ? t("pulsa...", "press...") : keyName(pad[i]),
+                        waiting == i, false, () -> waiting = waiting == v ? -1 : v);
+                items.get(items.size() - 1).icon = i;
+            }
+            line(c, p, waiting >= 0 ? t("Pulsa en el mando el botón que quieres usar.", "Press the gamepad button to use.")
+                    : t("Elige un botón de PSP para cambiarlo.", "Choose a PSP button to change it."), 640, 24, dim, false);
+            add(rect(404, 776, 420, 74), t("RESTABLECER", "RESET"), false, false, () -> {
+                System.arraycopy(PAD_DEFAULT, 0, pad, 0, pad.length);
+                waiting = -1;
+                saveChoices();
+            });
         } else if (screen == Screen.DATA) {
             final boolean access = Environment.isExternalStorageManager();
             final boolean ok = access && isPes2011(new File(iso));
@@ -474,7 +534,7 @@ public final class LauncherActivity extends Activity {
             if (entries.isEmpty()) line(c, p, t("No hay carpetas ni archivos .iso aquí.", "No folders or .iso files here."), y + 40, 26, dim, false);
         }
         /* En el panel de actualización los dos botones van en pareja, centrados en el panel. */
-        add(screen == Screen.UPDATE ? rect(848, 776, 420, 74) : rect(620, 776, 432, 74),
+        add(screen == Screen.UPDATE || screen == Screen.MAPPING ? rect(848, 776, 420, 74) : rect(620, 776, 432, 74),
                 t("VOLVER", "BACK"), false, false, this::back);
         focus = Math.max(0, Math.min(focus, items.size() - 1));
         for (int i = 0; i < items.size(); i++) {
@@ -490,13 +550,72 @@ public final class LauncherActivity extends Activity {
             p.setColor(it.chosen ? 0xFF101010 : 0xFFE7E7E7);
             p.setTypeface(Typeface.DEFAULT_BOLD);
             p.setTextSize(28);
-            final float room = r[2] - r[0] - 30, w = p.measureText(it.label);
+            final float left = it.icon >= 0 ? r[0] + 76 : r[0];
+            final float room = r[2] - left - 30, w = p.measureText(it.label);
             if (w > room) p.setTextScaleX(room / w);
             p.setTextAlign(Paint.Align.CENTER);
-            c.drawText(it.label, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2 + 10, p);
+            c.drawText(it.label, (left + r[2]) / 2, (r[1] + r[3]) / 2 + 10, p);
             p.setTextAlign(Paint.Align.LEFT);
             p.setTextScaleX(1);
+            if (it.icon >= 0) pspIcon(c, p, it.icon, r[0] + 44, (r[1] + r[3]) / 2);
         }
+    }
+
+    /* Los botones de la PSP, en el orden del mapeo: cruceta, ✕ ○ □ △, L, R, START y SELECT. */
+    private void pspIcon(Canvas c, Paint p, int i, float x, float y) {
+        final int body = 0xFF2B2B2B, edge = 0xFF8A8A8A, white = 0xFFE7E7E7;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(body);
+        if (i < 4) {                                        /* cruceta, con la dirección encendida */
+            c.drawRoundRect(x - 9, y - 27, x + 9, y + 27, 4, 4, p);
+            c.drawRoundRect(x - 27, y - 9, x + 27, y + 9, 4, 4, p);
+            final int[][] dir = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
+            final float dx = dir[i][0], dy = dir[i][1];
+            final Path arrow = new Path();
+            arrow.moveTo(x + dx * 25, y + dy * 25);
+            arrow.lineTo(x + dx * 11 - dy * 8, y + dy * 11 + dx * 8);
+            arrow.lineTo(x + dx * 11 + dy * 8, y + dy * 11 - dx * 8);
+            arrow.close();
+            p.setColor(white);
+            c.drawPath(arrow, p);
+        } else if (i < 8) {                                 /* botones de acción, con su color */
+            c.drawCircle(x, y, 27, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(4);
+            if (i == 4) {
+                p.setColor(0xFF8FA8E8);
+                c.drawLine(x - 11, y - 11, x + 11, y + 11, p);
+                c.drawLine(x - 11, y + 11, x + 11, y - 11, p);
+            } else if (i == 5) {
+                p.setColor(0xFFF07870);
+                c.drawCircle(x, y, 13, p);
+            } else if (i == 6) {
+                p.setColor(0xFFE29AD0);
+                c.drawRect(x - 11, y - 11, x + 11, y + 11, p);
+            } else {
+                p.setColor(0xFF4FD1B0);
+                final Path tri = new Path();
+                tri.moveTo(x, y - 14);
+                tri.lineTo(x + 13, y + 9);
+                tri.lineTo(x - 13, y + 9);
+                tri.close();
+                c.drawPath(tri, p);
+            }
+        } else {                                            /* gatillos y píldoras */
+            final float hw = 29, hh = i < 10 ? 18 : 12, round = i < 10 ? 8 : 12;
+            c.drawRoundRect(x - hw, y - hh, x + hw, y + hh, round, round, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2);
+            p.setColor(edge);
+            c.drawRoundRect(x - hw, y - hh, x + hw, y + hh, round, round, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(white);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(i < 10 ? 24 : 13);
+            c.drawText(i == 8 ? "L" : i == 9 ? "R" : i == 10 ? "START" : "SELECT", x, y + (i < 10 ? 9 : 5), p);
+            p.setTextAlign(Paint.Align.LEFT);
+        }
+        p.setStyle(Paint.Style.FILL);
     }
 
     /* Mando: izquierda/derecha dentro de la fila; arriba/abajo a la fila vecina (o desplaza la lista). */
@@ -854,10 +973,32 @@ public final class LauncherActivity extends Activity {
             return true;
         }
 
+        /* L2/R2 en los mandos que los mandan como eje: se asignan como sus teclas. */
+        @Override public boolean onGenericMotionEvent(MotionEvent e) {
+            final boolean l = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.5f;
+            final boolean r = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)) > 0.5f;
+            final int code = l && !trigL ? KeyEvent.KEYCODE_BUTTON_L2 : r && !trigR ? KeyEvent.KEYCODE_BUTTON_R2 : 0;
+            trigL = l;
+            trigR = r;
+            if (waiting >= 0 && code != 0) {
+                assign(code);
+                invalidate();
+                return true;
+            }
+            return super.onGenericMotionEvent(e);
+        }
+
         @Override public boolean onKeyDown(int code, KeyEvent e) {
             final boolean ok = code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_ENTER
                     || code == KeyEvent.KEYCODE_DPAD_CENTER;
             armed = -1;
+            if (waiting >= 0) {                     /* la siguiente tecla es la elegida */
+                if (e.getRepeatCount() > 0) return true;
+                if (code == KeyEvent.KEYCODE_BACK) waiting = -1;
+                else assign(code);
+                invalidate();
+                return true;
+            }
             final int before = screen == Screen.MENU ? selected : focus;
             if (screen != Screen.MENU) {
                 final boolean dpad = code >= KeyEvent.KEYCODE_DPAD_UP && code <= KeyEvent.KEYCODE_DPAD_RIGHT;

@@ -1,3 +1,2 @@
-- Gráficos: el dibujado corre en su propio hilo, para mejorar la fluidez.
-- Actualizaciones: nuevo botón de actualización en el menú, apagado si no hay versión nueva y verde con brillo si la hay; botones de la ventana de cambios centrados.
-- Diagnóstico: el registro muestra el tiempo por fotograma del juego y de los gráficos.
+- Juego: corregido un congelamiento entre el hilo del juego y el de los gráficos.
+- Controles: mapeo de los botones del mando físico, con iconos de PSP, en Controles > Mapear botones.
