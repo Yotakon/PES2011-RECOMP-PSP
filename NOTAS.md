@@ -1,1 +1,2 @@
 - Código: renombrado el prefijo PES6 a PES11 en APIs, macros, variables de entorno, scripts y archivos; atribuciones legales conservadas en NOTICE/README.
+- Datos: guardado del Archivo de opciones con escritura atómica (temporal + rename) y comprobación de `fflush`/`fclose`/errores en el savedata, con registro de la causa si falla; pendiente de probar en el juego.

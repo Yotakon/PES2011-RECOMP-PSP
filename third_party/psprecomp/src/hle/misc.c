@@ -316,6 +316,7 @@ static char g_sd_pick[21];                          /* the save the player chose
 #define SD_MSDATA    0x5D4
 #define SD_UTILDATA  0x5D8
 
+#include <errno.h>
 #include <sys/stat.h>
 
 /* PES11PORT: the save directory -- <io root>/SAVEDATA, or PES11_SAVEDATA when the
@@ -382,23 +383,62 @@ static uint32_t sd_load(uint32_t p) {
     return 0;
 }
 
+/* Escribe un fichero del savedata comprobando todo el camino: crear, escribir,
+ * vaciar y cerrar. Primero en un temporal de la misma carpeta y rename (deja
+ * el fichero anterior intacto si falla); si no se puede, directo. Un fallo de
+ * fclose/fflush antes pasaba inadvertido y el juego daba el guardado por bueno. */
+static int sd_write(const char *path, const void *data, uint32_t size) {
+    char tmp[1100];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    if (f) {
+        const size_t put = size ? fwrite(data, 1, size, f) : 0;
+        int ok = !size || put == size;
+        if (ok && fflush(f) != 0) ok = 0;
+        if (fclose(f) != 0) ok = 0;
+        if (ok && rename(tmp, path) == 0) return 0;
+        fprintf(stderr, "psprecomp: savedata: no se pudo guardar %s (temporal %s): %s\n",
+                path, tmp, strerror(errno));
+        remove(tmp);
+    } else {
+        fprintf(stderr, "psprecomp: savedata: no se pudo crear %s: %s\n", tmp, strerror(errno));
+    }
+    f = fopen(path, "wb");
+    if (!f) {
+        fprintf(stderr, "psprecomp: savedata: no se pudo abrir %s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    const size_t put = size ? fwrite(data, 1, size, f) : 0;
+    int ok = !size || put == size;
+    if (ok && fflush(f) != 0) ok = 0;
+    if (fclose(f) != 0) ok = 0;
+    if (!ok) {
+        fprintf(stderr, "psprecomp: savedata: escritura incompleta %s (%u bytes): %s\n",
+                path, size, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
 static uint32_t sd_save(uint32_t p) {
     char path[1024], dir[768], base[640];
     sd_base(base, sizeof base);
     sd_mkdirs(base);
     sd_dir(p, dir, sizeof dir);
-    mkdir(dir, 0755);
+    if (mkdir(dir, 0755) != 0 && errno != EEXIST)
+        fprintf(stderr, "psprecomp: savedata: no se pudo crear la carpeta %s: %s\n",
+                dir, strerror(errno));
     const uint32_t buf = psp_read32(p + SD_DATABUF), size = psp_read32(p + SD_DATASIZE);
-    const void *src = psp_mem_ptr(buf, size);
+    const void *src = size ? psp_mem_ptr(buf, size) : (void *)"";
     sd_file(p, NULL, path, sizeof path);
-    FILE *f = src ? fopen(path, "wb") : NULL;
-    if (!f) return 0x80110383u;                       /* SAVE_ACCESS_ERROR */
-    const int ok = fwrite(src, 1, size, f) == size;
-    fclose(f);
-    if (!ok) return 0x80110383u;
+    if (!src) {
+        fprintf(stderr, "psprecomp: savedata: buffer 0x%08X (%u bytes) fuera de la RAM\n", buf, size);
+        return 0x80110383u;                           /* SAVE_ACCESS_ERROR */
+    }
+    if (sd_write(path, src, size) != 0) return 0x80110383u;
     const void *sfo = psp_mem_ptr(p + SD_SFO, SD_SFO_SIZE);
     sd_file(p, "PARAM.BIN", path, sizeof path);
-    if (sfo && (f = fopen(path, "wb")) != NULL) { fwrite(sfo, 1, SD_SFO_SIZE, f); fclose(f); }
+    if (!sfo || sd_write(path, sfo, SD_SFO_SIZE) != 0) return 0x80110383u;
     return 0;
 }
 
