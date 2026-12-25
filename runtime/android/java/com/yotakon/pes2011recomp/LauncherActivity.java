@@ -520,7 +520,8 @@ public final class LauncherActivity extends Activity {
                 add(rect(286 + i * 224, 290, 204, 74), i == 0 ? "Auto" : i + "x", scaleChoice == i, false,
                         () -> { scaleChoice = v; saveChoices(); });
             }
-            line(c, p, scaleChoice == 0 ? t("Auto: según el alto de la pantalla, hasta 3x.", "Auto: from the screen height, up to 3x.")
+            line(c, p, scaleChoice == 0 ? t("Auto: según el alto de la pantalla, hasta 3x; con pantalla completa baja si el cuadro es más ancho.",
+                                            "Auto: from the screen height, up to 3x; in full screen it steps down for a wider frame.")
                     : (480 * scaleChoice) + " x " + (272 * scaleChoice)
                       + (scaleChoice == 4 ? t("  (puede bajar la fluidez)", "  (may lower the frame rate)") : ""), 392, 24, dim, false);
             line(c, p, t("Formato de la imagen", "Picture format"), 442, 30, GREEN, true);

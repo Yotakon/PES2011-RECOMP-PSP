@@ -43,7 +43,9 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   paneles de selección de uniforme.
 - Android: "Pantalla completa" calcula el ancho del cuadro como el par más cercano a
   `272·anchoVentana/altoVentana` (`480..1024`); "Original (PSP)" mantiene 480x272. El ancho se
-  actualiza al cambiar la ventana y se aplica también a `camera.c`.
+  actualiza al cambiar la ventana y se aplica también a `camera.c`. La resolución automática no
+  supera el presupuesto de píxeles de 480x272 a 3x (`1440x816`): en un cuadro ancho de 1080p baja
+  de 3x a 2x; las resoluciones manuales se respetan.
 - Pruebas de escritorio sin ventana: `PES11_GPU=1` con `-DPES11_USE_VK -DPES11_VK_HEADLESS` (lavapipe)
   y `PES11_WIDE=<ancho>`; `PES2011_SHOTS` captura el cuadro ancho y `PES11_CAPTURE_FULL=1` la
   resolución interna. Comprobado en escritorio (Vulkan/lavapipe) a 604x272: menús (incluida la

@@ -130,11 +130,26 @@ static void apply_window(void) {
 static int g_full;        /* pantalla completa: cuadro ancho en vez de 480x272 */
 static int g_wide, g_wide_max;
 
-static int target_wide(void) {
-    if (!g_full || g_w <= 0 || g_h <= 0 || (int64_t)g_w * 272 <= (int64_t)g_h * 480) return 480;
+static int frame_wide(int full) {
+    if (!full || g_w <= 0 || g_h <= 0 || (int64_t)g_w * 272 <= (int64_t)g_h * 480) return 480;
     int w = (int)(((long long)g_w * 272 + g_h) / (2LL * g_h)) * 2;
     if (w > 1024) w = 1024;
     return w < 480 ? 480 : w;
+}
+
+static int target_wide(void) { return frame_wide(g_full); }
+
+/* Resolución automática: la del alto de pantalla (hasta 3x), sin superar el coste de píxeles de
+ * 480x272 a 3x (1440x816): en un cuadro ancho baja de 3x a 2x en pantallas de 1080 de alto. */
+static int auto_scale(int full) {
+    int s = g_h / 272;
+    if (s > 3) s = 3;
+    if (s < 1) s = 1;
+    if (full) {
+        const int wide = frame_wide(1);
+        while (s > 1 && (long long)wide * 272 * s * s > 1440LL * 816) s--;
+    }
+    return s;
 }
 
 static void wide_max_job(uint64_t w, uint64_t unused) {
@@ -154,19 +169,17 @@ static void update_wide(void) {
 }
 
 static void graphics_prefs(int *scale, int *full) {
-    *scale = g_h / 272;
-    *scale = *scale > 3 ? 3 : *scale < 1 ? 1 : *scale;
     *full = (int64_t)g_w * 9 > (int64_t)g_h * 16;
+    int s = 0, c = -1;
     char path[512];
     snprintf(path, sizeof path, "%s/graficos.txt", g_app->activity->internalDataPath);
     FILE *f = fopen(path, "r");
-    if (!f) return;
-    int s = 0, c = -1;
-    if (fscanf(f, "escala=%d completa=%d", &s, &c) >= 2) {
-        if (s >= 1 && s <= 4) *scale = s;
-        if (c == 0 || c == 1) *full = c;
+    if (f) {
+        if (fscanf(f, "escala=%d completa=%d", &s, &c) >= 2 && (c == 0 || c == 1)) *full = c;
+        fclose(f);
     }
-    fclose(f);
+    *scale = auto_scale(*full);
+    if (s >= 1 && s <= 4) *scale = s;
 }
 
 static int vk_start(void) {
