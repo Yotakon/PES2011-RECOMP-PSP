@@ -43,7 +43,7 @@ enum { PSP_SELECT = 0x1, PSP_START = 0x8, PSP_UP = 0x10, PSP_RIGHT = 0x20, PSP_D
        PSP_LEFT = 0x80, PSP_L = 0x100, PSP_R = 0x200, PSP_TRIANGLE = 0x1000, PSP_CIRCLE = 0x2000,
        PSP_CROSS = 0x4000, PSP_SQUARE = 0x8000 };
 
-/* ge_vk.c (Vulkan); los nombres pes6_ge_gl_* son compartidos con el backend GL. */
+/* ge_vk.c (Vulkan); conserva los nombres pes6_ge_gl_* de la interfaz del GE. */
 void pes6_vk_set_window(void *w);
 void pes6_vk_swap(void);
 void pes6_vk_overlay(const void *verts, int n, int w, int h);

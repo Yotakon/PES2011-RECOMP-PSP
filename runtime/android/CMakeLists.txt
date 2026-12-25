@@ -27,7 +27,7 @@ set_target_properties(pes2011 PROPERTIES CXX_STANDARD 17)
 # El EBOOT.elf que sale de la ISO de ULUS10553 (tamaño y FNV-1a 64): debe ser el que se recompiló.
 set_source_files_properties(${ROOT}/runtime/common/iso_eboot.c PROPERTIES COMPILE_DEFINITIONS
     "PES6_EBOOT_SIZE=3146744;PES6_EBOOT_FNV=0xD4E8EE4A5FD4F877ull")
-target_compile_definitions(pes2011 PRIVATE PES6_HAVE_GL=1 PES6_USE_VK=1)
+target_compile_definitions(pes2011 PRIVATE PES6_USE_VK=1)
 # GE en Vulkan: shaders -> SPIR-V -> cabecera C
 file(GLOB GLSLC_DIRS LIST_DIRECTORIES true "${ANDROID_NDK}/shader-tools/*")
 find_program(GLSLC glslc HINTS ${GLSLC_DIRS} NO_CMAKE_FIND_ROOT_PATH REQUIRED)

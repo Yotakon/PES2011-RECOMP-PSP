@@ -17,6 +17,5 @@ void pes6_at3_close(pes6_at3 *d);
 int pes6_at3_decode(pes6_at3 *d, const uint8_t *frame, int len, int16_t *out, int max_samples);
 void pes6_at3_flush(pes6_at3 *d);
 
-int pes6_at3_available(void);       /* 0 when built without libavcodec */
 
 #endif

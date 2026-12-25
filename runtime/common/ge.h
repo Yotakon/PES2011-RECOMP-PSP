@@ -28,7 +28,6 @@ typedef struct {
     uint64_t skipped_prims;      /* kicked but not drawable yet (lines, patches, ...) */
 } pes6_ge_stats;
 
-const pes6_ge_stats *pes6_ge_get_stats(void);
 void pes6_ge_report(FILE *out);
 
 /* Convert a guest framebuffer (address, stride in pixels, GE pixel format
@@ -41,25 +40,16 @@ int pes6_ge_capture(const char *path, uint32_t addr, uint32_t stride, int format
 uint64_t pes6_ge_lists(void);   /* listas de dibujo ejecutadas */
 int pes6_ge_read_rgba(uint32_t *out, uint32_t addr, uint32_t stride, int format);
 
-int pes6_ge_capture_depth(const char *path);
-
-/* GPU rasterization (built with PES6_HAVE_GL; see ge_vk.c). With a GL context
- * current, pes6_ge_gl_enable sends every primitive to the GPU from then on,
- * at `scale` x 480x272. Each vblank the host calls pes6_ge_gl_present with the
- * displayed buffer's address; if it returns 0 the GPU does not hold that
- * buffer and the host passes its pixels (480x272 RGBA) to
+/* GPU rasterization on Vulkan (PES6_USE_VK=1; see ge_vk.c). pes6_ge_gl_enable sends
+ * every primitive to the GPU from then on, at `scale` x 480x272. Each vblank the host
+ * calls pes6_ge_gl_present with the displayed buffer's address; if it returns 0 the
+ * GPU does not hold that buffer and the host passes its pixels (480x272 RGBA) to
  * pes6_ge_gl_present_pixels instead. */
 int  pes6_ge_gl_enable(int scale);
-void pes6_ge_gl_raster(int on);                     /* 0: software raster, GL presents only */
 void pes6_ge_gl_configure(int scale, int smooth_textures, int smooth_present);
 void pes6_ge_gl_set_stretch(int on);   /* 1: la imagen llena la pantalla */
-/* Vulkan: times the slot's vertex ring had to wait for the GPU (mid-frame wrap) and had to grow. */
-void pes6_ge_vb_stats(unsigned *wrap, unsigned *grow);
 int  pes6_ge_gl_present(uint32_t display_addr, int win_w, int win_h);
 void pes6_ge_gl_present_pixels(const uint32_t *rgba, int win_w, int win_h);
-void pes6_ge_gl_present_image(const uint32_t *rgba, int w, int h, int win_w, int win_h);   /* any size */
-void pes6_ge_gl_set_wide_max(int max);   /* targets this many PSP pixels across */
-void pes6_ge_gl_set_wide(int w);         /* ... and this frame's width, 480 .. max */
 
 /* The GE on a thread of its own. From pes6_ge_thread_start on, that thread owns the
  * GL context -- the caller must have released it, and on_thread, run there first, takes it -- and
@@ -74,9 +64,5 @@ void pes6_ge_post(pes6_ge_job fn, uint64_t a, uint64_t b);
 void pes6_ge_call(void (*fn)(void));
 /* The GE thread's CPU so far, and how long the game has waited for it. */
 void pes6_ge_thread_stats(uint64_t *cpu_ns, uint64_t *wait_ns);
-
-/* The framebuffer format/stride the game last selected for drawing. */
-int      pes6_ge_fb_format(void);
-uint32_t pes6_ge_fb_stride(void);
 
 #endif

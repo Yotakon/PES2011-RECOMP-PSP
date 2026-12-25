@@ -31,7 +31,7 @@
 #include <string.h>
 
 /* PES6_GE_PROFILE: keep the pipeline stages out of line so a sampling profiler can tell
- * them apart (docs/18 §7); no effect otherwise. */
+ * them apart; no effect otherwise. */
 #ifdef PES6_GE_PROFILE
 #define GE_STAGE __attribute__((noinline))
 #else
@@ -1078,7 +1078,7 @@ static float *g_xf_blocks;           /* the blocks of the flush being built */
 static int g_xf_nblocks, g_xf_maxblocks;
 static int g_xf_capped;              /* primitives that fell back to the CPU (the ring was full) */
 static int g_xf_last1 = -1, g_xf_last1_mode;   /* the last block, to share it when the state repeats */
-#ifdef PES6_HAVE_GL
+#ifdef PES6_USE_VK
 static int g_xf_backend;
 static int g_xf_env = -1;
 static float g_xf_m[16];
@@ -1099,7 +1099,7 @@ static int xf_wanted(void) {
 }
 #endif
 
-#ifdef PES6_HAVE_GL
+#ifdef PES6_USE_VK
 /* The block the vertex shader reads for one skinned draw, laid out as vec4 arrays (std140): eight
  * bone matrices (four columns each), the world matrix, the four lights, the material and the fog
  * row. It mirrors what light_vertex does, so the GPU and the CPU agree. Returns its index, or -1. */
@@ -1621,12 +1621,8 @@ void pes6_ge_thread_stats(uint64_t *cpu_ns, uint64_t *wait_ns) {
     *wait_ns = atomic_load_explicit(&T.wait_ns, memory_order_relaxed);
 }
 
-#ifdef PES6_HAVE_GL
 #ifdef PES6_USE_VK
-#include "ge_vk.c"          /* the same, on Vulkan (docs/43-vulkan.md) */
-#else
-#include "ge_gl.c"          /* GPU rasterization; shares this file's private types */
-#endif
+#include "ge_vk.c"          /* GPU rasterization on Vulkan */
 #endif
 
 /* PES6_GE_NODRAW=1: lists, signals and vertex addresses as ever, but no triangle set up or drawn -- for
@@ -1713,7 +1709,7 @@ GE_STAGE static void draw_prim(uint32_t arg) {
             sh.fog_end = f24(S.cmd[C_FOGEND]);
             sh.fog_scale = f24(S.cmd[C_FOGSCALE]);
         }
-#ifdef PES6_HAVE_GL
+#ifdef PES6_USE_VK
         if (G.on && type != 6 && g_debug_prims <= 0) sh.screen = 0;
 #endif
         if (!sh.screen && !f.through) {
@@ -1724,7 +1720,7 @@ GE_STAGE static void draw_prim(uint32_t arg) {
         }
         g_xf_prim = 0;
         g_xf_bone = -1;
-#ifdef PES6_HAVE_GL
+#ifdef PES6_USE_VK
         /* Hardware transform (PES6_GPU_XFORM): once per primitive. !screen takes the projection
          * this primitive already folded; the chained mode (PES6_GE_FOLD=0) folds it once here,
          * still not per vertex. Skinned geometry needs the whole block. */
@@ -1827,7 +1823,7 @@ GE_STAGE static void draw_prim(uint32_t arg) {
         }
 
         if (drawable) {
-#ifdef PES6_HAVE_GL
+#ifdef PES6_USE_VK
             if (G.on) gl_draw(&c, type, n);
             else
 #endif
@@ -2034,8 +2030,8 @@ static void run_list(ge_list *l) {
             const void *p = psp_mem_ptr(addr, bytes ? bytes : 4);
             /* The game reloads the palette before every texture bind (a million times in the
              * reference match), mostly with the same bytes. Only a real change bumps the
-             * generation, which is what makes the palette hashes (ge_gl.c, texrepl_apply)
-             * recompute: they depend on the content alone (docs/18 §7). */
+             * generation, which is what makes the palette hashes
+             * recompute: they depend on the content alone. */
             if (p && bytes && memcmp(S.clut, p, bytes) != 0) {
                 memcpy(S.clut, p, bytes);
                 g_clut_gen++;
@@ -2178,10 +2174,6 @@ void pes6_ge_init(void) {
     psp_hle_register(0xDC93CFEF, "sceGe_user", "sceGeGetCmd",              hle_GetCmd);
 }
 
-const pes6_ge_stats *pes6_ge_get_stats(void) { return &g_stats; }
-int      pes6_ge_fb_format(void) { ge_drain(); return (int)(S.cmd[C_FBFORMAT] & 3); }
-uint32_t pes6_ge_fb_stride(void) { ge_drain(); return S.cmd[C_FBW] & 0xFFFF; }
-
 uint64_t pes6_ge_lists(void) { ge_drain(); return g_stats.lists; }
 
 void pes6_ge_report(FILE *out) {
@@ -2201,7 +2193,7 @@ void pes6_ge_report(FILE *out) {
             if (g_ophist[i]) fprintf(out, " %02X=%llu", i, (unsigned long long)g_ophist[i]);
         fprintf(out, "\n");
     }
-#ifdef PES6_HAVE_GL
+#ifdef PES6_USE_VK
     gl_report(out);
 #endif
     fprintf(out, "ge prims:");
@@ -2220,22 +2212,8 @@ void pes6_ge_report(FILE *out) {
             S.cmd[C_TEXFORMAT] & 0xF, (S.cmd[C_TEXMODE] & 1) ? " swizzled" : "");
 }
 
-/* Raw little-endian 16-bit depth buffer, 480x272, for offline inspection. */
-int pes6_ge_capture_depth(const char *path) {
-    ge_drain();
-    uint32_t stride = S.cmd[C_ZBW] & 0xFFFF;
-    const uint8_t *zb = (const uint8_t *)psp_mem_ptr(
-        vram_addr(((S.cmd[C_ZBW] & 0xFF0000u) << 8) | S.cmd[C_ZBP]), stride * 272u * 2u);
-    if (!zb || !stride) return -1;
-    FILE *f = fopen(path, "wb");
-    if (!f) return -1;
-    for (uint32_t y = 0; y < 272; y++) fwrite(zb + y * stride * 2, 2, 480, f);
-    fclose(f);
-    return 0;
-}
-
 static int read_rgba_here(uint32_t *out, uint32_t addr, uint32_t stride, int format) {
-#ifdef PES6_HAVE_GL
+#ifdef PES6_USE_VK
     if (gl_read_rgba(out, addr) == 0) return 0;      /* the GPU holds this buffer */
 #endif
     if (!stride) stride = 512;
@@ -2258,7 +2236,7 @@ static int read_rgba_here(uint32_t *out, uint32_t addr, uint32_t stride, int for
 }
 
 static int capture_here(const char *path, uint32_t addr, uint32_t stride, int format) {
-#ifdef PES6_HAVE_GL
+#ifdef PES6_USE_VK
     {
         if (getenv("PES6_CAPTURE_FULL") && gl_capture_full(path, addr) == 0) return 0;
         static uint32_t img[1024 * 272];

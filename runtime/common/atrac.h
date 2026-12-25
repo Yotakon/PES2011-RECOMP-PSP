@@ -6,6 +6,5 @@
 
 /* Register the sceAtrac firmware calls. Call once, after psp_hle_init(). */
 void pes6_atrac_init(void);
-void pes6_atrac_report(FILE *out);
 
 #endif

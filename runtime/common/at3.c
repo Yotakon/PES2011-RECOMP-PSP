@@ -126,7 +126,6 @@ int pes6_at3_decode(pes6_at3 *d, const uint8_t *frame, int len, int16_t *out, in
 }
 
 void pes6_at3_flush(pes6_at3 *d) { if (d && d->ctx) avcodec_flush_buffers(d->ctx); }
-int pes6_at3_available(void) { return 1; }
 
 #else  /* !PES6_HAVE_FFMPEG */
 
@@ -141,6 +140,5 @@ int pes6_at3_decode(pes6_at3 *d, const uint8_t *frame, int len, int16_t *out, in
     return 0;
 }
 void pes6_at3_flush(pes6_at3 *d) { (void)d; }
-int pes6_at3_available(void) { return 0; }
 
 #endif

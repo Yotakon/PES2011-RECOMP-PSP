@@ -61,8 +61,7 @@ typedef struct {
     uint32_t idle_wr;                /* host side: wr at the previous pull */
     int      idle_pulls;
     FILE    *dump;
-    uint32_t dump_bytes;
-    uint64_t blocks, frames;
+    uint64_t blocks;
     uint32_t probe_wr;               /* wr at the last PES6_AUDIO_LOG line */
     float    ratio, frac;            /* resampling (PES6_AUDIO_RESAMPLE): rate and phase */
     /* PES6_AUDIO_LOG: seguimiento de cada línea de sonido, desde el juego hasta la salida. */
@@ -72,7 +71,6 @@ typedef struct {
 
 static channel g_ch[CHANNELS];
 static atomic_int g_sink;
-static uint64_t g_dropped;
 static atomic_uint g_underruns;
 static atomic_llong g_boost_until_us;   /* host time until the deeper cushion is kept */
 static int g_probe_on = -1;               /* PES6_AUDIO_LOG=1 */
@@ -98,33 +96,14 @@ static int64_t host_usec_now(void) {
     return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
 
-void pes6_audio_boost(int seconds) {
+static void pes6_audio_boost(int seconds) {
     if (seconds > 0) atomic_store(&g_boost_until_us, host_usec_now() + (int64_t)seconds * 1000000);
 }
 
 static void cut_tail(channel *c, int fade_frames);
 static int probe_enabled(void);
 
-void pes6_audio_cut(int ch, int fade_frames) {
-    if (ch < 0 || ch >= CHANNELS) return;
-    channel *c = &g_ch[ch];
-    const uint32_t q = atomic_load(&c->wr) - atomic_load(&c->rd);
-    if (probe_enabled() && (q || atomic_load(&c->cut_on)))
-        fprintf(stderr, "[audio] t=%.3f cut ch%d: %u frames queued, fade %d, scene %u\n",
-                pes6_audio_clock(), ch, q, fade_frames, 0u);
-    atomic_store_explicit(&c->reset_req, 1, memory_order_release);
-    if (fade_frames > 0) {
-        cut_tail(c, fade_frames);
-    } else {
-        const uint32_t wr = atomic_load(&c->wr), rd = atomic_load(&c->rd);
-        if (wr != rd) {
-            c->cut_end = wr; c->fade_out = 0; c->fade_out_total = 0;
-            atomic_store_explicit(&c->cut_on, 1, memory_order_release);
-        }
-    }
-}
-
-double pes6_audio_clock(void) {
+static double pes6_audio_clock(void) {
     if (!g_clock0_us) g_clock0_us = host_usec_now();
     return (double)(host_usec_now() - g_clock0_us) / 1e6;
 }
@@ -213,19 +192,6 @@ static void rec_push(const int16_t *out, int frames) {
     atomic_store_explicit(&g_rec_wr, wr + (uint32_t)frames, memory_order_release);
 }
 
-static void rec_finish(void) {
-    if (!g_rec_env || !atomic_load(&g_rec_started)) return;
-    if (atomic_load(&g_rec_run)) {
-        atomic_store(&g_rec_done, 1);
-        pthread_join(g_rec_thread, NULL);
-        atomic_store(&g_rec_run, 0);
-        atomic_store(&g_rec_done, 0);
-    }
-    if (g_rec_file) { fclose(g_rec_file); g_rec_file = NULL; }
-    if (atomic_load(&g_rec_dropped))
-        fprintf(stderr, "[audio] out dump: %u frames perdidos (anillo lleno)\n", atomic_load(&g_rec_dropped));
-}
-
 static channel *ch_arg(void) {
     uint32_t i = psp_arg(0);
     return i < USER_CHANNELS && g_ch[i].reserved ? &g_ch[i] : NULL;
@@ -243,7 +209,6 @@ static void wav_header(FILE *f, uint32_t bytes) {
 
 /* Append `n` stereo frames to a channel's outputs. */
 static void emit(channel *c, const int16_t *pcm, uint32_t n) {
-    c->frames += n;
     if (!c->dump) {
         const char *prefix = getenv("PES6_AUDIO_DUMP");
         if (prefix && *prefix) {
@@ -252,10 +217,7 @@ static void emit(channel *c, const int16_t *pcm, uint32_t n) {
             if ((c->dump = fopen(path, "wb")) != NULL) wav_header(c->dump, 0);
         }
     }
-    if (c->dump) {
-        fwrite(pcm, 4, n, c->dump);
-        c->dump_bytes += n * 4;
-    }
+    if (c->dump) fwrite(pcm, 4, n, c->dump);
     if (probe_enabled()) {                  /* antes de la salida: lo que el juego mandó de verdad */
         unsigned peak = atomic_load(&c->in_peak);
         for (uint32_t i = 0; i < n * 2; i++) {
@@ -268,7 +230,7 @@ static void emit(channel *c, const int16_t *pcm, uint32_t n) {
     if (!atomic_load(&g_sink)) return;
 
     uint32_t wr = atomic_load(&c->wr), rd = atomic_load(&c->rd);
-    if (wr - rd + n > RING_FRAMES) { g_dropped += n; atomic_fetch_add(&c->lost, n); return; }     /* host is not keeping up */
+    if (wr - rd + n > RING_FRAMES) { atomic_fetch_add(&c->lost, n); return; }     /* host is not keeping up */
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t at = ((wr + i) & (RING_FRAMES - 1)) * 2;
         c->ring[at] = pcm[i * 2];
@@ -458,8 +420,6 @@ static uint64_t g_probe_frames, g_probe_peak, g_probe_minq = 0xFFFFFFFFu;
 unsigned pes6_audio_underruns(void) { return atomic_load(&g_underruns); }
 
 void pes6_audio_set_sink(int active) { atomic_store(&g_sink, active); }
-int pes6_audio_sink_active(void) { return atomic_load(&g_sink); }
-
 /* Bring a mixed sample into 16 bits. Below the knee it is untouched; above,
  * it is bent smoothly towards full scale instead of being cut flat, so a loud
  * effect over the music is compressed rather than turned into crackle. */
@@ -583,7 +543,7 @@ void pes6_audio_pull(int16_t *out, int frames) {
             if (atomic_load(&g_boost_until_us) > host_usec_now()) cushion *= 2;  /* a load is stalling the guest */
             if (!c->primed) {
                 if (n == 0) continue;
-                /* First start (or a new stream after pes6_audio_cut): the full cushion, boosted
+                /* First start (or a new stream after a cut): the full cushion, boosted
                  * during loads. After running dry while playing, restore the normal cushion instead
                  * of resuming with a tiny one: a recovery at 17-27 ms left the channel permanently
                  * one hitch away from another crackle (seen in the Retroid log after a 970 ms stall). */
@@ -711,15 +671,3 @@ void pes6_audio_pull(int16_t *out, int frames) {
     }
 }
 
-void pes6_audio_report(FILE *out) {
-    rec_finish();
-    for (int k = 0; k < CHANNELS; k++) {
-        channel *c = &g_ch[k];
-        if (c->dump) { wav_header(c->dump, c->dump_bytes); fclose(c->dump); c->dump = NULL; }
-        if (!c->blocks) continue;
-        fprintf(out, "audio ch%d: %llu blocks, %.1f s of sound\n", k, (unsigned long long)c->blocks,
-                (double)c->frames / RATE);
-    }
-    if (atomic_load(&g_underruns)) fprintf(out, "audio: %u underruns (a channel ran dry while being fed)\n", atomic_load(&g_underruns));
-    if (g_dropped) fprintf(out, "audio: %.1f s dropped (host sink full)\n", (double)g_dropped / RATE);
-}

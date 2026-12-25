@@ -61,7 +61,6 @@ static int g_log = -1;                   /* PES6_ATRAC_LOG=1: the player's calls
 #define ALOG(...) do { if (g_log < 0) { const char *e_ = getenv("PES6_ATRAC_LOG"); g_log = e_ && *e_ == '1'; } \
                        if (g_log) { fprintf(stderr, "[atrac %8.3f] ", (double)psp_time_usec() / 1e6); \
                                     fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
-static uint64_t g_frames, g_streams, g_loops, g_decoded;
 
 static void guest_read(uint8_t *dst, uint32_t addr, uint32_t len) {
     if (psp_mem_read_block(dst, addr, len) != 0)
@@ -174,7 +173,6 @@ static void hle_SetDataAndGetID(void) {
     a->used = 1;
     ALOG("SetData id %d: %u bytes, file %u, %d samples, loop %d..%d", id, size, a->file_size, a->end_sample,
          a->loop_start, a->loop_end);
-    g_streams++;
     psp_ret((uint32_t)id);
 }
 
@@ -274,12 +272,11 @@ static void hle_DecodeData(void) {
     const int32_t skip = a->cur & mask, over = (a->cur | mask) > last ? (a->cur | mask) - last : 0;
     const uint32_t n = (uint32_t)(fs - skip - over);
     int got = pes6_at3_decode(a->dec, a->file + frame_offset(a), (int)a->frame_bytes, pcm, 2048);
-    if (got > 0) g_decoded++; else got = 0;
+    if (got <= 0) got = 0;
     if (got < fs) memset(pcm + got * 2, 0, (size_t)(fs - got) * 4);     /* silence */
     int16_t *const chunk = pcm + skip * 2;
     if (psp_mem_write_block(out, chunk, n * 4) != 0)
         for (uint32_t i = 0; i < n * 2; i++) psp_write16(out + i * 2, (uint16_t)chunk[i]);
-    g_frames++;
 
     const int finished = a->cur + (int32_t)n > last && a->loop_num == 0;
     a->cur += (int32_t)n;
@@ -287,7 +284,6 @@ static void hle_DecodeData(void) {
         a->cur = a->loop_start;
         a->preroll = (a->loop_start & mask) < decoder_delay(a) ? 2 : 1;
         if (a->loop_num > 0) a->loop_num--;
-        g_loops++;
     }
     psp_write32(samples_ptr, n);
     psp_write32(finish_ptr, (uint32_t)finished);
@@ -399,14 +395,3 @@ void pes6_atrac_init(void) {
     psp_hle_register(0xE88F759B, "sceAtrac3plus", "sceAtracGetInternalErrorInfo", hle_GetInternalErrorInfo);
 }
 
-void pes6_atrac_report(FILE *out) {
-    fprintf(out, "atrac: %llu streams opened, %llu frames requested (%llu decoded%s), %llu loops\n",
-            (unsigned long long)g_streams, (unsigned long long)g_frames, (unsigned long long)g_decoded,
-            pes6_at3_available() ? "" : "; built without libavcodec", (unsigned long long)g_loops);
-    for (int i = 0; i < MAX_ATRAC; i++) {
-        const atrac *a = &g_atrac[i];
-        if (!a->used) continue;
-        fprintf(out, "  id %d: sample %d/%d  loop %d..%d  fed %u/%u bytes  remain %d\n", i, a->cur,
-                a->end_sample, a->loop_start, a->loop_end, a->fed, a->file_size, remain_frames(a));
-    }
-}

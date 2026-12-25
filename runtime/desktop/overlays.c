@@ -15,7 +15,6 @@
 
 static unsigned char g_resident[MAX_OVERLAYS];
 static int g_verbose, g_strict;
-unsigned pes6_overlay_generation;
 
 static int in_memory(const pes6_overlay *o) {
     return psp_read32(o->load) == MWO3_MAGIC && psp_read32(o->load + 4) == o->id;
@@ -30,7 +29,6 @@ static int in_memory(const pes6_overlay *o) {
 enum { GONE = 0, RESIDENT = 1, RETIRED = 2 };
 
 void pes6_overlays_sync(void) {
-    pes6_overlay_generation++;
     for (int i = 0; i < pes6_overlay_count && i < MAX_OVERLAYS; i++) {
         const pes6_overlay *o = &pes6_overlays[i];
         if (g_resident[i] != RESIDENT || in_memory(o)) continue;
@@ -79,42 +77,4 @@ void pes6_overlays_init(void) {
     g_strict = getenv("PES6_OVERLAY_STRICT") != NULL;
     psp_hle_register(0x920F104A, "UtilsForUser", "sceKernelIcacheInvalidateAll",
                      hle_IcacheInvalidateAll);
-}
-
-const char *pes6_overlay_span_at(uint32_t addr, uint32_t *lo, uint32_t *hi) {
-    for (int i = 0; i < pes6_overlay_count && i < MAX_OVERLAYS; i++) {
-        const pes6_overlay *o = &pes6_overlays[i];
-        if (g_resident[i] != GONE && addr >= o->load + MWO3_HEADER &&
-            addr < o->load + MWO3_HEADER + o->code_size) {
-            *lo = o->load + MWO3_HEADER;
-            *hi = *lo + o->code_size;
-            return o->name;
-        }
-    }
-    return NULL;
-}
-
-const char *pes6_overlay_name_at(uint32_t addr) {
-    uint32_t lo, hi;
-    return pes6_overlay_span_at(addr, &lo, &hi);
-}
-
-void pes6_overlays_report(FILE *out) {
-    /* Walk the distinct load addresses rather than the registry, so an
-     * overlay that is resident but was never recompiled still shows up. */
-    fprintf(out, "resident overlays:\n");
-    for (int i = 0; i < pes6_overlay_count; i++) {
-        uint32_t b = pes6_overlays[i].load;
-        int seen = 0;
-        for (int k = 0; k < i; k++) if (pes6_overlays[k].load == b) seen = 1;
-        if (seen || psp_read32(b) != MWO3_MAGIC) continue;
-        uint32_t id = psp_read32(b + 4);
-        int known = 0;
-        for (int k = 0; k < pes6_overlay_count; k++)
-            if (pes6_overlays[k].load == b && pes6_overlays[k].id == id) known = 1;
-        char name[64];
-        fprintf(out, "  0x%08X id=0x%02X %-24s code=0x%X data=0x%X bss=0x%X%s\n", b, id,
-                psp_str(b + 0x20, name, sizeof name), psp_read32(b + 0x0C),
-                psp_read32(b + 0x10), psp_read32(b + 0x14), known ? "" : "  (NOT recompiled)");
-    }
 }

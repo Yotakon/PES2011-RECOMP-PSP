@@ -32,15 +32,4 @@ void pes6_overlays_init(void);
 /* Compare guest memory against the registry and (un)register accordingly. */
 void pes6_overlays_sync(void);
 
-/* Name of the overlay whose code holds addr (resident, or retired but not yet
- * overwritten), or NULL: several overlays share addresses (docs/20 §6). */
-const char *pes6_overlay_name_at(uint32_t addr);
-/* The same with its code range [*lo, *hi); pes6_overlay_generation changes whenever the
- * resident set does, so callers can cache an answer. */
-const char *pes6_overlay_span_at(uint32_t addr, uint32_t *lo, uint32_t *hi);
-extern unsigned pes6_overlay_generation;
-
-/* List every MWo3 header currently in guest memory at a known load address. */
-void pes6_overlays_report(FILE *out);
-
 #endif

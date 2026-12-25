@@ -1,9 +1,9 @@
-/* PES6PORT — GE rasterization on the GPU through Vulkan (docs/43-vulkan.md, phase 1).
+/* PES2011 — GE rasterization on the GPU through Vulkan (docs/43-vulkan.md, phase 1).
  *
- * The same job and the same interface as ge_gl.c: this file is #included by ge.c (instead of ge_gl.c
- * when the host defines PES6_USE_VK) and keeps the function names pes6_ge_gl_*, so ge.c and the hosts
- * change as little as possible. The front half -- gl_draw: vertices, state, command merging, the
- * widescreen stretch, gl_settle_opaque -- is the one of ge_gl.c unchanged. The back half is Vulkan:
+ * This file is #included by ge.c when the host defines PES6_USE_VK and keeps the
+ * function names pes6_ge_gl_*, so ge.c and the hosts change as little as possible.
+ * The front half -- gl_draw: vertices, state, command merging, gl_settle_opaque --
+ * stays in ge.c; the back half is Vulkan:
  *
  *   targets     a VkImage (RGBA8) + a D16 depth image + a framebuffer per guest framebuffer address; one
  *               render pass (LOAD/STORE) for all of them; a pass per run of commands on one target
@@ -36,9 +36,6 @@
 /* Vulkan is resolved at run time through the system's libvulkan.so: every call below is a function
  * pointer with the usual name. The port does not load third-party drivers (decision 11/12/2026). */
 static PFN_vkAcquireNextImageKHR pf_vkAcquireNextImageKHR;
-static PFN_vkCreatePipelineCache pf_vkCreatePipelineCache;
-static PFN_vkGetPipelineCacheData pf_vkGetPipelineCacheData;
-static PFN_vkDestroyPipelineCache pf_vkDestroyPipelineCache;
 static PFN_vkAllocateCommandBuffers pf_vkAllocateCommandBuffers;
 static PFN_vkAllocateDescriptorSets pf_vkAllocateDescriptorSets;
 static PFN_vkFreeDescriptorSets pf_vkFreeDescriptorSets;
@@ -122,9 +119,6 @@ static PFN_vkUnmapMemory pf_vkUnmapMemory;
 static PFN_vkUpdateDescriptorSets pf_vkUpdateDescriptorSets;
 static PFN_vkWaitForFences pf_vkWaitForFences;
 #define vkAcquireNextImageKHR pf_vkAcquireNextImageKHR
-#define vkCreatePipelineCache pf_vkCreatePipelineCache
-#define vkGetPipelineCacheData pf_vkGetPipelineCacheData
-#define vkDestroyPipelineCache pf_vkDestroyPipelineCache
 #define vkAllocateCommandBuffers pf_vkAllocateCommandBuffers
 #define vkAllocateDescriptorSets pf_vkAllocateDescriptorSets
 #define vkFreeDescriptorSets pf_vkFreeDescriptorSets
@@ -220,9 +214,6 @@ static int vk_open(void) {
 
 static void vk_resolve(VkInstance inst) {
     pf_vkAcquireNextImageKHR = (PFN_vkAcquireNextImageKHR)pf_gipa(inst, "vkAcquireNextImageKHR");
-    pf_vkCreatePipelineCache = (PFN_vkCreatePipelineCache)pf_gipa(inst, "vkCreatePipelineCache");
-    pf_vkGetPipelineCacheData = (PFN_vkGetPipelineCacheData)pf_gipa(inst, "vkGetPipelineCacheData");
-    pf_vkDestroyPipelineCache = (PFN_vkDestroyPipelineCache)pf_gipa(inst, "vkDestroyPipelineCache");
     pf_vkAllocateCommandBuffers = (PFN_vkAllocateCommandBuffers)pf_gipa(inst, "vkAllocateCommandBuffers");
     pf_vkAllocateDescriptorSets = (PFN_vkAllocateDescriptorSets)pf_gipa(inst, "vkAllocateDescriptorSets");
     pf_vkFreeDescriptorSets = (PFN_vkFreeDescriptorSets)pf_gipa(inst, "vkFreeDescriptorSets");
@@ -314,7 +305,6 @@ enum {
 static int g_glx = GLX_CLEAR | GLX_OPAQUE | GLX_FAST_MOD;
 /* Vertex ring: a mid-frame wrap waits the GPU (a hitch); growing it does not. Counted for the log. */
 static unsigned g_vwrap, g_vgrow;
-void pes6_ge_vb_stats(unsigned *wrap, unsigned *grow) { if (wrap) *wrap = g_vwrap; if (grow) *grow = g_vgrow; }
 #define GL_MAX_TARGETS  8
 #define GL_TEX_CACHE    1024
 /* Descriptor sets: 24 per texture (clamp u/v, linear; no mips, mips, mips with linear minification), and the pool must also hold the
@@ -413,7 +403,7 @@ typedef struct {
 
 static struct {
     int on, scale, ready;
-    int wide, wide_max;
+    int wide;
     int smooth_tex, smooth_present;
     int stretch;                     /* la imagen llena la ventana en vez de conservar su forma */
     VkInstance inst;
@@ -471,7 +461,6 @@ static struct {
     int lg_w, lg_h;                  /* the window as the player holds the phone (what the host draws in) */
     gl_tex rtex;                     /* the letterboxed picture, upright, in lg_w x lg_h: turned onto the swapchain by a quad */
     int rtex_w, rtex_h;
-    char gpu_name[256];
     struct {                         /* the picture blitted to the window and not yet presented (pes6_vk_swap) */
         int active, in_ov;
         VkCommandBuffer cb;
@@ -480,9 +469,6 @@ static struct {
     gl_target target[GL_MAX_TARGETS];
     gl_tex tex[GL_TEX_CACHE];
     uint64_t tick;
-    VkPipelineCache pcache;          /* compiled shaders kept between runs (the file g_pc_path) */
-    int pc_dirty;
-    time_t pc_saved;
     uint64_t draws, prims, tex_uploads, target_switches;
     gl_vert *verts;
 } G;
@@ -836,15 +822,6 @@ static void vk_drop_tex_image(gl_tex *e) {
  * submitted (the barrier's first scope is everything earlier in the queue) and before the ones to come.
  * The ring is ours again when the slot's fence says the frame is over. Only a texture changing size
  * (its image and descriptors are replaced) and a ring that runs out wait for the queue. */
-/* What a stall is made of, for pes6.log: textures sent to the GPU and shaders built, and their time. */
-static _Atomic uint64_t g_load[4];           /* textures, their usec, pipelines, their usec */
-static uint64_t vk_usec(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
-}
-static void vk_load_add(int what, uint64_t since) { g_load[what]++; g_load[what + 1] += vk_usec() - since; }
-void pes6_vk_load_stats(uint64_t out[4]) { for (int i = 0; i < 4; i++) out[i] = g_load[i]; }
 
 /* The frame's texture uploads go in one command buffer and one submit (before: one command buffer and
  * one submit per texture; a burst of ten on a camera turn was ten of each). */
@@ -868,7 +845,6 @@ static void vk_up_wait(void) {
 }
 
 static int vk_upload_mips(gl_tex *e, const uint32_t *px, int w, int h, int levels) {
-    const uint64_t t0 = vk_usec();
     vk_frame_ready();
     vk_frame *f = &G.fr[G.fidx];
     if (e->img_valid && (e->iw != w || e->ih != h || e->levels != levels)) { vkQueueWaitIdle(G.queue); vk_drop_tex_image(e); }
@@ -899,7 +875,7 @@ static int vk_upload_mips(gl_tex *e, const uint32_t *px, int w, int h, int level
     VkBuffer src;
     VkDeviceSize off = 0;
     int oversize = bytes > VK_TSTAGE_BYTES;
-    if (oversize) {                                  /* a huge replacement texture: the slow, one-off way */
+    if (oversize) {                                  /* a huge texture: the slow, one-off way */
         vk_up_flush(); vk_up_wait();
         vkQueueWaitIdle(G.queue);
         if (vk_ensure(&G.tstage, &G.tstage_mem, &G.tstage_map, &G.tstage_size, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0) return -1;
@@ -937,7 +913,6 @@ static int vk_upload_mips(gl_tex *e, const uint32_t *px, int w, int h, int level
     vk_barrier(cb, e->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
     if (oversize) { vk_up_flush(); vk_up_wait(); }   /* its staging buffer is shared: read before the next */
-    vk_load_add(0, t0);
     return 0;
 }
 
@@ -1061,67 +1036,6 @@ void pes6_vk_set_window(void *w) {
 
 /* ---- pipelines -------------------------------------------------------------------------------- */
 
-/* The pipeline cache lives in a file next to the settings: the driver rejects data from another driver
- * or GPU by itself, so a changed Turnip simply starts a new one. */
-static char g_pc_path[720];
-/* The file is named after the shaders: a new shader means a new cache, so a driver can never reuse a
- * pipeline compiled for an older layout (a black screen after changing the vertex layout). */
-static char g_pc_legacy[720];        /* the old, unhashed name: its .keys list is still useful */
-void pes6_vk_set_cache(const char *path) {
-    if (!path || !*path) { g_pc_path[0] = 0; return; }
-    snprintf(g_pc_legacy, sizeof g_pc_legacy, "%s", path);
-    uint32_t h = 2166136261u;
-    const uint32_t *w[2] = { ge_vert_spv, ge_frag_spv };
-    const size_t n[2] = { sizeof ge_vert_spv, sizeof ge_frag_spv };
-    for (int k = 0; k < 2; k++)
-        for (size_t i = 0; i < n[k]; i++) { h ^= w[k][i]; h *= 16777619u; }
-    snprintf(g_pc_path, sizeof g_pc_path, "%s.%08x", path, h);
-}
-
-static void vk_cache_open(void) {
-    if (G.pcache) return;
-    void *data = NULL;
-    size_t n = 0;
-    FILE *f = g_pc_path[0] ? fopen(g_pc_path, "rb") : NULL;
-    if (f) {
-        fseek(f, 0, SEEK_END);
-        const long sz = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        if (sz > 0 && sz < (64 << 20) && (data = malloc((size_t)sz)) != NULL) {
-            if (fread(data, 1, (size_t)sz, f) == (size_t)sz) n = (size_t)sz; else { free(data); data = NULL; }
-        }
-        fclose(f);
-    }
-    VkPipelineCacheCreateInfo ci = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
-    ci.initialDataSize = n; ci.pInitialData = data;
-    if (vkCreatePipelineCache(G.dev, &ci, NULL, &G.pcache) != VK_SUCCESS) {
-        ci.initialDataSize = 0; ci.pInitialData = NULL;
-        if (vkCreatePipelineCache(G.dev, &ci, NULL, &G.pcache) != VK_SUCCESS) G.pcache = VK_NULL_HANDLE;
-    }
-    free(data);
-    fprintf(stderr, "ge_vk: pipeline cache %s (%zu bytes loaded)\n", G.pcache ? "on" : "unavailable", n);
-}
-
-static void vk_cache_save(void) {
-    if (!G.pcache || !g_pc_path[0] || !G.pc_dirty) return;
-    G.pc_dirty = 0;
-    G.pc_saved = time(NULL);
-    size_t n = 0;
-    if (vkGetPipelineCacheData(G.dev, G.pcache, &n, NULL) != VK_SUCCESS || n == 0 || n > (64u << 20)) return;
-    void *data = malloc(n);
-    if (!data) return;
-    if (vkGetPipelineCacheData(G.dev, G.pcache, &n, data) == VK_SUCCESS) {
-        char tmp[760];
-        snprintf(tmp, sizeof tmp, "%s.tmp", g_pc_path);
-        FILE *f = fopen(tmp, "wb");
-        if (f) {
-            const int ok = fwrite(data, 1, n, f) == n;
-            if (fclose(f) == 0 && ok) rename(tmp, g_pc_path); else remove(tmp);
-        }
-    }
-    free(data);
-}
-
 static unsigned g_pgen;                                        /* bumps when the table is emptied */
 static pthread_mutex_t g_pmx = PTHREAD_MUTEX_INITIALIZER;     /* guards G.pipe / G.pkey / G.npipes */
 
@@ -1207,12 +1121,10 @@ static VkPipeline vk_pipeline_make(const vk_key *k) {
     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms; pi.pDepthStencilState = &ds; pi.pColorBlendState = &cb;
     pi.pDynamicState = &dy; pi.layout = G.pl; pi.renderPass = G.rp;
     VkPipeline p;
-    const uint64_t t0 = vk_usec();
-    if (vkCreateGraphicsPipelines(G.dev, G.pcache, 1, &pi, NULL, &p) != VK_SUCCESS) {
+    if (vkCreateGraphicsPipelines(G.dev, VK_NULL_HANDLE, 1, &pi, NULL, &p) != VK_SUCCESS) {
         fprintf(stderr, "ge_vk: pipeline creation failed\n");
         return VK_NULL_HANDLE;
     }
-    vk_load_add(2, t0);
     return p;
 }
 
@@ -1237,45 +1149,8 @@ static VkPipeline vk_pipe_add(const vk_key *k, VkPipeline p) {
     G.pkey[G.npipes] = *k;
     G.pipe[G.npipes++] = p;
     vk_pipe_rehash();
-    G.pc_dirty = 1;
     pthread_mutex_unlock(&g_pmx);
     return p;
-}
-
-/* The states the player's earlier sessions needed, compiled in the background so the match does not stutter
- * when each shows up for the first time. The file beside the shader cache lists them. */
-static void *vk_warm_thread(void *arg) {
-    (void)arg;
-    char path[760];
-    snprintf(path, sizeof path, "%s.keys", g_pc_path);
-    FILE *f = fopen(path, "rb");
-    if (!f && g_pc_legacy[0]) {                       /* the states learnt before the file was hashed */
-        char was[760];
-        snprintf(was, sizeof was, "%s.keys", g_pc_legacy);
-        if (rename(was, path) == 0) f = fopen(path, "rb");
-    }
-    if (!f) return NULL;
-    vk_key k;
-    int n = 0;
-    while (n < VK_MAX_PIPES / 2 && fread(&k, sizeof k, 1, f) == 1) {
-        pthread_mutex_lock(&g_pmx);
-        const int have = vk_pipe_find(&k) >= 0;
-        pthread_mutex_unlock(&g_pmx);
-        if (have) continue;
-        VkPipeline p = vk_pipeline_make(&k);
-        if (p) { vk_pipe_add(&k, p); n++; }
-    }
-    fclose(f);
-    fprintf(stderr, "ge_vk: %d pipelines compiled in the background\n", n);
-    return NULL;
-}
-
-static void vk_warm_start(void) {
-    static int started;
-    if (started || !g_pc_path[0]) return;
-    started = 1;
-    pthread_t t;
-    if (pthread_create(&t, NULL, vk_warm_thread, NULL) == 0) pthread_detach(t);
 }
 
 static VkPipeline vk_pipeline(const vk_key *k) {
@@ -1283,8 +1158,6 @@ static VkPipeline vk_pipeline(const vk_key *k) {
     static VkPipeline last_p;
     static unsigned last_gen;
     if (last_p && last_gen == g_pgen && memcmp(&last_k, k, sizeof *k) == 0) return last_p;       /* the same state as the draw before */
-    vk_cache_open();
-    vk_warm_start();
     pthread_mutex_lock(&g_pmx);
     const int i = vk_pipe_find(k);
     VkPipeline have = i >= 0 ? G.pipe[i] : VK_NULL_HANDLE;
@@ -1293,12 +1166,6 @@ static VkPipeline vk_pipeline(const vk_key *k) {
     VkPipeline p = vk_pipeline_make(k);
     if (!p) return VK_NULL_HANDLE;
     p = vk_pipe_add(k, p);
-    if (g_pc_path[0]) {                                  /* remember the state for the next sessions' background pass */
-        char path[760];
-        snprintf(path, sizeof path, "%s.keys", g_pc_path);
-        FILE *f = fopen(path, "ab");
-        if (f) { fseek(f, 0, SEEK_END); if (ftell(f) < (long)(512 * sizeof *k)) fwrite(k, sizeof *k, 1, f); fclose(f); }
-    }
     last_k = *k; last_p = p; last_gen = g_pgen;
     return p;
 }
@@ -1371,11 +1238,10 @@ static int vk_make_overlay(void) {
     pi.stageCount = 2; pi.pStages = st; pi.pVertexInputState = &vi; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms; pi.pColorBlendState = &cb; pi.pDynamicState = &dy;
     pi.layout = G.ov_pl; pi.renderPass = G.ov_rp;
-    vk_cache_open();
-    VKOK(vkCreateGraphicsPipelines(G.dev, G.pcache, 1, &pi, NULL, &G.ov_pipe));
+    VKOK(vkCreateGraphicsPipelines(G.dev, VK_NULL_HANDLE, 1, &pi, NULL, &G.ov_pipe));
     ba.blendEnable = VK_FALSE;                           /* the same, writing nothing but alpha (vk_opaque) */
     ba.colorWriteMask = VK_COLOR_COMPONENT_A_BIT;
-    VKOK(vkCreateGraphicsPipelines(G.dev, G.pcache, 1, &pi, NULL, &G.ov_alpha_pipe));
+    VKOK(vkCreateGraphicsPipelines(G.dev, VK_NULL_HANDLE, 1, &pi, NULL, &G.ov_alpha_pipe));
     return 0;
 }
 
@@ -1438,7 +1304,7 @@ static void vk_frame_ready(void) {
 
 int pes6_ge_gl_enable(int scale) {
     G.scale = scale < 1 ? 1 : scale > 4 ? 4 : scale;
-    if (!G.wide_max) G.wide = G.wide_max = 480;
+    G.wide = 480;
     {
         const char *mask = getenv("PES6_GLX");
         if (mask) g_glx = (int)strtol(mask, NULL, 0);
@@ -1452,12 +1318,12 @@ int pes6_ge_gl_enable(int scale) {
     if (!pes6_vk_window) { fprintf(stderr, "ge_vk: no window\n"); return -1; }
     const char *iext[2] = { "VK_KHR_surface", "VK_KHR_android_surface" };
     VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
-    app.pApplicationName = "PES6"; app.apiVersion = VK_API_VERSION_1_1;
+    app.pApplicationName = "PES2011"; app.apiVersion = VK_API_VERSION_1_1;
     VkInstanceCreateInfo ii = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
     ii.pApplicationInfo = &app; ii.enabledExtensionCount = 2; ii.ppEnabledExtensionNames = iext;
 #else
     VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
-    app.pApplicationName = "PES6"; app.apiVersion = VK_API_VERSION_1_1;
+    app.pApplicationName = "PES2011"; app.apiVersion = VK_API_VERSION_1_1;
     VkInstanceCreateInfo ii = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
     ii.pApplicationInfo = &app;                  /* tests (tools/ge_dump): no window, no surface */
 #endif
@@ -1488,7 +1354,6 @@ int pes6_ge_gl_enable(int scale) {
     }
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(G.phys, &props);
-    snprintf(G.gpu_name, sizeof G.gpu_name, "%s", props.deviceName);
     fprintf(stderr, "ge_vk: %s, Vulkan %u.%u\n", props.deviceName, VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion));
     /* Push constants have to take the whole draw state. The minimum a Vulkan device must offer is 128
      * bytes, which is the state before the hardware transform; a device that small keeps that and the
@@ -1625,8 +1490,6 @@ int pes6_ge_gl_enable(int scale) {
 #endif
 }
 
-void pes6_ge_gl_raster(int on) { G.on = on && G.ready; }
-
 void pes6_ge_gl_configure(int scale, int smooth_textures, int smooth_present) {
     if (scale > 0 && (scale > 4 ? 4 : scale) != G.scale) {
         G.scale = scale > 4 ? 4 : scale;
@@ -1647,26 +1510,6 @@ void pes6_ge_gl_configure(int scale, int smooth_textures, int smooth_present) {
 
 void pes6_ge_gl_set_stretch(int on) { G.stretch = !!on; }
 
-void pes6_ge_gl_set_wide_max(int max) {
-    max = max < 480 ? 480 : max > 1024 ? 1024 : max & ~1;
-    if (max == G.wide_max) return;
-    if (G.ready) gl_drop_all_targets();
-    G.wide_max = max;
-    if (G.wide > max) G.wide = max;
-}
-
-static void set_wide_job(uint64_t w, uint64_t unused) {
-    (void)unused;
-    G.wide = (int)w < 480 ? 480 : (int)w > G.wide_max ? G.wide_max : (int)w;
-    g_view_wide = G.wide;
-}
-
-void pes6_ge_gl_set_wide(int w) {
-    static int last = -1;                /* the host asks every vblank */
-    w &= ~1;
-    if (w != last) { last = w; pes6_ge_post(set_wide_job, (uint64_t)w, 0); }
-}
-
 static uint32_t gl_fb_key(uint32_t addr) { return addr & 0x00FFFFFFu; }
 
 static gl_target *gl_find_target(uint32_t addr, int create) {
@@ -1683,7 +1526,7 @@ static gl_target *gl_find_target(uint32_t addr, int create) {
         vkDeviceWaitIdle(G.dev);
         gl_drop_target(victim);
     }
-    if (gl_make_target(victim, G.wide_max * G.scale, 272 * G.scale) != 0) { gl_drop_target(victim); return NULL; }
+    if (gl_make_target(victim, 480 * G.scale, 272 * G.scale) != 0) { gl_drop_target(victim); return NULL; }
     victim->addr = key;
     victim->drawn_at = 0;
     return victim;
@@ -1706,7 +1549,7 @@ static int vk_blend_factor(int sel, int is_src) {
 }
 
 /* Everything a draw call depends on. Consecutive primitives whose state is byte-for-byte equal are
- * merged into one call (see ge_gl.c). `fbo` and `tex` are 1 + an index into G.target / G.tex. */
+ * merged into one call. `fbo` and `tex` are 1 + an index into G.target / G.tex. */
 typedef struct {
     int fbo, tex;
     int clamp_u, clamp_v;
@@ -2484,7 +2327,6 @@ static void vk_opaque(VkCommandBuffer cb) {
 /* The picture (and the controls, if any) go to the window. */
 void pes6_vk_swap(void) {
     if (!G.pend.active) return;
-    if (G.pc_dirty && time(NULL) - G.pc_saved >= 10) vk_cache_save();      /* new shaders compiled: keep them */
     VkCommandBuffer cb = G.pend.cb;
     const uint32_t idx = G.pend.idx;
     vk_frame *f = &G.fr[G.fidx];
@@ -2527,9 +2369,6 @@ void pes6_vk_overlay_font(const uint8_t *r8, int w, int h) {
     }
     free(px);
 }
-
-/* The window's name for the GPU, after pes6_ge_gl_enable. */
-const char *pes6_vk_gpu_name(void) { return G.gpu_name; }
 
 /* Draw `n` vertices of the touch controls (OV_STRIDE bytes each, main.c ov_vert) over the picture that
  * is waiting for pes6_vk_swap, in a w x h pixel space. */
@@ -2640,13 +2479,11 @@ int pes6_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
     if (G.tick % 300 == 0) {                        /* where the memory is going (docs/43) */
         VkDeviceSize vb = 0;
         for (int i = 0; i < VK_NFRAMES; i++) vb += G.fr[i].vsize;
-        size_t pc = 0;
-        if (G.pcache) vkGetPipelineCacheData(G.dev, G.pcache, &pc, NULL);
         fprintf(stderr, "ge_vk: memory: textures %.0f MB, vertex buffers %.0f MB, xf blocks %.0f MB, "
-                "pipelines %d, pipeline cache %.0f kB\n",
+                "pipelines %d\n",
                 (double)g_tex_bytes / (1024.0 * 1024.0), (double)vb / (1024.0 * 1024.0),
                 (double)g_xf_maxblocks * XF_BLOCK_FLOATS * sizeof(float) / (1024.0 * 1024.0),
-                G.npipes, (double)pc / 1024.0);
+                G.npipes);
     }
     if (g_gl_timing > 0 && G.tick % 300 == 0) {
         fprintf(stderr, "[vk] %llu flushes, %llu commands; ms: copy %.0f  record+submit %.0f  GPU wait %.0f\n",
@@ -2671,12 +2508,6 @@ int pes6_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
 void pes6_ge_gl_present_pixels(const uint32_t *rgba, int win_w, int win_h) {
     (void)win_w; (void)win_h;
     vk_present_picture(NULL, rgba, 480, 272, 480, 272);
-}
-
-/* Any w x h RGBA picture (top row first), letterboxed and filtered to the window: the pre-game menu. */
-void pes6_ge_gl_present_image(const uint32_t *rgba, int w, int h, int win_w, int win_h) {
-    (void)win_w; (void)win_h;
-    vk_present_picture(NULL, rgba, w, h, w, h);
 }
 
 /* The w x h top-left part of a target, as RGBA, into G.rbuf_map (top row first). */

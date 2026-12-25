@@ -1,1 +1,1 @@
-- Gráficos: base del motor limpia de restos de PES 6 (mods, P6M, overlays, grabación y swap); pendiente de probar en el juego.
+- Código: retirados hooks y APIs sin uso de gráficos, audio, ATRAC y overlays; eliminado el caché de pipelines de Vulkan sin conectar y Vulkan queda como única ruta GPU.

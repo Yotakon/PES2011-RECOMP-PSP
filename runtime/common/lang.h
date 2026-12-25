@@ -11,10 +11,6 @@ enum { PES6_LANG_EN, PES6_LANG_ES, PES6_LANG_COUNT };
 
 extern int pes6_lang;
 
-/* From a locale name: "es", "es_CL.UTF-8", "es-419"...; NULL or anything else is English.
- * PES6_LANG, when set, wins. */
-void pes6_lang_init(const char *locale);
-
 static inline const char *L(const char *en, const char *es) { return pes6_lang == PES6_LANG_ES ? es : en; }
 
 #endif
