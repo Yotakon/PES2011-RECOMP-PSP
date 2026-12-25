@@ -1,3 +1,4 @@
 - Código: renombrado el prefijo PES6 a PES11 en APIs, macros, variables de entorno, scripts y archivos; atribuciones legales conservadas en NOTICE/README.
+- Menú: notas de actualización ajustadas en varias líneas y ventana desplazable si no caben todos los cambios.
 - Gráficos: 60 fps nativos siempre activos (modo 60 Hz del propio juego, sin doble paso; mando a 60 Hz con la cadencia y repetición de PS2); pendiente de probar en el juego.
 - Datos: guardado del Archivo de opciones con escritura atómica (temporal + rename) y comprobación de `fflush`/`fclose`/errores en el savedata, con registro de la causa si falla; pendiente de probar en el juego.

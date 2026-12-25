@@ -23,6 +23,9 @@ import android.graphics.Path;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -81,6 +84,10 @@ public final class LauncherActivity extends Activity {
     private float dw = W;                         /* ancho lógico de la pantalla */
     private String status = "", apkUrl, apkVersion;
     private String notes = "";                    /* la nota de cambios de la versión nueva */
+    private StaticLayout noteLayout;              /* notas ajustadas al ancho del panel */
+    private String noteSource;                    /* texto con el que se armó noteLayout */
+    private float noteScroll, noteMax;            /* desplazamiento y tope de las notas */
+    private static final float NOTE_X = 286, NOTE_W = 1100, NOTE_TOP = 208, NOTE_BOTTOM = 724;
     private long apkSize;
     private int percent = -1;                     /* >= 0 mientras se descarga */
     private static final String INSTALLED = "com.yotakon.pes2011recomp.INSTALACION";
@@ -141,7 +148,7 @@ public final class LauncherActivity extends Activity {
             final String t = text, u = url, v = found;
             final long z = size;
             final String changes = body_;
-            runOnUiThread(() -> { status = t; apkUrl = u; apkVersion = v; apkSize = z; notes = changes; checking = false; view.invalidate(); });
+            runOnUiThread(() -> { status = t; apkUrl = u; apkVersion = v; apkSize = z; notes = changes; noteLayout = null; noteScroll = 0; checking = false; view.invalidate(); });
         }).start();
     }
 
@@ -357,6 +364,7 @@ public final class LauncherActivity extends Activity {
         screen = next;
         focus = 0;
         armed = -1;
+        if (next == Screen.UPDATE) { noteScroll = 0; noteLayout = null; noteMax = 0; }
         view.invalidate();
     }
 
@@ -428,6 +436,41 @@ public final class LauncherActivity extends Activity {
         line(c, p, note, 166, 24, 0xFF9C9C9C, false);
     }
 
+    /* Ajusta las notas al ancho del panel: cada viñeta puede ocupar varias líneas. El alto se
+     * guarda en noteMax para poder desplazar la ventana cuando no cabe todo. */
+    private void layoutNotes() {
+        final String src = notes == null ? "" : notes;
+        if (noteLayout != null && src.equals(noteSource)) return;
+        noteSource = src;
+        noteScroll = 0;
+        final StringBuilder sb = new StringBuilder();
+        for (String row : src.split("\n")) {                 /* las líneas "- Apartado: cambio" */
+            String s = row.trim();
+            if (s.isEmpty()) continue;
+            if (s.startsWith("- ")) s = "\u2022 " + s.substring(2).trim();
+            else if (s.startsWith("* ")) s = "\u2022 " + s.substring(2).trim();
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(s);
+        }
+        final TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        tp.setColor(0xFFE7E7E7);
+        tp.setTypeface(Typeface.DEFAULT);
+        tp.setTextSize(28);
+        noteLayout = StaticLayout.Builder.obtain(sb, 0, sb.length(), tp, (int) NOTE_W)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(10f, 1f)
+                .setIncludePad(false)
+                .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
+                .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                .build();
+        noteMax = Math.max(0f, noteLayout.getHeight() - (NOTE_BOTTOM - NOTE_TOP));
+        if (noteScroll > noteMax) noteScroll = noteMax;
+    }
+
+    private void scrollNotes(float delta) {
+        noteScroll = Math.max(0f, Math.min(noteMax, noteScroll + delta));
+    }
+
     /* Dibuja el panel abierto y arma sus botones. */
     private void drawPanel(Canvas c, Paint p) {
         final int white = 0xFFE7E7E7, dim = 0xFF9C9C9C;
@@ -440,11 +483,21 @@ public final class LauncherActivity extends Activity {
         c.drawRect(286, 178, 1386, 182, p);
         if (screen == Screen.UPDATE) {
             title(c, p, t("VERSIÓN ", "VERSION ") + apkVersion, t("Cambios de esta versión", "Changes in this version"));
-            float y = 236;
-            for (String row : notes.split("\n")) {            /* las líneas "- Apartado: cambio" */
-                if (!row.startsWith("- ") || y > 690) continue;
-                line(c, p, "\u2022 " + row.substring(2).trim(), y, 28, white, false);
-                y += 46;
+            layoutNotes();
+            c.save();
+            c.clipRect(NOTE_X, NOTE_TOP, NOTE_X + NOTE_W + 4, NOTE_BOTTOM);
+            c.translate(NOTE_X, NOTE_TOP - noteScroll);
+            noteLayout.draw(c);
+            c.restore();
+            if (noteMax > 0) {                               /* barra de desplazamiento */
+                final float track = NOTE_BOTTOM - NOTE_TOP;
+                final float th = Math.max(40f, track * track / (track + noteMax));
+                final float ty = NOTE_TOP + (track - th) * (noteScroll / noteMax);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0xFF3A3A3A);
+                c.drawRoundRect(1402, NOTE_TOP, 1410, NOTE_BOTTOM, 4, 4, p);
+                p.setColor(0xFF9C9C9C);
+                c.drawRoundRect(1402, ty, 1410, ty + th, 4, 4, p);
             }
             line(c, p, status, 736, 26, dim, false);
             add(rect(404, 776, 420, 74), percent >= 0 ? percent + "%" : t("ACTUALIZAR", "UPDATE"), true, false, this::download);
@@ -842,7 +895,8 @@ public final class LauncherActivity extends Activity {
         float x = 70;
         x = hint(c, p, x, y, 0, es ? "Seleccionar" : "Select");
         if (back) x = hint(c, p, x, y, 1, es ? "Atrás" : "Back");
-        hint(c, p, x, y, 2, es ? "Mover" : "Move");
+        hint(c, p, x, y, 2, screen == Screen.UPDATE && noteMax > 0 ? t("Desplazar", "Scroll")
+                                                                  : t("Mover", "Move"));
     }
 
     /* icono: 0 = cruz, 1 = triángulo, 2 = cruceta; devuelve dónde empieza el siguiente */
@@ -983,6 +1037,14 @@ public final class LauncherActivity extends Activity {
                     armed = -1;
                     invalidate();
                 }
+            } else if (action == MotionEvent.ACTION_MOVE && screen == Screen.UPDATE) {
+                final float dy = downY - e.getY();                  /* arrastrar desplaza las notas */
+                if (!scrolled && Math.abs(dy) < 16 * scale) return true;
+                scrollNotes(dy / scale);
+                downY = e.getY();
+                scrolled = true;
+                armed = -1;
+                invalidate();
             } else if (action == MotionEvent.ACTION_UP && !scrolled) {
                 final int hit = itemAt(e);
                 if (hit < 0 || hit != down) return true;
@@ -1029,7 +1091,15 @@ public final class LauncherActivity extends Activity {
                 final int top = first;
                 if (code == KeyEvent.KEYCODE_DPAD_LEFT) move(-1, 0);
                 else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) move(1, 0);
-                else if (code == KeyEvent.KEYCODE_DPAD_UP) move(0, -1);
+                else if (code == KeyEvent.KEYCODE_DPAD_UP && screen == Screen.UPDATE) {
+                    final float beforeScroll = noteScroll;
+                    scrollNotes(-96);
+                    if (noteScroll != beforeScroll) sound.play(UiSound.MOVE, volume);
+                } else if (code == KeyEvent.KEYCODE_DPAD_DOWN && screen == Screen.UPDATE) {
+                    final float beforeScroll = noteScroll;
+                    scrollNotes(96);
+                    if (noteScroll != beforeScroll) sound.play(UiSound.MOVE, volume);
+                } else if (code == KeyEvent.KEYCODE_DPAD_UP) move(0, -1);
                 else if (code == KeyEvent.KEYCODE_DPAD_DOWN) move(0, 1);
                 else if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B
                         || code == KeyEvent.KEYCODE_BUTTON_Y) back();       /* en PES se vuelve con triángulo */
