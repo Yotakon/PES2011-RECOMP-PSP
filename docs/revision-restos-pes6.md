@@ -33,16 +33,19 @@ Los hooks de `tools/hooks.txt` para PES 2011 (`08808CFC`, `088FD868`,
 EBOOT/funciones generadas de PES 2011; no son direcciones de PES 6. La semilla
 `092B4480` es la función de inicio de `game.ovl` (`build/overlays/overlays.tsv`).
 
-## Restos heredados sin efecto funcional
+## Restos heredados eliminados o corregidos
 
-- Comentarios y logs que hablaban de AFS/PES 6 en `iofilemgr.c` y el docstring de
-  `ovl_recomp.py`: corregidos para nombrar los CPK de PES 2011.
-- Código heredado de la base PES 6 que el port de PES 2011 no llama:
-  `psp_io_disc_virtual`, `psp_io_disc_virtual_file`, `psp_io_disc_patch`,
-  `psp_savedata_notify` y `psp_io_disc_read_notify` (este último queda como
-  función débil sin reemplazo). No afecta al juego; se deja documentado.
-- `sceRtc`/reloj libc usan una fecha fija heredada de la base (2006-10-13) para
-  que las ejecuciones sean reproducibles; PES 2011 no depende de esa fecha.
+- Eliminadas las APIs heredadas de la base PES 6 que el port de PES 2011 no
+  usaba: `psp_io_disc_virtual`, `psp_io_disc_virtual_file`, `psp_io_disc_lbn`,
+  `psp_io_disc_read`, `psp_io_disc_patch`, `psp_io_disc_extent`,
+  `psp_io_disc_read_notify` y `psp_savedata_notify`, junto con sus tablas
+  (`g_vext`, `g_patch`) y el gancho de patches en `do_read`/`do_open`.
+- Implementado `sceIoMkdir` (`0x06A70004`), que PES 2011 importa y antes caía en
+  el stub de llamada no implementada; crea la carpeta bajo la raíz del port y
+  devuelve éxito si ya existe.
+- `sceRtc`/reloj libc mantienen la fecha fija heredada de la base (2006-10-13)
+  para que las ejecuciones sean reproducibles; PES 2011 no depende de esa
+  fecha, se deja documentado.
 - El menú de partidas (`savemenu.c`) viene de PES 6: cuando el juego nombra una
   sola ranura, ofrece 8 ranuras virtuales (`NAME`, `NAME_2`...). El Archivo de
   opciones no pasa por ahí (usa modos directos); queda pendiente verificar el

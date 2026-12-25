@@ -147,21 +147,6 @@ void psp_io_reset(void);
 void psp_io_set_root(const char *root);
 const char *psp_io_root(void);
 uint64_t psp_io_bytes_read(void);
-/* PES11PORT: byte ranges of the disc image replaced on read (legacy mod hook of the base port;
- * the PES 2011 port does not call it). psp_io_disc_extent: where a disc file (path from the disc
- * root) lies in the image; psp_io_disc_patch: from then on, reads of the image covering
- * [off, off+len) see `data` there (copied). Both return 0 on success. */
-int psp_io_disc_extent(const char *path, int64_t *off, int64_t *size);
-int psp_io_disc_patch(int64_t off, const void *data, uint32_t len);
-/* PES11PORT: virtual disc extents (legacy Kitserver-style entries of the base port; unused by the
- * PES 2011 port). A raw-extent open of absolute sector `lbn` (sce_lbn0x<lbn>_size0x...) is served
- * from `data` (copied, padded to whole sectors) instead of the image. psp_io_disc_lbn: absolute
- * sector of a disc file, or -1. psp_io_disc_read: n bytes at `off` inside a disc file (0 on
- * success). */
-int     psp_io_disc_virtual(uint32_t lbn, const void *data, uint32_t len);
-int     psp_io_disc_virtual_file(uint32_t lbn, const char *path, uint32_t len);
-int64_t psp_io_disc_lbn(const char *path);
-int     psp_io_disc_read(const char *path, int64_t off, void *buf, uint32_t n);
 
 void psp_misc_init(void);
 void psp_misc_register(void);
@@ -237,9 +222,5 @@ enum { PSP_SAVEDATA_PICKED, PSP_SAVEDATA_DONE, PSP_SAVEDATA_CANCELLED, PSP_SAVED
 typedef int (*psp_savedata_chooser_fn)(int kind, const char *prefix, const char *file,
                                        const char (*names)[21], int n, char pick[21]);
 extern psp_savedata_chooser_fn psp_savedata_chooser;
-/* Host observer after a successful load, save or delete: kind 0 load, 1 save, 2 delete;
- * path is the data file (DATA.BIN) and result the firmware result. Optional (NULL: none). */
-typedef void (*psp_savedata_notify_fn)(int kind, const char *path, uint32_t result);
-extern psp_savedata_notify_fn psp_savedata_notify;
 
 #endif /* PSPRECOMP_HLE_H */

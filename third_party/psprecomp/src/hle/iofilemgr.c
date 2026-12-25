@@ -14,11 +14,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 
 #ifdef _WIN32
 #  include <io.h>
+#  include <direct.h>
 #else
 #  include <dirent.h>
+#  include <sys/stat.h>
 #endif
 
 #define MAX_FILES 64
@@ -38,8 +41,7 @@
  * size=-1 (no window). */
 /* `unit` is the size of one position/length unit: 1 for a file, 2048 for the
  * UMD block device, which seeks and reads in sectors. */
-/* `disc` marks a handle on the disc image itself, whose reads see the patches
- * (psp_io_disc_patch). */
+/* `disc` marks a handle on the disc image itself (read log). */
 typedef struct { FILE *f; int used; int64_t ares; int64_t base, size; int unit; int disc; } io_file;
 
 typedef struct {
@@ -63,11 +65,6 @@ static char    g_disc[512];      /* raw disc image served for the device root */
  * and read in place (PES11_DISC_ISO_OFFSET / PES11_DISC_ISO_SIZE). */
 static int64_t g_disc_base, g_disc_size = -1;
 static uint64_t g_bytes_read;
-
-/* PES11PORT: replaced byte ranges of the disc image, in image offsets. */
-typedef struct { int64_t off; uint32_t len; uint8_t *data; } disc_patch;
-static disc_patch *g_patch;
-static int g_npatch;
 
 const char *psp_io_root(void);
 void psp_io_set_root(const char *root) {
@@ -200,104 +197,6 @@ static int is_disc_path(const char *g) {
     return !strncmp(g, "disc0:", 6) || !strncmp(g, "umd0:", 5);
 }
 
-int psp_io_disc_extent(const char *path, int64_t *off, int64_t *size) {
-    FILE *iso = fopen(g_disc, "rb");
-    if (!iso) return -1;
-    int rc = iso_lookup(iso, path, off, size);
-    fclose(iso);
-    return rc;
-}
-
-int psp_io_disc_patch(int64_t off, const void *data, uint32_t len) {
-    disc_patch *p = (disc_patch *)realloc(g_patch, (size_t)(g_npatch + 1) * sizeof *p);
-    if (!p) return -1;
-    g_patch = p;
-    p[g_npatch].data = (uint8_t *)malloc(len ? len : 1);
-    if (!p[g_npatch].data) return -1;
-    memcpy(p[g_npatch].data, data, len);
-    p[g_npatch].off = off;
-    p[g_npatch].len = len;
-    g_npatch++;
-    return 0;
-}
-
-typedef struct { uint32_t lbn, len; uint8_t *data; char *path; } vext;
-static vext *g_vext;
-static int g_nvext;
-
-int psp_io_disc_virtual(uint32_t lbn, const void *data, uint32_t len) {
-    for (int i = 0; i < g_nvext; i++)
-        if (g_vext[i].lbn == lbn) { free(g_vext[i].data); free(g_vext[i].path); g_vext[i].path = NULL; g_vext[i].len = 0;
-            uint32_t pad = (len + 2047u) & ~2047u;
-            g_vext[i].data = (uint8_t *)calloc(1, pad ? pad : 2048);
-            if (!g_vext[i].data) return -1;
-            memcpy(g_vext[i].data, data, len); g_vext[i].len = pad ? pad : 2048; return 0; }
-    vext *n = (vext *)realloc(g_vext, (size_t)(g_nvext + 1) * sizeof *n);
-    if (!n) return -1;
-    g_vext = n;
-    uint32_t pad = (len + 2047u) & ~2047u;
-    n[g_nvext].data = (uint8_t *)calloc(1, pad ? pad : 2048);
-    if (!n[g_nvext].data) return -1;
-    memcpy(n[g_nvext].data, data, len);
-    n[g_nvext].path = NULL;             /* realloc leaves garbage: the open took it for a file */
-    n[g_nvext].lbn = lbn;
-    n[g_nvext].len = pad ? pad : 2048;
-    g_nvext++;
-    return 0;
-}
-
-/* Igual que psp_io_disc_virtual pero el contenido NO se copia a RAM: se guarda la ruta y se abre el
- * fichero del host en cada open (el que pide el juego). Para mods grandes (un modelo convertido) no
- * ocupa RAM emulada, solo la cache del sistema. */
-int psp_io_disc_virtual_file(uint32_t lbn, const char *path, uint32_t len) {
-    for (int i = 0; i < g_nvext; i++)
-        if (g_vext[i].lbn == lbn) {
-            free(g_vext[i].data);
-            free(g_vext[i].path);
-            g_vext[i].data = NULL;
-            g_vext[i].path = NULL;
-            g_vext[i].len = len;
-            if (path && *path) { g_vext[i].path = strdup(path); return g_vext[i].path ? 0 : -1; }
-            return 0;
-        }
-    vext *n = (vext *)realloc(g_vext, (size_t)(g_nvext + 1) * sizeof *n);
-    if (!n) return -1;
-    g_vext = n;
-    n[g_nvext].data = NULL;
-    n[g_nvext].path = path && *path ? strdup(path) : NULL;
-    n[g_nvext].lbn = lbn;
-    n[g_nvext].len = len;
-    if (path && *path && !n[g_nvext].path) return -1;
-    g_nvext++;
-    return 0;
-}
-
-int64_t psp_io_disc_lbn(const char *path) {
-    int64_t off, size;
-    if (psp_io_disc_extent(path, &off, &size) != 0) return -1;
-    return (off - g_disc_base) / 2048;
-}
-
-int psp_io_disc_read(const char *path, int64_t at, void *buf, uint32_t n) {
-    int64_t off, size;
-    FILE *iso = fopen(g_disc, "rb");
-    if (!iso) return -1;
-    int rc = iso_lookup(iso, path, &off, &size);
-    if (rc == 0 && (at < 0 || at + n > size || fseek(iso, (long)(off + at), SEEK_SET) != 0 || fread(buf, 1, n, iso) != n)) rc = -1;
-    fclose(iso);
-    return rc;
-}
-
-/* Lay the patches over `buf`, which holds image bytes [pos, pos+n). */
-static void apply_patches(uint8_t *buf, int64_t pos, size_t n) {
-    for (int i = 0; i < g_npatch; i++) {
-        const disc_patch *p = &g_patch[i];
-        int64_t a = p->off > pos ? p->off : pos;
-        int64_t b = p->off + p->len < pos + (int64_t)n ? p->off + p->len : pos + (int64_t)n;
-        if (a < b) memcpy(buf + (a - pos), p->data + (a - p->off), (size_t)(b - a));
-    }
-}
-
 static int32_t alloc_fd(FILE *f, int64_t base, int64_t size) {
     for (int i = 0; i < MAX_FILES; i++) {
         if (g_file[i].used) continue;
@@ -367,17 +266,6 @@ static int32_t do_open(const char *guest, uint32_t flags) {
                 unsigned long long sector = strtoull(lbn + 7, &end, 16);
                 if (!strncmp(end, "_size", 5)) {
                     unsigned long long bytes = strtoull(end + 5, NULL, 16);
-#ifndef _WIN32
-                    for (int vi = 0; vi < g_nvext; vi++)
-                        if (g_vext[vi].lbn == sector) {
-                            FILE *vf = g_vext[vi].path ? fopen(g_vext[vi].path, "rb")
-                                                       : fmemopen(g_vext[vi].data, g_vext[vi].len, "rb");
-                            if (getenv("PES11_BODY_READ"))
-                                fprintf(stderr, "[disc] extent virtual abierto: lbn 0x%X, %u B%s\n",
-                                        (unsigned)sector, g_vext[vi].len, g_vext[vi].path ? " (fichero, sin RAM)" : "");
-                            if (vf) { fclose(iso); return alloc_fd(vf, 0, g_vext[vi].len); }
-                        }
-#endif
                     off = g_disc_base + (int64_t)sector * 2048;
                     fseek(iso, (long)off, SEEK_SET);
                     return alloc_disc_fd(iso, off, (int64_t)bytes);
@@ -449,13 +337,6 @@ static void hle_Close(void) {
     psp_ret(0);
 }
 
-/* PES11PORT: whoever is interested in the image's reads (which file or member a read is).
- * Weak here, replaced by the runtime when it has something to say. */
-__attribute__((weak)) void psp_io_disc_read_notify(int64_t pos, size_t n) {
-    (void)pos;
-    (void)n;
-}
-
 static int32_t do_read(io_file *h, uint32_t dst, uint32_t size) {
     if (!h) return (int32_t)0x80020323u;
     size *= (uint32_t)h->unit;
@@ -469,7 +350,6 @@ static int32_t do_read(io_file *h, uint32_t dst, uint32_t size) {
     if (!tmp) return (int32_t)0x80020190u;
     const int64_t pos = (int64_t)ftell(h->f);
     size_t got = fread(tmp, 1, size, h->f);
-    if (h->disc && g_npatch && got) apply_patches(tmp, pos, got);
     /* PES11PORT: PES11_DISC_READ_LOG=file lists every read of the disc image as
      * "<vblank> <image offset> <bytes>" (which archive members a scene loads). */
     static FILE *rlog;
@@ -481,7 +361,6 @@ static int32_t do_read(io_file *h, uint32_t dst, uint32_t size) {
     }
     if (rlog && h->disc && got) fprintf(rlog, "%llu %lld %zu\n", (unsigned long long)psp_display_vblanks(),
                                         (long long)pos, got);
-    if (h->disc && got) psp_io_disc_read_notify(pos, got);
     if (got && psp_mem_write_block(dst, tmp, (uint32_t)got) != 0)
         for (size_t i = 0; i < got; i++) psp_write8(dst + (uint32_t)i, tmp[i]);
     free(tmp);
@@ -700,7 +579,22 @@ static void hle_Getstat(void) {
     psp_ret(0);
 }
 
+/* sceIoMkdir(path, mode): PES 2011 asks for it to create its own directories. */
+static void hle_Mkdir(void) {
+    char guest[512], host[1024];
+    psp_str(psp_arg(0), guest, sizeof guest);
+    map_path(guest, host, sizeof host);
+#ifdef _WIN32
+    const int rc = _mkdir(host);
+#else
+    const int rc = mkdir(host, 0755);
+#endif
+    if (rc == 0 || errno == EEXIST) psp_ret(SCE_KERNEL_ERROR_OK);
+    else psp_ret(0x80010002u);
+}
+
 void psp_io_register(void) {
+    psp_hle_register(0x06A70004, "IoFileMgrForUser", "sceIoMkdir", hle_Mkdir);
     psp_hle_register(0x109F50BC, "IoFileMgrForUser", "sceIoOpen",   hle_Open);
     psp_hle_register(0x810C4BC3, "IoFileMgrForUser", "sceIoClose",  hle_Close);
     psp_hle_register(0x6A638D83, "IoFileMgrForUser", "sceIoRead",   hle_Read);
