@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Lee y extrae ficheros de un CPK de PES 2021 (CRI FileMajik, PC).
+"""Lee y extrae ficheros de un CPK (CRI FileMajik) con tabla TOC.
 
 Formato: cabecera "CPK " + tabla @UTF cifrada (XOR de cpktools: c=0x5f, m=0x15;
 se descifra por XOR acumulado) en 0x10 -> CpkHeader con TocOffset/ContentOffset;
 la TOC va en TocOffset+0x10 (tambien @UTF cifrada) con DirName/FileName/FileSize/
-FileOffset/ExtractSize. Los FileOffset son relativos a min(ContentOffset, TocOffset)
-(0x800 en dt00_x64.cpk). Las entradas de texto se extraen tal cual (sin CRILAYLA).
-Probado con datos reales: dt00_x64.cpk -> oral_bsm.ftex (512x512 DXT1, 77648 B),
-oral_nrm/srm/trm.ftex y la lista completa de la tabla comun (556 ficheros).
+FileOffset/ExtractSize. Los FileOffset son relativos a min(ContentOffset, TocOffset).
+Las entradas de texto se extraen tal cual (sin CRILAYLA).
 
-  pes2021_cpk.py list dt00_x64.cpk [--grep TEXTO]
-  pes2021_cpk.py extract dt00_x64.cpk DIR_SALIDA [--grep TEXTO] [--name NOMBRE]
+  cpk.py list FICHERO.cpk [--grep TEXTO]
+  cpk.py extract FICHERO.cpk DIR_SALIDA [--grep TEXTO] [--name NOMBRE]
+
+overlays_cpk.py reutiliza _chiper, crilayla y parse_utf para los ITOC de OVER.cpk.
 """
 import argparse
 import os
@@ -31,7 +31,7 @@ def _chiper(data):
 
 
 def crilayla(src):
-    """Descomprime una entrada CRILAYLA del CPK (dt00_x64.cpk de PES 2020)."""
+    """Descomprime una entrada CRILAYLA."""
     import struct
     usize, hoff = struct.unpack_from("<II", src, 8)
     out = bytearray(usize + 0x100)
@@ -162,7 +162,7 @@ def main():
     for nm, h in (("list", "lista el contenido del CPK"),
                   ("extract", "extrae ficheros del CPK")):
         p = sub.add_parser(nm, help=h)
-        p.add_argument("cpk", help="CPK de PES 2021 (p.ej. dt00_x64.cpk)")
+        p.add_argument("cpk", help="fichero CPK")
         if nm == "extract":
             p.add_argument("salida", help="carpeta de salida")
         p.add_argument("--grep", default="", help="filtra por texto en ruta/nombre (sin mayusculas)")
