@@ -32,7 +32,7 @@ typedef struct {
     const psp_import_entry *imports;
     int                     nimports;
 
-    /* PES6PORT: overlay mode. Several overlays are linked at the same
+    /* PES11PORT: overlay mode. Several overlays are linked at the same
      * addresses, so their psp_func_<addr> names collide: every generated
      * symbol becomes `static`, and the one exported symbol is
      * `<prefix>_register`, which the host calls when that overlay is loaded. */

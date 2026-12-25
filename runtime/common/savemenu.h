@@ -1,8 +1,8 @@
-/* PES6PORT — the port's own save list: what the PSP's savedata dialog would have shown. The game
+/* PES11PORT — the port's own save list: what the PSP's savedata dialog would have shown. The game
  * asks for a list (load, save or delete) and the host holds it until the player chooses here.
  * State, files and drawing only; the host gives it buttons, taps and the overlay's primitives. */
-#ifndef PES6_SAVEMENU_H
-#define PES6_SAVEMENU_H
+#ifndef PES11_SAVEMENU_H
+#define PES11_SAVEMENU_H
 
 #include <stdint.h>
 
@@ -26,13 +26,13 @@ typedef struct {
     char chosen[21];
     sm_slot slot[SM_MAX];
     int row[SM_MAX], rows;       /* the slots listed */
-} pes6_savemenu;
+} pes11_savemenu;
 
-void pes6_savemenu_open(pes6_savemenu *m, int kind, const char *prefix, const char *file,
+void pes11_savemenu_open(pes11_savemenu *m, int kind, const char *prefix, const char *file,
                         const char (*names)[21], int n);
 /* `pressed`: PSP button bits that went down now. */
-int  pes6_savemenu_input(pes6_savemenu *m, uint32_t pressed);
-int  pes6_savemenu_tap(pes6_savemenu *m, float x, float y, int w, int h);
-void pes6_savemenu_draw(const pes6_savemenu *m, const ml_dev_ui *ui);
+int  pes11_savemenu_input(pes11_savemenu *m, uint32_t pressed);
+int  pes11_savemenu_tap(pes11_savemenu *m, float x, float y, int w, int h);
+void pes11_savemenu_draw(const pes11_savemenu *m, const ml_dev_ui *ui);
 
 #endif

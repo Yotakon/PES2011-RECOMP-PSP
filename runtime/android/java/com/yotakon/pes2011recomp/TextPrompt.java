@@ -1,5 +1,5 @@
 /* El teclado de la PSP (runtime/common/osk.c) como diálogo de Android con el teclado del teléfono.
- * Tomado de PES6-RECOMP-PSP. La respuesta vuelve por done(), método nativo que registra main.c. */
+ * Tomado de la base upstream. La respuesta vuelve por done(), método nativo que registra main.c. */
 package com.yotakon.pes2011recomp;
 
 import android.app.Activity;

@@ -43,12 +43,12 @@ int pes2011_boot(const unsigned char *elf, size_t size, const char *root) {
     uint32_t module_end = 0;
     if (psp_mem_init() || load_elf(elf, size, &module_end)) return -1;
     psp_hle_init();
-    pes6_audio_init();               /* canales de sonido con salida real (audio.c) */
-    pes6_atrac_init();               /* música ATRAC3plus */
-    pes6_mpeg_init();
-    pes6_osk_init();                 /* sustituye al teclado automático del toolkit */
-    pes6_overlays_init();
-    pes6_ge_init();
+    pes11_audio_init();               /* canales de sonido con salida real (audio.c) */
+    pes11_atrac_init();               /* música ATRAC3plus */
+    pes11_mpeg_init();
+    pes11_osk_init();                 /* sustituye al teclado automático del toolkit */
+    pes11_overlays_init();
+    pes11_ge_init();
     psp_io_set_root(root);
     psp_sysmem_set_range((module_end + 0xFFu) & ~0xFFu, 0);
     psp_cpu_reset();

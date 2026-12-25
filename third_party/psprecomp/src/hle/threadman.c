@@ -49,7 +49,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-/* PES6PORT: host context switching. Android's libc has no makecontext /
+/* PES11PORT: host context switching. Android's libc has no makecontext /
  * swapcontext, so there the switch is a few lines of AArch64 assembly: push
  * the callee-saved registers, swap stack pointers, pop, return. Everywhere
  * else the (deprecated but functional) ucontext routines do the same job. */
@@ -159,7 +159,7 @@ typedef struct { uint32_t uid; uint32_t handler, arg; uint64_t fire_at; int used
 
 #define MAX_ALARMS 16
 
-/* ---- virtual clock (PES6PORT) ---------------------------------------------
+/* ---- virtual clock (PES11PORT) ---------------------------------------------
  * Guest time is virtual and deterministic: it advances a fixed quantum per
  * context switch, a tick per clock read, and jumps straight to the next
  * deadline when every thread is waiting on time. Nothing here reads the host
@@ -210,7 +210,7 @@ uint64_t psp_time_usec(void) {
 
 /* Vertical-blank sub-interrupt handlers (sceKernelRegisterSubIntrHandler on
  * interrupt 30). The scheduler calls the enabled ones once per display frame,
- * in interrupt context like an alarm. Games hang real work on this: PES6's
+ * in interrupt context like an alarm. Games hang real work on this: PES11's
  * handler drives its frame counters and releases its movie player's threads. */
 #define PSP_VBLANK_INT   30
 #define PSP_VBLANK_USEC  16683u            /* 59.94 Hz */
@@ -353,13 +353,13 @@ static void alarm_fire(psp_alarm *a) {
     else                  a->used = 0;
 }
 
-/* PES6PORT: called once per virtual vblank, on the scheduler's own (host main
+/* PES11PORT: called once per virtual vblank, on the scheduler's own (host main
  * thread) stack -- where a host presents the frame, polls input and waits for
  * real time to catch up with guest time. */
 static void (*g_vblank_hook)(void);
 void psp_set_vblank_hook(void (*fn)(void)) { g_vblank_hook = fn; }
 
-/* PES6PORT: firmware services that need to run without being called (the
+/* PES11PORT: firmware services that need to run without being called (the
  * network: receive, time out peers, deliver events to guest handlers) get a
  * turn here, once per virtual vblank, in "interrupt context" like an alarm. */
 #define MAX_VBLANK_TASKS 16
@@ -548,7 +548,7 @@ static void hle_StartThread(void) {
     if (!t) { psp_ret(SCE_KERNEL_ERROR_ILLEGAL_THID); return; }
 
     /* The firmware copies the argument block onto the new thread's stack and
-     * hands it that copy. Callers rely on it: PES6 passes the address of a
+     * hands it that copy. Callers rely on it: PES11 passes the address of a
      * local, which is long gone (and reused) by the time the thread first
      * runs under a cooperative scheduler. */
     t->arg_len = psp_arg(1);
@@ -968,7 +968,7 @@ static void hle_WaitEventFlag(void) {
 static void hle_ok_ret(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
 
 /* sceKernelSetAlarm(usec, handler, common) -> alarm uid. Fired by the
- * scheduler (alarm_fire). PES6 paces its sound thread with one: the handler
+ * scheduler (alarm_fire). PES11 paces its sound thread with one: the handler
  * signals a semaphore and returns 12500 to re-arm itself. */
 static void hle_SetAlarm(void) {
     for (int i = 0; i < MAX_ALARMS; i++) {
@@ -1005,11 +1005,11 @@ static void hle_CreateCallback(void) {
     psp_ret(c->uid);
 }
 
-/* Callbacks (PES6PORT). A notification is only recorded here; the handler
+/* Callbacks (PES11PORT). A notification is only recorded here; the handler
  * runs later on the thread that created the callback, when that thread
  * reaches a callback-processing point (sceKernelCheckCallback or a *CB wait)
  * -- which is the firmware's contract and what games are written against.
- * PES6 learns the disc is ready through one: its loader does not start until
+ * PES11 learns the disc is ready through one: its loader does not start until
  * the UMD callback has reported the drive state. */
 void psp_callback_notify(uint32_t uid, uint32_t arg) {
     for (int i = 0; i < MAX_CBS; i++)
@@ -1046,7 +1046,7 @@ int psp_callbacks_run(void) {
     return ran;
 }
 
-/* ---- PES6PORT additions -------------------------------------------------- */
+/* ---- PES11PORT additions -------------------------------------------------- */
 
 void psp_thread_yield(void) {
     if (!g_current) return;
@@ -1085,7 +1085,7 @@ static void hle_TerminateDeleteThread(void) {
 /* sceKernelSleepThread / sceKernelWakeupThread. A wakeup that arrives while
  * the target is not asleep is counted, and the next sleep consumes it instead
  * of blocking -- without the count a wakeup racing ahead of its sleep is lost
- * and the sleeper never runs again. PES6 parks worker threads this way. */
+ * and the sleeper never runs again. PES11 parks worker threads this way. */
 static void hle_SleepThread(void) {
     psp_callbacks_run();
     if (g_current) {
@@ -1204,7 +1204,7 @@ void psp_threadman_register(void) {
     psp_hle_register(0x7E65B999, "ThreadManForUser", "sceKernelCancelAlarm", hle_CancelAlarm);
 }
 
-/* ---- PES6PORT: kernel snapshot for the rollback study (docs/27 §5) ----------------------------
+/* ---- PES11PORT: kernel snapshot for the rollback study (docs/27 §5) ----------------------------
  * Taken and put back only from the vblank hook/tasks, where no guest thread is running: each one
  * sits in yield_to_base on its own host stack. A snapshot is the kernel tables, the clock and the
  * used part of every host stack (from its saved stack pointer to its top), so a thread put back

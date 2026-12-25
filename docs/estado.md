@@ -14,13 +14,13 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   (28 con código). En PES 2011 los tamaños de la cabecera MWo3 cuentan desde `+0x40`.
 - Puntos de entrada: `tools/seeds.py` (referencias desde overlays) y `tools/seeds_runtime.txt`
   (direcciones vistas solo al ejecutar).
-- Gráficos: `runtime/common/ge.c` y `ge_vk.c`, tomados de PES6-RECOMP-PSP y sin las partes
-  ligadas a PES 6 (mods, P6M, rec, overlays y swap retirados).
+- Gráficos: `runtime/common/ge.c` y `ge_vk.c`, tomados de la base upstream y sin las partes
+  ligadas a la versión anterior (mods, P6M, rec, overlays y swap retirados).
 - Mutex y LwMutex: solo caminos de éxito; un error sin verificar detiene el programa. La contención
   entre hilos no está probada y al liberar se despiertan todos (no respeta orden FIFO).
 
 ## Android (objetivo del port)
-- `runtime/android/`: NativeActivity con GE en Vulkan (`runtime/common/ge_vk.c`, de PES6-RECOMP-PSP),
+- `runtime/android/`: NativeActivity con GE en Vulkan (`runtime/common/ge_vk.c`, de la base upstream),
   botones táctiles y mando. ISO en `/sdcard/PES2011Recomp/PES2011.iso`; la app saca de ella el EBOOT
   (`iso_eboot.c` y `third_party/pspdecrypt`, GPL-3). El APK no lleva archivos del juego.
 - Se compila con `tools/gen.sh` y `tools/android_build.sh` (`.github/workflows/apk.yml`; necesita el secreto `PRIVATE_REPO_TOKEN`).

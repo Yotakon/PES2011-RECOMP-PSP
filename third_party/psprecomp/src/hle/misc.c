@@ -40,7 +40,7 @@ static void hle_CpuResumeIntr(void) {
  * rather than unimplemented. */
 static void hle_CacheOp(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
 
-/* PES6PORT: the libc clocks run on the virtual time base from a fixed date
+/* PES11PORT: the libc clocks run on the virtual time base from a fixed date
  * (2006-10-13 12:00 UTC), like sceRtc below. A host clock here makes every run
  * different -- games seed their random numbers from it -- and it cannot stall:
  * virtual time advances with every vblank and thread wait. */
@@ -199,7 +199,7 @@ static void hle_ChRelease(void) {
 static void hle_Output(void) {
     g_audio_blocks++;
     uint32_t n = psp_arg(0) < AUDIO_CHANNELS ? g_audio[psp_arg(0)].samples : 0;
-    /* PES6PORT: block for the buffer's play time (44.1 kHz) on the virtual
+    /* PES11PORT: block for the buffer's play time (44.1 kHz) on the virtual
      * clock. Returning at once let the sound thread spin and starve its peers. */
     psp_thread_sleep_usec((uint64_t)(n ? n : 256) * 1000000ull / 44100ull);
     psp_ret(n);
@@ -230,7 +230,7 @@ void psp_misc_init(void) { psp_misc_reset(); }
  * No interrupt controller exists in the host, so sub-interrupt registration is
  * a no-op that returns success. Games register VBLANK/GE handlers at startup;
  * they never observe one, but they also never fault for its absence. */
-/* PES6PORT: vblank (interrupt 30) handlers are real -- the scheduler raises
+/* PES11PORT: vblank (interrupt 30) handlers are real -- the scheduler raises
  * them once per frame. Other interrupts are accepted and never raised. */
 static void hle_RegisterSubIntr(void) {
     psp_subintr_register(psp_arg(0), psp_arg(1), psp_arg(2), psp_arg(3));
@@ -271,7 +271,7 @@ static void hle_UtilityLoad(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
 
 /* sceUtilityGetSystemParamString(id, char *buf, int len): id 1 = nickname. */
 static void hle_UtilityGetSystemParamString(void) {
-    static const char nick[] = "PES6PORT";
+    static const char nick[] = "PES11PORT";
     uint32_t buf = psp_arg(1), len = psp_arg(2);
     if (psp_arg(0) != 1) { psp_ret(0x80110103u); return; }
     for (uint32_t i = 0; buf && i < len; i++) {
@@ -281,14 +281,14 @@ static void hle_UtilityGetSystemParamString(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
-/* ---- savedata utility (PES6PORT) --------------------------------------------
+/* ---- savedata utility (PES11PORT) --------------------------------------------
  * The firmware's save/load dialog is a small state machine the game polls:
  * InitStart -> status INIT -> RUNNING (Update each frame) -> FINISHED ->
  * ShutdownStart -> SHUTDOWN -> NONE, with the outcome in the parameter block's
  * common header (+0x1C).
  *
  * The "memory stick" is a host directory: a save is the file
- *   <io root>/SAVEDATA/<gameName><saveName>/<fileName>   (or $PES6_SAVEDATA/...)
+ *   <io root>/SAVEDATA/<gameName><saveName>/<fileName>   (or $PES11_SAVEDATA/...)
  * holding the game's buffer as it gave it (the firmware would encrypt it; the
  * game only ever sees the plain data, so plain is what is kept), next to
  * PARAM.BIN, the title/detail block the game supplied with it. A request simply
@@ -296,9 +296,9 @@ static void hle_UtilityGetSystemParamString(void) {
 enum { SD_NONE = 0, SD_INIT, SD_RUNNING, SD_FINISHED, SD_SHUTDOWN };
 static int      g_sd_status;
 static uint32_t g_sd_param;
-/* PES6PORT: the host's save list; NULL (desktop, tests) keeps the silent completion. */
+/* PES11PORT: the host's save list; NULL (desktop, tests) keeps the silent completion. */
 psp_savedata_chooser_fn psp_savedata_chooser;
-/* PES6PORT: optional host observer of each load/save/delete (runtime/common/ml_dev_game.c). */
+/* PES11PORT: optional host observer of each load/save/delete (runtime/common/ml_dev_game.c). */
 psp_savedata_notify_fn psp_savedata_notify;
 static char g_sd_pick[21];                          /* the save the player chose, "" the game's */
 
@@ -318,10 +318,10 @@ static char g_sd_pick[21];                          /* the save the player chose
 
 #include <sys/stat.h>
 
-/* PES6PORT: the save directory -- <io root>/SAVEDATA, or PES6_SAVEDATA when the
+/* PES11PORT: the save directory -- <io root>/SAVEDATA, or PES11_SAVEDATA when the
  * host keeps several (one per game version, runtime/common/version.c). */
 static void sd_base(char *out, size_t n) {
-    const char *alt = getenv("PES6_SAVEDATA");
+    const char *alt = getenv("PES11_SAVEDATA");
     if (alt && *alt) snprintf(out, n, "%s", alt);
     else snprintf(out, n, "%s/SAVEDATA", psp_io_root());
 }
@@ -537,7 +537,7 @@ static void hle_SavedataShutdownStart(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
-/* ---- message dialog utility (PES6PORT) --------------------------------------
+/* ---- message dialog utility (PES11PORT) --------------------------------------
  * Same polling protocol as the savedata utility. There is no dialog to show
  * yet, so it completes at once: the text goes to the log and a yes/no
  * question is answered "yes" (what a player does to "create save data?").
@@ -573,9 +573,9 @@ static void hle_MsgDialogShutdownStart(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
-/* ---- on-screen keyboard utility (PES6PORT) -----------------------------------
+/* ---- on-screen keyboard utility (PES11PORT) -----------------------------------
  * Same polling protocol again. There is no keyboard to show yet, so the text
- * "typed" is PES6_OSK_TEXT (default "PLAYER") -- enough for the name a game
+ * "typed" is PES11_OSK_TEXT (default "PLAYER") -- enough for the name a game
  * asks for when it creates a profile.
  * SceUtilityOskParams: +0x30 count, +0x34 SceUtilityOskData*.
  * SceUtilityOskData: +0x24 out length (UTF-16 units), +0x28 out text,
@@ -585,7 +585,7 @@ static int g_osk_status;
 static void hle_OskInitStart(void) {
     const uint32_t p = psp_arg(0), d = p ? psp_read32(p + 0x34) : 0;
     if (d) {
-        const char *text = getenv("PES6_OSK_TEXT");
+        const char *text = getenv("PES11_OSK_TEXT");
         if (!text || !*text) text = "PLAYER";
         const uint32_t out = psp_read32(d + 0x28), cap = psp_read32(d + 0x24);
         uint32_t i = 0;
@@ -613,7 +613,7 @@ static void hle_OskShutdownStart(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
-/* ---- sceRtc (PES6PORT) ------------------------------------------------------
+/* ---- sceRtc (PES11PORT) ------------------------------------------------------
  * The clock runs on the virtual time base from a fixed date, so a run is
  * reproducible. pspTime: u16 year, month, day, hour, minute, second; u32 usec. */
 #define RTC_EPOCH_TICKS 63296640000000000ull   /* 2006-10-13 00:00:00, in usec since year 1 */
@@ -668,7 +668,7 @@ static void hle_UtilityGetSystemParamInt(void) {
     psp_ret(SCE_KERNEL_ERROR_OK);
 }
 
-/* ---- PES6PORT additions -------------------------------------------------- */
+/* ---- PES11PORT additions -------------------------------------------------- */
 
 /* sceKernelGetSystemTime(SceKernelSysClock *clk): 64-bit microseconds. */
 static void hle_GetSystemTime(void) {

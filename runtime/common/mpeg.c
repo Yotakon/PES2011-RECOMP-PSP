@@ -1,4 +1,4 @@
-/* PES6PORT — sceMpeg: the firmware's PSMF (MPEG-PS: H.264 video + ATRAC3plus
+/* PES11PORT — sceMpeg: the firmware's PSMF (MPEG-PS: H.264 video + ATRAC3plus
  * audio) player library, as far as a game's own player needs it to *run*.
  *
  * The game drives playback itself, with four threads around a ring buffer: a
@@ -93,7 +93,7 @@ static void hle_QueryMemSize(void) { psp_ret(0x10000); }
 
 /* (mpeg*, data, size, ringbuffer, frameWidth, mode, ddrTop) */
 static void hle_Create(void) {
-    pes6_h264_reset();
+    pes11_h264_reset();
     uint32_t handle_out = psp_arg(0), data = psp_arg(1), rb = psp_arg(3);
     static const char tag[12] = "LIBMPEG\0" "001";
     for (uint32_t i = 0; i < sizeof tag; i++) psp_write8(data + 0x30 + i, (uint8_t)tag[i]);
@@ -189,7 +189,7 @@ static void hle_RingbufferPut(void) {
         /* The decoder keeps its own copy of the stream, in arrival order. */
         const uint8_t *data = (const uint8_t *)psp_mem_ptr(psp_read32(rb + RB_DATA) + wr * PACKET_SIZE,
                                                           (uint32_t)got * PACKET_SIZE);
-        if (data) pes6_h264_feed(data, (size_t)got);
+        if (data) pes11_h264_feed(data, (size_t)got);
         psp_write32(rb + RB_WRITE, packets ? (wr + (uint32_t)got) % packets : 0);
         psp_write32(rb + RB_AVAIL, psp_read32(rb + RB_AVAIL) + (uint32_t)got);
     }
@@ -243,26 +243,26 @@ static void hle_GetAvcAu(void) {
  * picture ready the buffer keeps the previous one. */
 static void hle_AvcDecode(void) {
     const uint32_t width = psp_arg(2), bufp = psp_arg(3);
-    const uint32_t stride = width >= PES6_VIDEO_W ? width : 512;
+    const uint32_t stride = width >= PES11_VIDEO_W ? width : 512;
     const uint32_t buf = bufp ? psp_read32(bufp) : 0;
-    uint8_t *dst = buf ? (uint8_t *)psp_mem_ptr(buf, stride * PES6_VIDEO_H * 4) : NULL;
-    if (dst && !pes6_h264_available()) {
+    uint8_t *dst = buf ? (uint8_t *)psp_mem_ptr(buf, stride * PES11_VIDEO_H * 4) : NULL;
+    if (dst && !pes11_h264_available()) {
         /* No decoder in this build: a black picture, not whatever was in the buffer. */
-        for (uint32_t y = 0; y < PES6_VIDEO_H; y++)
-            for (uint32_t x = 0; x < PES6_VIDEO_W; x++) memcpy(dst + ((size_t)y * stride + x) * 4, "\0\0\0\xFF", 4);
+        for (uint32_t y = 0; y < PES11_VIDEO_H; y++)
+            for (uint32_t x = 0; x < PES11_VIDEO_W; x++) memcpy(dst + ((size_t)y * stride + x) * 4, "\0\0\0\xFF", 4);
     } else if (dst) {
-        pes6_h264_next(dst, (int)stride);
+        pes11_h264_next(dst, (int)stride);
     }
-    /* PES6_MPEG_DUMP=dir: write every 300th decoded picture as a PPM. */
-    const char *dump = getenv("PES6_MPEG_DUMP");
+    /* PES11_MPEG_DUMP=dir: write every 300th decoded picture as a PPM. */
+    const char *dump = getenv("PES11_MPEG_DUMP");
     if (dst && dump && *dump && M.frames % 300 == 150) {
         char path[512];
         snprintf(path, sizeof path, "%s/movie_%05llu.ppm", dump, (unsigned long long)M.frames);
         FILE *f = fopen(path, "wb");
         if (f) {
-            fprintf(f, "P6\n%d %d\n255\n", PES6_VIDEO_W, PES6_VIDEO_H);
-            for (int y = 0; y < PES6_VIDEO_H; y++)
-                for (int x = 0; x < PES6_VIDEO_W; x++) fwrite(dst + ((size_t)y * stride + (size_t)x) * 4, 1, 3, f);
+            fprintf(f, "P6\n%d %d\n255\n", PES11_VIDEO_W, PES11_VIDEO_H);
+            for (int y = 0; y < PES11_VIDEO_H; y++)
+                for (int x = 0; x < PES11_VIDEO_W; x++) fwrite(dst + ((size_t)y * stride + (size_t)x) * 4, 1, 3, f);
             fclose(f);
         }
     }
@@ -298,13 +298,13 @@ static void hle_GetAtracAu(void) {
  * the decoder has nothing (or was not built in). */
 static void hle_AtracDecode(void) {
     int16_t *p = (int16_t *)psp_mem_ptr(psp_arg(2), ATRAC_OUT_SIZE);
-    if (p && !pes6_movie_audio_next(p)) memset(p, 0, ATRAC_OUT_SIZE);
+    if (p && !pes11_movie_audio_next(p)) memset(p, 0, ATRAC_OUT_SIZE);
     M.audio_frames++;
     psp_ret(0);
 }
 
 static void hle_FlushAllStream(void) {
-    pes6_h264_reset();
+    pes11_h264_reset();
     if (M.ringbuffer) {
         psp_write32(M.ringbuffer + RB_AVAIL, 0);
         psp_write32(M.ringbuffer + RB_READ, 0);
@@ -313,7 +313,7 @@ static void hle_FlushAllStream(void) {
     psp_ret(0);
 }
 
-void pes6_mpeg_init(void) {
+void pes11_mpeg_init(void) {
     memset(&M, 0, sizeof M);
     psp_hle_register(0x682A619B, "sceMpeg", "sceMpegInit",                    hle_ok);
     psp_hle_register(0x874624D6, "sceMpeg", "sceMpegFinish",                  hle_ok);
@@ -342,12 +342,12 @@ void pes6_mpeg_init(void) {
     psp_hle_register(0x707B7629, "sceMpeg", "sceMpegFlushAllStream",          hle_FlushAllStream);
 }
 
-uint64_t pes6_mpeg_frames(void) { return M.frames; }
+uint64_t pes11_mpeg_frames(void) { return M.frames; }
 
-void pes6_mpeg_report(FILE *out) {
+void pes11_mpeg_report(FILE *out) {
     if (M.frames || M.audio_frames)
         fprintf(out, "mpeg: %llu video frames requested (%llu decoded%s), %llu audio frames (%llu decoded)\n",
-                (unsigned long long)M.frames, (unsigned long long)pes6_h264_pictures(),
-                pes6_h264_available() ? "" : "; built without libavcodec",
-                (unsigned long long)M.audio_frames, (unsigned long long)pes6_movie_audio_frames());
+                (unsigned long long)M.frames, (unsigned long long)pes11_h264_pictures(),
+                pes11_h264_available() ? "" : "; built without libavcodec",
+                (unsigned long long)M.audio_frames, (unsigned long long)pes11_movie_audio_frames());
 }

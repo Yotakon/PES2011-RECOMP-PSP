@@ -1,4 +1,4 @@
-/* PES6PORT — H.264 video for sceMpeg, through libavcodec.
+/* PES11PORT — H.264 video for sceMpeg, through libavcodec.
  *
  * sceMpeg hands us the movie as the game reads it: 2048-byte MPEG program
  * stream packs. This pulls the video elementary stream (PES stream 0xE0) out
@@ -6,7 +6,7 @@
  * 480x272 RGBA for the game's buffer. The movie's sound (ATRAC3plus, private
  * stream 1) is demultiplexed here too and decoded through at3.c.
  *
- * Built without libavcodec (PES6_HAVE_FFMPEG undefined) every call is a stub
+ * Built without libavcodec (PES11_HAVE_FFMPEG undefined) every call is a stub
  * and the movie stays black, as before.
  */
 #include "h264.h"
@@ -15,7 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef PES6_HAVE_FFMPEG
+#ifdef PES11_HAVE_FFMPEG
 
 #include <libavcodec/avcodec.h>
 #include <libswscale/swscale.h>
@@ -54,7 +54,7 @@ static void es_append(esbuf *b, const uint8_t *p, size_t n) {
 /* Movie sound: ATRAC3plus frames from private stream 1. */
 static struct {
     esbuf a;
-    pes6_at3 *dec;
+    pes11_at3 *dec;
     int frame_bytes;
     uint64_t frames;
 } A;
@@ -88,12 +88,12 @@ static int decoder_open(void) {
     return 1;
 }
 
-void pes6_h264_reset(void) {
+void pes11_h264_reset(void) {
     if (D.ctx) avcodec_flush_buffers(D.ctx);
     if (D.parser) { av_parser_close(D.parser); D.parser = av_parser_init(AV_CODEC_ID_H264); }
     D.v.len = D.v.pos = 0;
     A.a.len = A.a.pos = 0;
-    pes6_at3_flush(A.dec);
+    pes11_at3_flush(A.dec);
 }
 
 /* One pack: a pack header, then PES packets. Keep the payload of the video
@@ -119,7 +119,7 @@ static void demux_pack(const uint8_t *p) {
     }
 }
 
-void pes6_h264_feed(const uint8_t *packs, size_t count) {
+void pes11_h264_feed(const uint8_t *packs, size_t count) {
     if (!decoder_open()) return;
     for (size_t k = 0; k < count; k++) demux_pack(packs + k * PACK_SIZE);
 }
@@ -128,8 +128,8 @@ static void emit_rgba(uint8_t *rgba, int stride_px) {
     const AVFrame *f = D.frame;
     if (!D.sws || D.sws_w != f->width || D.sws_h != f->height || D.sws_fmt != f->format) {
         sws_freeContext(D.sws);
-        D.sws = sws_getContext(f->width, f->height, (enum AVPixelFormat)f->format, PES6_VIDEO_W,
-                               PES6_VIDEO_H, AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
+        D.sws = sws_getContext(f->width, f->height, (enum AVPixelFormat)f->format, PES11_VIDEO_W,
+                               PES11_VIDEO_H, AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
         D.sws_w = f->width; D.sws_h = f->height; D.sws_fmt = f->format;
     }
     if (!D.sws) return;
@@ -138,7 +138,7 @@ static void emit_rgba(uint8_t *rgba, int stride_px) {
     sws_scale(D.sws, (const uint8_t *const *)f->data, f->linesize, 0, f->height, dst, dst_stride);
 }
 
-int pes6_h264_next(uint8_t *rgba, int stride_px) {
+int pes11_h264_next(uint8_t *rgba, int stride_px) {
     if (!decoder_open()) return 0;
     for (;;) {
         if (avcodec_receive_frame(D.ctx, D.frame) == 0) {
@@ -163,7 +163,7 @@ int pes6_h264_next(uint8_t *rgba, int stride_px) {
 }
 
 /* Each sound frame starts with an 8-byte header: 0F D0, then a size code. */
-int pes6_movie_audio_next(int16_t *out) {
+int pes11_movie_audio_next(int16_t *out) {
     for (;;) {
         const size_t left = A.a.len - A.a.pos;
         if (left < 8) return 0;
@@ -172,11 +172,11 @@ int pes6_movie_audio_next(int16_t *out) {
         const int size = ((((int)h[2] & 3) << 8) | h[3]) * 8 + 8;        /* payload bytes */
         if (left < (size_t)size + 8) return 0;
         if (!A.dec || A.frame_bytes != size) {
-            pes6_at3_close(A.dec);
-            A.dec = pes6_at3_open(1, 2, 44100, size, NULL, 0);
+            pes11_at3_close(A.dec);
+            A.dec = pes11_at3_open(1, 2, 44100, size, NULL, 0);
             A.frame_bytes = size;
         }
-        int n = pes6_at3_decode(A.dec, h + 8, size, out, 2048);
+        int n = pes11_at3_decode(A.dec, h + 8, size, out, 2048);
         A.a.pos += (size_t)size + 8;
         if (n > 0) {
             if (n < 2048) memset(out + n * 2, 0, (size_t)(2048 - n) * 4);
@@ -186,18 +186,18 @@ int pes6_movie_audio_next(int16_t *out) {
     }
 }
 
-uint64_t pes6_movie_audio_frames(void) { return A.frames; }
-uint64_t pes6_h264_pictures(void) { return D.pictures; }
-int pes6_h264_available(void) { return 1; }
+uint64_t pes11_movie_audio_frames(void) { return A.frames; }
+uint64_t pes11_h264_pictures(void) { return D.pictures; }
+int pes11_h264_available(void) { return 1; }
 
-#else  /* !PES6_HAVE_FFMPEG */
+#else  /* !PES11_HAVE_FFMPEG */
 
-void pes6_h264_reset(void) {}
-void pes6_h264_feed(const uint8_t *packs, size_t count) { (void)packs; (void)count; }
-int pes6_h264_next(uint8_t *rgba, int stride_px) { (void)rgba; (void)stride_px; return 0; }
-int pes6_movie_audio_next(int16_t *out) { (void)out; return 0; }
-uint64_t pes6_movie_audio_frames(void) { return 0; }
-uint64_t pes6_h264_pictures(void) { return 0; }
-int pes6_h264_available(void) { return 0; }
+void pes11_h264_reset(void) {}
+void pes11_h264_feed(const uint8_t *packs, size_t count) { (void)packs; (void)count; }
+int pes11_h264_next(uint8_t *rgba, int stride_px) { (void)rgba; (void)stride_px; return 0; }
+int pes11_movie_audio_next(int16_t *out) { (void)out; return 0; }
+uint64_t pes11_movie_audio_frames(void) { return 0; }
+uint64_t pes11_h264_pictures(void) { return 0; }
+int pes11_h264_available(void) { return 0; }
 
 #endif

@@ -17,4 +17,4 @@ for f in ge boot mpeg h264 osk at3 audio atrac camera; do
 done
 $CC -O1 -g $INC runtime/desktop/main.c runtime/desktop/overlays.c build/obj/*.o \
     build/tk/libpsprecomp.a -lm -lpthread -lz -o build/run/pes2011
-cd build && PES6_DISC_ISO="$ISO" run/pes2011 "$EBOOT" "$SECS"
+cd build && PES11_DISC_ISO="$ISO" run/pes2011 "$EBOOT" "$SECS"

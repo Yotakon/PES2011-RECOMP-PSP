@@ -1,4 +1,4 @@
-/* PES6PORT — ATRAC3 / ATRAC3plus frame decoding through libavcodec, shared by
+/* PES11PORT — ATRAC3 / ATRAC3plus frame decoding through libavcodec, shared by
  * sceAtrac (music) and sceMpeg (movie sound). One frame in, one block of
  * interleaved stereo 16-bit PCM out.
  *
@@ -9,12 +9,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef PES6_HAVE_FFMPEG
+#ifdef PES11_HAVE_FFMPEG
 
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
 
-struct pes6_at3 {
+struct pes11_at3 {
     AVCodecContext *ctx;
     AVPacket *pkt;
     AVFrame *frame;
@@ -30,10 +30,10 @@ struct pes6_at3 {
     int pq_rd, pq_wr, pq_n;
 };
 
-pes6_at3 *pes6_at3_open(int plus, int channels, int sample_rate, int frame_bytes,
+pes11_at3 *pes11_at3_open(int plus, int channels, int sample_rate, int frame_bytes,
                         const uint8_t *extra, int extra_len) {
     const AVCodec *codec = avcodec_find_decoder(plus ? AV_CODEC_ID_ATRAC3P : AV_CODEC_ID_ATRAC3);
-    pes6_at3 *d = (pes6_at3 *)calloc(1, sizeof *d);
+    pes11_at3 *d = (pes11_at3 *)calloc(1, sizeof *d);
     if (!codec || !d) { free(d); return NULL; }
     d->ctx = avcodec_alloc_context3(codec);
     if (d->ctx) {
@@ -50,11 +50,11 @@ pes6_at3 *pes6_at3_open(int plus, int channels, int sample_rate, int frame_bytes
         if (avcodec_open2(d->ctx, codec, NULL) < 0) avcodec_free_context(&d->ctx);
     }
     if (d->ctx) { d->pkt = av_packet_alloc(); d->frame = av_frame_alloc(); }
-    if (!d->ctx || !d->pkt || !d->frame) { pes6_at3_close(d); return NULL; }
+    if (!d->ctx || !d->pkt || !d->frame) { pes11_at3_close(d); return NULL; }
     return d;
 }
 
-void pes6_at3_close(pes6_at3 *d) {
+void pes11_at3_close(pes11_at3 *d) {
     if (!d) return;
     if (d->ctx) avcodec_free_context(&d->ctx);
     if (d->pkt) av_packet_free(&d->pkt);
@@ -70,7 +70,7 @@ static int16_t to_s16(float v) {
 }
 
 /* The current frame to interleaved stereo 16-bit, up to max_samples; returns how many. */
-static int frame_out(pes6_at3 *d, int16_t *out, int max_samples) {
+static int frame_out(pes11_at3 *d, int16_t *out, int max_samples) {
     const AVFrame *f = d->frame;
     int n = f->nb_samples < max_samples ? f->nb_samples : max_samples;
     const int chans = f->ch_layout.nb_channels;
@@ -95,7 +95,7 @@ static int frame_out(pes6_at3 *d, int16_t *out, int max_samples) {
     return n;
 }
 
-int pes6_at3_decode(pes6_at3 *d, const uint8_t *frame, int len, int16_t *out, int max_samples) {
+int pes11_at3_decode(pes11_at3 *d, const uint8_t *frame, int len, int16_t *out, int max_samples) {
     if (!d || len <= 0) return 0;
     /* Queue a copy of the packet: the caller reuses its buffer. */
     if (d->pq_n < 8) {
@@ -125,20 +125,20 @@ int pes6_at3_decode(pes6_at3 *d, const uint8_t *frame, int len, int16_t *out, in
     return frame_out(d, out, max_samples);
 }
 
-void pes6_at3_flush(pes6_at3 *d) { if (d && d->ctx) avcodec_flush_buffers(d->ctx); }
+void pes11_at3_flush(pes11_at3 *d) { if (d && d->ctx) avcodec_flush_buffers(d->ctx); }
 
-#else  /* !PES6_HAVE_FFMPEG */
+#else  /* !PES11_HAVE_FFMPEG */
 
-pes6_at3 *pes6_at3_open(int plus, int channels, int sample_rate, int frame_bytes,
+pes11_at3 *pes11_at3_open(int plus, int channels, int sample_rate, int frame_bytes,
                         const uint8_t *extra, int extra_len) {
     (void)plus; (void)channels; (void)sample_rate; (void)frame_bytes; (void)extra; (void)extra_len;
     return NULL;
 }
-void pes6_at3_close(pes6_at3 *d) { (void)d; }
-int pes6_at3_decode(pes6_at3 *d, const uint8_t *frame, int len, int16_t *out, int max_samples) {
+void pes11_at3_close(pes11_at3 *d) { (void)d; }
+int pes11_at3_decode(pes11_at3 *d, const uint8_t *frame, int len, int16_t *out, int max_samples) {
     (void)d; (void)frame; (void)len; (void)out; (void)max_samples;
     return 0;
 }
-void pes6_at3_flush(pes6_at3 *d) { (void)d; }
+void pes11_at3_flush(pes11_at3 *d) { (void)d; }
 
 #endif

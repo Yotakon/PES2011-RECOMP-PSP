@@ -240,11 +240,11 @@ def main():
                 base = prefix[:-4]
                 f.write("void %si_register(void);\nvoid %s_register(void);\n" % (base, base))
                 f.write("void %s_register(void) { %s_register(); %si_register(); }\n" % (prefix, base, base))
-        f.write("\nconst pes6_overlay pes6_overlays[] = {\n")
+        f.write("\nconst pes11_overlay pes11_overlays[] = {\n")
         for o, prefix in have.values():
             f.write('    { 0x%02X, 0x%08Xu, 0x%Xu, "%s", %s_register },\n'
                     % (o["id"], o["load"], o["code"], o["name"], prefix))
-        f.write("};\nconst int pes6_overlay_count = %d;\n" % len(have))
+        f.write("};\nconst int pes11_overlay_count = %d;\n" % len(have))
     print("registry: %d overlays -> %s" % (len(have), OUT_DIR))
     return 0 if len(done) == len(todo) else 1
 

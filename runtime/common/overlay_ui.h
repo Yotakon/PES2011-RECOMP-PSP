@@ -1,8 +1,8 @@
-/* PES6PORT — the small drawing interface the port's own overlay pages use (ml_drawer,
+/* PES11PORT — the small drawing interface the port's own overlay pages use (ml_drawer,
  * savemenu): filled rectangles and uppercase lettering, in screen pixels. Android's main.c
  * gives it the overlay's primitives; a test can give it a recorder of calls. */
-#ifndef PES6_OVERLAY_UI_H
-#define PES6_OVERLAY_UI_H
+#ifndef PES11_OVERLAY_UI_H
+#define PES11_OVERLAY_UI_H
 
 typedef struct {
     /* A filled rectangle at (x, y), w x h pixels, in 0..1 colour with alpha. */

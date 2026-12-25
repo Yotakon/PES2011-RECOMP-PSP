@@ -173,7 +173,7 @@ static void test_prefix_traps(void) {
     psp_vadd(0x08, 0x00, 0x04, 4);
     CHECK(psp_vfpu_trap_count() == before, "no prefix, no trap");
 
-    /* PES6PORT: a pending prefix is *applied*, not trapped on. vpfxs 0x55
+    /* PES11PORT: a pending prefix is *applied*, not trapped on. vpfxs 0x55
      * makes every source lane read lane 1 (y) of the first operand. */
     psp_vfpu_set_prefix(0, 0x00000055);
     CHECK(psp_vfpu_prefix_pending(), "prefix registers as pending");

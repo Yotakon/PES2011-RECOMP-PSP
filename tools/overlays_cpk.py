@@ -45,7 +45,7 @@ def main():
         ov_id, load, code, dsz, bss = struct.unpack_from("<5I", data, 4)
         ov_name = data[0x20:0x80].split(b"\0")[0].decode("latin-1")
         # En PES 2011 code y data se cuentan desde +0x40 (el fichero mide al menos 0x40 + code + data); las
-        # instrucciones empiezan en +0x80, como en PES 6, así que el código útil es code - 0x40.
+        # instrucciones empiezan en +0x80, como en PES 2011, así que el código útil es code - 0x40.
         if len(data) < 0x40 + code + dsz or any(data[0x40:0x80]) or code < 0x40:
             sys.exit("%s: cabecera inesperada (len=0x%X code=0x%X data=0x%X)" % (ov_name, len(data), code, dsz))
         code -= 0x40

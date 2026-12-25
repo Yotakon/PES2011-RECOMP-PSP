@@ -523,7 +523,7 @@ int a_decode(uint32_t word, uint32_t addr, a_insn *out) {
 
     /* VFPU load/store — these use the 7-bit vt field and a 16-byte-aligned
      * offset for the quad forms. */
-    /* PES6PORT: in these the vector register is NOT the generic 7-bit vt
+    /* PES11PORT: in these the vector register is NOT the generic 7-bit vt
      * field -- bits 21-25 are the base register here. It is the 5-bit rt
      * field plus high bits taken from the bottom of the word (two for the
      * scalar forms, one for the quad forms, whose bit 1 is a cache hint).
@@ -562,7 +562,7 @@ int a_decode(uint32_t word, uint32_t addr, a_insn *out) {
         case 7: op = A_VFIM; break;
         default: op = A_VFPU_UNKNOWN; break;
         }
-        /* PES6PORT: these were assigned through `out`, which is overwritten
+        /* PES11PORT: these were assigned through `out`, which is overwritten
          * by `*out = in` below -- so viim/vfim wrote to the register named by
          * the low bits of their own immediate. */
         in.vd = (uint8_t)((word >> 16) & 0x7F);

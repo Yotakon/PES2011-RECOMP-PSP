@@ -1,6 +1,6 @@
 #!/bin/bash
 # Compila de FFmpeg solo lo que usa el port (decodificadores H.264, ATRAC3 y ATRAC3plus, y libswscale)
-# como bibliotecas estáticas para Android, en configuración LGPL. Tomado de PES6-RECOMP-PSP.
+# como bibliotecas estáticas para Android, en configuración LGPL. Tomado de la base upstream.
 # Uso: ABI=arm64-v8a|x86_64 tools/android_ffmpeg.sh   -> build/ffmpeg-$ABI/{include,lib}
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

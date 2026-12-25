@@ -1,4 +1,4 @@
-/* PES6PORT — GE display-list interpreter and software rasterizer. See ge.h.
+/* PES11PORT — GE display-list interpreter and software rasterizer. See ge.h.
  *
  * Layout of this file:
  *   1. state            the GE's command registers and matrices
@@ -30,9 +30,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* PES6_GE_PROFILE: keep the pipeline stages out of line so a sampling profiler can tell
+/* PES11_GE_PROFILE: keep the pipeline stages out of line so a sampling profiler can tell
  * them apart; no effect otherwise. */
-#ifdef PES6_GE_PROFILE
+#ifdef PES11_GE_PROFILE
 #define GE_STAGE __attribute__((noinline))
 #else
 #define GE_STAGE
@@ -82,18 +82,18 @@ static struct {
     uint8_t  clut[1024];         /* loaded palette, raw bytes */
 } S;
 
-static pes6_ge_stats g_stats;
+static pes11_ge_stats g_stats;
 static atomic_uint g_lists_posted;
 static uint32_t g_clut_gen;      /* bumped when a CLUT load changes the palette */
 static uint32_t g_tex_epoch;     /* bumped when texels may have changed under the GE (texture_setup) */
 static uint64_t g_tex_memo_hits, g_tex_memo_miss;
 static uint64_t g_ophist[256];   /* commands executed, by opcode */
-static int g_cull_mode;          /* PES6_GE_CULL: 0 off, 1 / 2 the two senses */
-static long g_debug_prims;       /* PES6_GE_DEBUG=N[,skip] */
-static int g_no_ztest;           /* PES6_GE_NOZ=1: ignore the depth test (diagnosis) */
-static long g_zfail_log;         /* PES6_GE_ZFAIL=N: describe N depth-test failures */
+static int g_cull_mode;          /* PES11_GE_CULL: 0 off, 1 / 2 the two senses */
+static long g_debug_prims;       /* PES11_GE_DEBUG=N[,skip] */
+static int g_no_ztest;           /* PES11_GE_NOZ=1: ignore the depth test (diagnosis) */
+static long g_zfail_log;         /* PES11_GE_ZFAIL=N: describe N depth-test failures */
 static uint64_t g_debug_skip;
-static uint64_t g_debug_at;       /* PES6_GE_DEBUG_AT=vblank: start describing there */
+static uint64_t g_debug_at;       /* PES11_GE_DEBUG_AT=vblank: start describing there */
 
 /* A 24-bit command argument carrying the top 24 bits of a float. */
 static float f24(uint32_t arg) {
@@ -298,8 +298,8 @@ static int texture_setup(texture *t) {
     static struct { uint32_t k[9]; texture t; int ok, valid; } memo;
     const uint32_t key[9] = { S.cmd[C_TEXADDR0], S.cmd[C_TEXBUFW0], S.cmd[C_TEXSIZE0], S.cmd[C_TEXFORMAT],
                               S.cmd[C_TEXMODE], S.cmd[C_TEXWRAP], S.cmd[C_CLUTFORMAT], g_clut_gen, g_tex_epoch };
-    static int memo_on = -1;                     /* PES6_TEX_MEMO=0 turns it off (measuring) */
-    if (memo_on < 0) { const char *e = getenv("PES6_TEX_MEMO"); memo_on = !(e && *e == '0'); }
+    static int memo_on = -1;                     /* PES11_TEX_MEMO=0 turns it off (measuring) */
+    if (memo_on < 0) { const char *e = getenv("PES11_TEX_MEMO"); memo_on = !(e && *e == '0'); }
     const int in_vram = !memo_on || (addr >= 0x04000000u && addr < 0x04800000u);
     if (memo.valid && !in_vram && !memcmp(memo.k, key, sizeof key)) {
         g_tex_memo_hits++;
@@ -694,8 +694,8 @@ typedef struct {
     int clipped;                 /* behind the near plane: x/y/z/iw are not set */
     float cx, cy, cz, cw;        /* clip space (transformed vertices only) */
     float fog;                   /* 1 = no fog, 0 = all fog colour */
-    uint8_t wt[8];               /* skinning weights, 0..255 (PES6_GPU_XFORM=2) */
-    int16_t nrm[4];              /* the model normal, 16-bit signed (PES6_GPU_XFORM=2) */
+    uint8_t wt[8];               /* skinning weights, 0..255 (PES11_GPU_XFORM=2) */
+    int16_t nrm[4];              /* the model normal, 16-bit signed (PES11_GPU_XFORM=2) */
 } svert;
 
 static inline float edge(const svert *a, const svert *b, float px, float py) {
@@ -1060,7 +1060,7 @@ static void pvw_matrix(float *mm) {
 static void vshared_matrix(vshared *sh) { pvw_matrix(sh->m); }
 
 
-/* Hardware vertex transform (PES6_GPU_XFORM, docs/43-vulkan.md).
+/* Hardware vertex transform (PES11_GPU_XFORM, docs/43-vulkan.md).
  *   1 (stage 1): geometry that is not skinned. A vertex keeps its model position (w = 1) and the
  *     shader multiplies it by the primitive's projection x view x world, clipping in clip space
  *     instead of the CPU. Colour, fog and texture coordinates are still worked out here.
@@ -1079,7 +1079,7 @@ static float *g_xf_blocks;           /* the blocks of the flush being built */
 static int g_xf_nblocks, g_xf_maxblocks;
 static int g_xf_capped;              /* primitives that fell back to the CPU (the ring was full) */
 static int g_xf_last1 = -1, g_xf_last1_mode;   /* the last block, to share it when the state repeats */
-#ifdef PES6_USE_VK
+#ifdef PES11_USE_VK
 static int g_xf_backend;
 static int g_xf_env = -1;
 static float g_xf_m[16];
@@ -1087,9 +1087,9 @@ static float g_xf_m[16];
 /* How much of the transform the shader takes: 0 off, 1 unskinned, 2 also skinned. Read once. */
 static int xf_wanted(void) {
     if (g_xf_env < 0) {
-        const char *e = getenv("PES6_GPU_XFORM");
+        const char *e = getenv("PES11_GPU_XFORM");
         /* Por defecto la transformacion la hace la GPU (Vulkan): el hilo de la GE hacia las matrices,
-         * luces y niebla en la CPU y a 60 Hz eso calienta. PES6_GPU_XFORM=0 la devuelve a la CPU. */
+         * luces y niebla en la CPU y a 60 Hz eso calienta. PES11_GPU_XFORM=0 la devuelve a la CPU. */
         int v = e && *e ? atoi(e) : 2;
         if (v == 0 && e && *e && *e != '0') v = 1;      /* "on", "yes": the first stage */
         if (v < 0) v = 0;
@@ -1100,7 +1100,7 @@ static int xf_wanted(void) {
 }
 #endif
 
-#ifdef PES6_USE_VK
+#ifdef PES11_USE_VK
 /* The block the vertex shader reads for one skinned draw, laid out as vec4 arrays (std140): eight
  * bone matrices (four columns each), the world matrix, the four lights, the material and the fog
  * row. It mirrors what light_vertex does, so the GPU and the CPU agree. Returns its index, or -1. */
@@ -1274,7 +1274,7 @@ GE_STAGE static void vertex_transform(const vformat *f, const uint8_t *p, const 
         }
         x = sx; y = sy; z = sz;
         if (sh->lit) { nx = tx; ny = ty; nz = tz; }
-        if (getenv("PES6_GBOX")) {              /* caja de los vertices skineados del propio juego */
+        if (getenv("PES11_GBOX")) {              /* caja de los vertices skineados del propio juego */
             static float blo[3] = { 1e9f, 1e9f, 1e9f }, bhi[3] = { -1e9f, -1e9f, -1e9f };
             static uint32_t lastb;
             const uint32_t nowb = (uint32_t)psp_display_vblanks();
@@ -1386,7 +1386,7 @@ static void raster(const draw_ctx *c, uint32_t type, uint32_t n) {
  * Small primitives are not worth the hand-over and run inline. (Spinning
  * helpers so that every primitive could be split was tried: it starved the
  * main and audio threads and made everything slower.)
- * PES6_GE_THREADS=N sets the thread count (1 = off; default: cores, max 8). */
+ * PES11_GE_THREADS=N sets the thread count (1 = off; default: cores, max 8). */
 #define MAX_RASTER_THREADS 8
 #define PARALLEL_MIN_AREA  12000.0f      /* bounding-box pixels; smaller ones run inline */
 #define SPIN_BEFORE_SLEEP  4000          /* a few microseconds of polling */
@@ -1424,7 +1424,7 @@ static void *raster_worker(void *arg) {
 }
 
 static void raster_threads_init(void) {
-    const char *e = getenv("PES6_GE_THREADS");
+    const char *e = getenv("PES11_GE_THREADS");
     long n = e && *e ? atol(e) : sysconf(_SC_NPROCESSORS_ONLN);
     if (n > MAX_RASTER_THREADS) n = MAX_RASTER_THREADS;
     for (long i = 0; i + 1 < n; i++) {
@@ -1486,7 +1486,7 @@ static void raster_parallel(const draw_ctx *c, uint32_t type, uint32_t n) {
 
 /* ---- 6b. the GE on a thread of its own (docs/32 §11) -----------------------
  *
- * With pes6_ge_thread_start, display lists, vertices, texture identification and every GL call
+ * With pes11_ge_thread_start, display lists, vertices, texture identification and every GL call
  * leave the game's thread. One queue, one consumer: lists, presents and the marks of faces.c run
  * in exactly the order the game produced them, so the picture is the one the inline GE draws. */
 #include <sched.h>
@@ -1497,7 +1497,7 @@ static void raster_parallel(const draw_ctx *c, uint32_t type, uint32_t n) {
 #define GE_CB_RING   16384u          /* far above what a frame can owe; never waited on */
 #define GE_STACK     (4u << 20)
 
-typedef struct { pes6_ge_job fn; uint64_t a, b; } ge_op;
+typedef struct { pes11_ge_job fn; uint64_t a, b; } ge_op;
 typedef struct { uint32_t fn, a0, a1; } ge_cb;
 
 static struct {
@@ -1564,7 +1564,7 @@ static void *ge_thread(void *arg) {
     return NULL;
 }
 
-int pes6_ge_thread_start(void (*on_thread)(void)) {
+int pes11_ge_thread_start(void (*on_thread)(void)) {
     if (T.on) return 0;
     T.start = on_thread;
     pthread_attr_t at;
@@ -1577,7 +1577,7 @@ int pes6_ge_thread_start(void (*on_thread)(void)) {
     return 0;
 }
 
-int pes6_ge_thread_on(void) { return T.on; }
+int pes11_ge_thread_on(void) { return T.on; }
 
 /* Until everything posted so far has run. */
 static void ge_drain(void) {
@@ -1596,7 +1596,7 @@ static void ge_drain(void) {
                               memory_order_relaxed);
 }
 
-void pes6_ge_post(pes6_ge_job fn, uint64_t a, uint64_t b) {
+void pes11_ge_post(pes11_ge_job fn, uint64_t a, uint64_t b) {
     if (!ge_elsewhere()) { fn(a, b); return; }
     const uint32_t head = atomic_load_explicit(&T.head, memory_order_relaxed);
     while (head - atomic_load_explicit(&T.tail, memory_order_acquire) >= GE_RING) sched_yield();
@@ -1611,32 +1611,32 @@ void pes6_ge_post(pes6_ge_job fn, uint64_t a, uint64_t b) {
 
 static void call_job(uint64_t a, uint64_t b) { (void)b; ((void (*)(void))(uintptr_t)a)(); }
 
-void pes6_ge_call(void (*fn)(void)) {
+void pes11_ge_call(void (*fn)(void)) {
     if (!ge_elsewhere()) { fn(); return; }
-    pes6_ge_post(call_job, (uint64_t)(uintptr_t)fn, 0);
+    pes11_ge_post(call_job, (uint64_t)(uintptr_t)fn, 0);
     ge_drain();
 }
 
-void pes6_ge_thread_stats(uint64_t *cpu_ns, uint64_t *wait_ns) {
+void pes11_ge_thread_stats(uint64_t *cpu_ns, uint64_t *wait_ns) {
     *cpu_ns = atomic_load_explicit(&T.cpu_ns, memory_order_relaxed);
     *wait_ns = atomic_load_explicit(&T.wait_ns, memory_order_relaxed);
 }
 
-#ifdef PES6_USE_VK
+#ifdef PES11_USE_VK
 #include "ge_vk.c"          /* GPU rasterization on Vulkan */
 #endif
 
-/* PES6_GE_NODRAW=1: lists, signals and vertex addresses as ever, but no triangle set up or drawn -- for
+/* PES11_GE_NODRAW=1: lists, signals and vertex addresses as ever, but no triangle set up or drawn -- for
  * long headless runs that only need the match (bot matches). */
 static int g_nodraw;
 
 static void draw_prim(uint32_t arg);
 
-/* PES6_SLOW_LOG: en qué se va el hilo de dibujo, por clase de primitiva. Cada 10 s: ms por cuadro de
+/* PES11_SLOW_LOG: en qué se va el hilo de dibujo, por clase de primitiva. Cada 10 s: ms por cuadro de
  * media y el reparto del cuadro que más costó (los tirones son picos). */
 static void draw_timed(uint32_t arg) {
     static int on = -1;
-    if (on < 0) on = getenv("PES6_SLOW_LOG") != NULL;
+    if (on < 0) on = getenv("PES11_SLOW_LOG") != NULL;
     if (!on) { draw_prim(arg); return; }
     enum { D2, SKIN, SCENE, PLAIN, KINDS };
     static const char *const NAME[KINDS] = { "2D (marcador, menus)", "jugadores y cabezas",
@@ -1710,20 +1710,20 @@ GE_STAGE static void draw_prim(uint32_t arg) {
             sh.fog_end = f24(S.cmd[C_FOGEND]);
             sh.fog_scale = f24(S.cmd[C_FOGSCALE]);
         }
-#ifdef PES6_USE_VK
+#ifdef PES11_USE_VK
         if (G.on && type != 6 && g_debug_prims <= 0) sh.screen = 0;
 #endif
         if (!sh.screen && !f.through) {
-            static int fold = -1;                /* PES6_GE_FOLD=0: the chained matrices (measuring) */
-            if (fold < 0) { const char *e = getenv("PES6_GE_FOLD"); fold = !(e && *e == '0'); }
+            static int fold = -1;                /* PES11_GE_FOLD=0: the chained matrices (measuring) */
+            if (fold < 0) { const char *e = getenv("PES11_GE_FOLD"); fold = !(e && *e == '0'); }
             if (fold) vshared_matrix(&sh);
             else sh.screen = 2;                  /* chained, still no projection */
         }
         g_xf_prim = 0;
         g_xf_bone = -1;
-#ifdef PES6_USE_VK
-        /* Hardware transform (PES6_GPU_XFORM): once per primitive. !screen takes the projection
-         * this primitive already folded; the chained mode (PES6_GE_FOLD=0) folds it once here,
+#ifdef PES11_USE_VK
+        /* Hardware transform (PES11_GPU_XFORM): once per primitive. !screen takes the projection
+         * this primitive already folded; the chained mode (PES11_GE_FOLD=0) folds it once here,
          * still not per vertex. Skinned geometry needs the whole block. */
         const int xf = xf_wanted();
         if (xf && G.on && !f.through && type != 6 && !c.clear) {
@@ -1760,7 +1760,7 @@ GE_STAGE static void draw_prim(uint32_t arg) {
 
         if (g_debug_prims > 0 && g_stats.prims > g_debug_skip &&
             (!g_debug_at || psp_display_vblanks() >= g_debug_at)) {
-            /* PES6_GE_DEBUG=N[,skip]: describe N primitives after `skip`. */
+            /* PES11_GE_DEBUG=N[,skip]: describe N primitives after `skip`. */
             g_debug_prims--;
             fprintf(stderr, "[ge] vaddr=0x%08X stride=%u\n", S.vaddr, stride);
             fprintf(stderr, "[ge] prim type=%u n=%u vtype=0x%06X%s clear=%X tex=%d(%dx%d fmt%d func%d a%d) "
@@ -1798,8 +1798,8 @@ GE_STAGE static void draw_prim(uint32_t arg) {
                         tex_fetch(&c.tex, 0, 0), tex_fetch(&c.tex, c.tex.w / 2, c.tex.h / 2),
                         c.tex.bufw, c.tex.swizzled, c.tex.clut_fmt, c.tex.clut_shift,
                         c.tex.clut_mask, c.tex.clut_start);
-                /* PES6_GE_TEXDUMP=dir: write each texture seen as RGBA-on-grey PPM. */
-                const char *dir = getenv("PES6_GE_TEXDUMP");
+                /* PES11_GE_TEXDUMP=dir: write each texture seen as RGBA-on-grey PPM. */
+                const char *dir = getenv("PES11_GE_TEXDUMP");
                 if (dir && *dir) {
                     char path[512];
                     uint32_t addr = ((S.cmd[C_TEXBUFW0] & 0xFF0000u) << 8) | S.cmd[C_TEXADDR0];
@@ -1824,7 +1824,7 @@ GE_STAGE static void draw_prim(uint32_t arg) {
         }
 
         if (drawable) {
-#ifdef PES6_USE_VK
+#ifdef PES11_USE_VK
             if (G.on) gl_draw(&c, type, n);
             else
 #endif
@@ -1888,7 +1888,7 @@ static void matrix_data(float *m, uint32_t *n, uint32_t count, uint32_t arg) {
  * GE runs a list inside the enqueue/stall-update call, on the guest thread, so
  * they are called right there; the GE thread can't run guest code, so it leaves
  * them for the game's next call to the GE, DrawSync at the latest -- once a frame.
- * PES6's libgu forwards FINISH to the game, which keeps the id of the last
+ * PES11's libgu forwards FINISH to the game, which keeps the id of the last
  * finished frame -- its display-list ring allocator frees memory by it
  * (FUN_08813efc), and without it a penalty never starts. */
 static uint32_t g_cb[4];
@@ -1937,7 +1937,7 @@ static void ge_deliver(void) {
     busy = 0;
 }
 
-void pes6_ge_pump(void) { ge_deliver(); }
+void pes11_ge_pump(void) { ge_deliver(); }
 
 static void run_list(ge_list *l) {
     /* A list whose JUMPs form a cycle is ordinary (a game parks the GE on one
@@ -2108,7 +2108,7 @@ static void hle_ListEnQueue(void) {
     const uint32_t id = g_next_id;
     atomic_fetch_add_explicit(&g_lists_posted, 1, memory_order_relaxed);
     if (T.on) {
-        pes6_ge_post(list_job, (uint64_t)pc | (uint64_t)stall << 32, id);
+        pes11_ge_post(list_job, (uint64_t)pc | (uint64_t)stall << 32, id);
     } else if (list_run_new(pc, stall, id) != 0) {
         psp_ret(0x80000022u);                    /* out of list slots */
         return;
@@ -2120,7 +2120,7 @@ static void hle_ListEnQueue(void) {
 static void hle_ListUpdateStallAddr(void) {
     ge_deliver();
     const uint32_t id = psp_arg(0), stall = psp_arg(1) & 0x0FFFFFFCu;
-    if (T.on) { pes6_ge_post(stall_job, id, stall); psp_ret(0); return; }
+    if (T.on) { pes11_ge_post(stall_job, id, stall); psp_ret(0); return; }
     ge_list *l = find_list(id);
     if (!l) { psp_ret(0x80000100u); return; }    /* invalid list id */
     stall_job(id, stall);
@@ -2159,7 +2159,7 @@ static void hle_GetCmd(void) {
     psp_ret((c << 24) | (S.cmd[c] & 0xFFFFFFu));
 }
 
-void pes6_ge_init(void) {
+void pes11_ge_init(void) {
     memset(&S, 0, sizeof S);
     memset(g_list, 0, sizeof g_list);
     memset(&g_stats, 0, sizeof g_stats);
@@ -2175,21 +2175,21 @@ void pes6_ge_init(void) {
 
     raster_threads_init();
     /* El juego descarta caras (CULLENABLE/CULL) y hay que respetarlo: sin ello las caras traseras del pelo
-     * escriben profundidad y tapan a las de delante. 2 es el sentido del hardware; PES6_GE_CULL=0 lo quita. */
-    const char *cull = getenv("PES6_GE_CULL");
+     * escriben profundidad y tapan a las de delante. 2 es el sentido del hardware; PES11_GE_CULL=0 lo quita. */
+    const char *cull = getenv("PES11_GE_CULL");
     g_cull_mode = cull && *cull ? atoi(cull) : 2;
-    const char *zf = getenv("PES6_GE_ZFAIL");
+    const char *zf = getenv("PES11_GE_ZFAIL");
     g_zfail_log = zf && *zf ? atol(zf) : 0;
-    const char *nd = getenv("PES6_GE_NODRAW");
+    const char *nd = getenv("PES11_GE_NODRAW");
     g_nodraw = nd && *nd && *nd != '0';
-    const char *noz = getenv("PES6_GE_NOZ");
+    const char *noz = getenv("PES11_GE_NOZ");
     g_no_ztest = noz && *noz && *noz != '0';
-    const char *dbg = getenv("PES6_GE_DEBUG");
+    const char *dbg = getenv("PES11_GE_DEBUG");
     if (dbg && *dbg) {
         char *end;
         g_debug_prims = strtol(dbg, &end, 10);
         if (*end == ',') g_debug_skip = strtoull(end + 1, NULL, 10);
-        const char *at = getenv("PES6_GE_DEBUG_AT");
+        const char *at = getenv("PES11_GE_DEBUG_AT");
         if (at) g_debug_at = strtoull(at, NULL, 10);
     }
 
@@ -2203,10 +2203,10 @@ void pes6_ge_init(void) {
     psp_hle_register(0xDC93CFEF, "sceGe_user", "sceGeGetCmd",              hle_GetCmd);
 }
 
-uint64_t pes6_ge_lists(void) { ge_drain(); return g_stats.lists; }
-uint64_t pes6_ge_lists_posted(void) { return atomic_load_explicit(&g_lists_posted, memory_order_relaxed); }
+uint64_t pes11_ge_lists(void) { ge_drain(); return g_stats.lists; }
+uint64_t pes11_ge_lists_posted(void) { return atomic_load_explicit(&g_lists_posted, memory_order_relaxed); }
 
-void pes6_ge_report(FILE *out) {
+void pes11_ge_report(FILE *out) {
     ge_drain();
     static const char *PRIM[8] = { "points", "lines", "line-strip", "triangles",
                                    "tri-strip", "tri-fan", "sprites", "?" };
@@ -2217,13 +2217,13 @@ void pes6_ge_report(FILE *out) {
             (unsigned long long)g_stats.transfers);
     fprintf(out, "ge texture memo: %llu reused, %llu resolved\n", (unsigned long long)g_tex_memo_hits,
             (unsigned long long)g_tex_memo_miss);
-    if (getenv("PES6_GE_OPHIST")) {              /* which commands the game actually uses */
+    if (getenv("PES11_GE_OPHIST")) {              /* which commands the game actually uses */
         fprintf(out, "ge opcodes:");
         for (int i = 0; i < 256; i++)
             if (g_ophist[i]) fprintf(out, " %02X=%llu", i, (unsigned long long)g_ophist[i]);
         fprintf(out, "\n");
     }
-#ifdef PES6_USE_VK
+#ifdef PES11_USE_VK
     gl_report(out);
 #endif
     fprintf(out, "ge prims:");
@@ -2243,7 +2243,7 @@ void pes6_ge_report(FILE *out) {
 }
 
 static int read_rgba_here(uint32_t *out, uint32_t addr, uint32_t stride, int format) {
-#ifdef PES6_USE_VK
+#ifdef PES11_USE_VK
     if (gl_read_rgba(out, addr) == 0) return 0;      /* the GPU holds this buffer */
 #endif
     if (!stride) stride = 512;
@@ -2266,9 +2266,9 @@ static int read_rgba_here(uint32_t *out, uint32_t addr, uint32_t stride, int for
 }
 
 static int capture_here(const char *path, uint32_t addr, uint32_t stride, int format) {
-#ifdef PES6_USE_VK
+#ifdef PES11_USE_VK
     {
-        if (getenv("PES6_CAPTURE_FULL") && gl_capture_full(path, addr) == 0) return 0;
+        if (getenv("PES11_CAPTURE_FULL") && gl_capture_full(path, addr) == 0) return 0;
         static uint32_t img[1024 * 272];
         int w = 480;
         if (gl_read_rgba_w(img, addr, &w) == 0) {      /* the whole frame, wider in widescreen (docs/31) */
@@ -2310,17 +2310,17 @@ static struct { const char *path; uint32_t *out, addr, stride; int format, rc; }
 static void read_job(void) { g_read.rc = read_rgba_here(g_read.out, g_read.addr, g_read.stride, g_read.format); }
 static void capture_job(void) { g_read.rc = capture_here(g_read.path, g_read.addr, g_read.stride, g_read.format); }
 
-int pes6_ge_read_rgba(uint32_t *out, uint32_t addr, uint32_t stride, int format) {
+int pes11_ge_read_rgba(uint32_t *out, uint32_t addr, uint32_t stride, int format) {
     if (!ge_elsewhere()) return read_rgba_here(out, addr, stride, format);
     g_read.out = out; g_read.addr = addr; g_read.stride = stride; g_read.format = format;
-    pes6_ge_call(read_job);
+    pes11_ge_call(read_job);
     return g_read.rc;
 }
 
-int pes6_ge_capture(const char *path, uint32_t addr, uint32_t stride, int format) {
+int pes11_ge_capture(const char *path, uint32_t addr, uint32_t stride, int format) {
     if (!ge_elsewhere()) return capture_here(path, addr, stride, format);
     g_read.path = path; g_read.addr = addr; g_read.stride = stride; g_read.format = format;
-    pes6_ge_call(capture_job);
+    pes11_ge_call(capture_job);
     return g_read.rc;
 }
 

@@ -1,7 +1,7 @@
-/* PES6PORT — the pre-game menu's lettering (Montserrat, ui_font.h) laid out for the overlay:
+/* PES11PORT — the pre-game menu's lettering (Montserrat, ui_font.h) laid out for the overlay:
  * where each glyph sits in the atlas and on screen. main.c draws with it, and so does a preview. */
-#ifndef PES6_UI_LAYOUT_H
-#define PES6_UI_LAYOUT_H
+#ifndef PES11_UI_LAYOUT_H
+#define PES11_UI_LAYOUT_H
 
 #include <math.h>
 #include "ui_font.h"

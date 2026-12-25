@@ -29,7 +29,7 @@ static void sw_shutdown(void) { }
 
 static void sw_target(uint32_t addr, uint32_t stride, int fmt) {
     (void)fmt;
-    /* PES6PORT: the GE's FBP/FBW registers carry a VRAM-relative address
+    /* PES11PORT: the GE's FBP/FBW registers carry a VRAM-relative address
      * (sceGuDrawBuffer takes an offset into EDRAM, e.g. 0x44000 for the second
      * 512x272x16 buffer), so the hardware supplies the 0x04000000 base. Taken
      * as absolute, every pixel landed in unmapped low memory. */

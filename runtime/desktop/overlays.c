@@ -1,4 +1,4 @@
-/* PES6PORT — keeps the dispatch table in step with the overlays in memory.
+/* PES11PORT — keeps the dispatch table in step with the overlays in memory.
  * See overlays.h. */
 #include "overlays.h"
 
@@ -16,7 +16,7 @@
 static unsigned char g_resident[MAX_OVERLAYS];
 static int g_verbose, g_strict;
 
-static int in_memory(const pes6_overlay *o) {
+static int in_memory(const pes11_overlay *o) {
     return psp_read32(o->load) == MWO3_MAGIC && psp_read32(o->load + 4) == o->id;
 }
 
@@ -28,20 +28,20 @@ static int in_memory(const pes6_overlay *o) {
  */
 enum { GONE = 0, RESIDENT = 1, RETIRED = 2 };
 
-void pes6_overlays_sync(void) {
-    for (int i = 0; i < pes6_overlay_count && i < MAX_OVERLAYS; i++) {
-        const pes6_overlay *o = &pes6_overlays[i];
+void pes11_overlays_sync(void) {
+    for (int i = 0; i < pes11_overlay_count && i < MAX_OVERLAYS; i++) {
+        const pes11_overlay *o = &pes11_overlays[i];
         if (g_resident[i] != RESIDENT || in_memory(o)) continue;
         g_resident[i] = RETIRED;
-        if (g_strict) {              /* PES6_OVERLAY_STRICT: diagnose calls into released code */
+        if (g_strict) {              /* PES11_OVERLAY_STRICT: diagnose calls into released code */
             psp_unregister_range(o->load + MWO3_HEADER, o->load + MWO3_HEADER + o->code_size);
             g_resident[i] = GONE;
         }
         if (g_verbose) fprintf(stderr, "[overlay] - %s\n", o->name);
     }
 
-    for (int i = 0; i < pes6_overlay_count && i < MAX_OVERLAYS; i++) {
-        const pes6_overlay *o = &pes6_overlays[i];
+    for (int i = 0; i < pes11_overlay_count && i < MAX_OVERLAYS; i++) {
+        const pes11_overlay *o = &pes11_overlays[i];
         if (g_resident[i] == RESIDENT || !in_memory(o)) continue;
 
         /* Drop every retired overlay this one's image (code + data + bss)
@@ -50,8 +50,8 @@ void pes6_overlays_sync(void) {
         const uint32_t lo = o->load;
         const uint32_t hi = lo + 0x40u /* PES 2011: sizes count from +0x40 */ + psp_read32(lo + 0x0C) + psp_read32(lo + 0x10) +
                             psp_read32(lo + 0x14);
-        for (int k = 0; k < pes6_overlay_count && k < MAX_OVERLAYS; k++) {
-            const pes6_overlay *z = &pes6_overlays[k];
+        for (int k = 0; k < pes11_overlay_count && k < MAX_OVERLAYS; k++) {
+            const pes11_overlay *z = &pes11_overlays[k];
             const uint32_t zlo = z->load + MWO3_HEADER, zhi = zlo + z->code_size;
             if (g_resident[k] != RETIRED || zhi <= lo || zlo >= hi) continue;
             psp_unregister_range(zlo, zhi);
@@ -67,14 +67,14 @@ void pes6_overlays_sync(void) {
  * overlay in and before running its constructors -- exactly the moment new
  * code becomes callable, and the one place a loader has to announce it. */
 static void hle_IcacheInvalidateAll(void) {
-    pes6_overlays_sync();
+    pes11_overlays_sync();
     psp_cpu.r[PSP_REG_V0] = 0;
 }
 
-void pes6_overlays_init(void) {
-    const char *v = getenv("PES6_OVERLAY_LOG");
+void pes11_overlays_init(void) {
+    const char *v = getenv("PES11_OVERLAY_LOG");
     g_verbose = v && *v && *v != '0';
-    g_strict = getenv("PES6_OVERLAY_STRICT") != NULL;
+    g_strict = getenv("PES11_OVERLAY_STRICT") != NULL;
     psp_hle_register(0x920F104A, "UtilsForUser", "sceKernelIcacheInvalidateAll",
                      hle_IcacheInvalidateAll);
 }

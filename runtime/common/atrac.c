@@ -1,7 +1,7 @@
-/* PES6PORT (copied from PES6-RECOMP-PSP, without its music replacement) — sceAtrac3plus: the firmware's ATRAC3 / ATRAC3plus stream decoder,
+/* PES11PORT (copied from la base upstream, without its music replacement) — sceAtrac3plus: the firmware's ATRAC3 / ATRAC3plus stream decoder,
  * as far as a game's own music player needs it to *run*.
  *
- * PES6 streams its music from disc: it hands the library the first 128 KB of a
+ * PES11 streams its music from disc: it hands the library the first 128 KB of a
  * RIFF/WAVE file, then loops "how many frames are left buffered? -> where do I
  * put more, and from which file offset? -> here are N more bytes -> decode one
  * frame". This implements that protocol with exact accounting (frames
@@ -54,12 +54,12 @@ typedef struct {
     int      plus, channels, rate;
     uint8_t  extra[32];
     int      extra_len;
-    pes6_at3 *dec;                   /* NULL: no decoder, silence */
+    pes11_at3 *dec;                   /* NULL: no decoder, silence */
 } atrac;
 
 static atrac g_atrac[MAX_ATRAC];
-static int g_log = -1;                   /* PES6_ATRAC_LOG=1: the player's calls, for diagnosis */
-#define ALOG(...) do { if (g_log < 0) { const char *e_ = getenv("PES6_ATRAC_LOG"); g_log = e_ && *e_ == '1'; } \
+static int g_log = -1;                   /* PES11_ATRAC_LOG=1: the player's calls, for diagnosis */
+#define ALOG(...) do { if (g_log < 0) { const char *e_ = getenv("PES11_ATRAC_LOG"); g_log = e_ && *e_ == '1'; } \
                        if (g_log) { fprintf(stderr, "[atrac %8.3f] ", (double)psp_time_usec() / 1e6); \
                                     fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 
@@ -179,7 +179,7 @@ static void hle_SetDataAndGetID(void) {
     a->all_loaded = size >= a->file_size;
     a->fed = size < a->file_size ? size : a->file_size;
     guest_read(a->file, buf, a->fed);
-    a->dec = pes6_at3_open(a->plus, a->channels, a->rate, (int)a->frame_bytes,
+    a->dec = pes11_at3_open(a->plus, a->channels, a->rate, (int)a->frame_bytes,
                            a->extra_len ? a->extra : NULL, a->extra_len);
     a->used = 1;
     ALOG("SetData id %d: %u bytes, file %u, %d samples, loop %d..%d", id, size, a->file_size, a->end_sample,
@@ -191,7 +191,7 @@ static void hle_ReleaseAtracID(void) {
     atrac *a = id_arg();
     if (!a) { psp_ret(ERROR_BAD_ATRACID); return; }
     ALOG("Release id %d at sample %d/%d", (int)psp_arg(0), a->cur, a->end_sample);
-    pes6_at3_close(a->dec);
+    pes11_at3_close(a->dec);
     free(a->file);
     memset(a, 0, sizeof *a);
     psp_ret(0);
@@ -278,13 +278,13 @@ static void hle_DecodeData(void) {
     const int32_t fs = (int32_t)a->frame_samples, mask = fs - 1;
     for (; a->preroll > 0; a->preroll--) {       /* prime the decoder's overlap, output dropped */
         const int32_t f = a->cur / fs - a->preroll;
-        if (f >= 0) pes6_at3_decode(a->dec, a->file + a->data_off + (uint32_t)f * a->frame_bytes,
+        if (f >= 0) pes11_at3_decode(a->dec, a->file + a->data_off + (uint32_t)f * a->frame_bytes,
                                     (int)a->frame_bytes, pcm, 2048);
     }
     const int32_t last = a->first + a->end_sample - 1;
     const int32_t skip = a->cur & mask, over = (a->cur | mask) > last ? (a->cur | mask) - last : 0;
     const uint32_t n = (uint32_t)(fs - skip - over);
-    int got = pes6_at3_decode(a->dec, a->file + frame_offset(a), (int)a->frame_bytes, pcm, 2048);
+    int got = pes11_at3_decode(a->dec, a->file + frame_offset(a), (int)a->frame_bytes, pcm, 2048);
     if (got <= 0) got = 0;
     if (got < fs) memset(pcm + got * 2, 0, (size_t)(fs - got) * 4);     /* silence */
     int16_t *const chunk = pcm + skip * 2;
@@ -388,7 +388,7 @@ static void hle_GetInternalErrorInfo(void) {
     psp_ret(0);
 }
 
-void pes6_atrac_init(void) {
+void pes11_atrac_init(void) {
     psp_hle_register(0x36FAABFB, "sceAtrac3plus", "sceAtracGetNextSample", hle_GetNextSample);
     psp_hle_register(0xA2BBA8BE, "sceAtrac3plus", "sceAtracGetSoundSample", hle_GetSoundSample);
     psp_hle_register(0xA554A158, "sceAtrac3plus", "sceAtracGetBitrate", hle_GetBitrate);

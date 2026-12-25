@@ -38,7 +38,7 @@
 
 #include <stdint.h>
 
-/* PES6_VFPU_LOG (docs/18): how many VFPU operations ran, by kind, so a rewrite goes where the time
+/* PES11_VFPU_LOG (docs/18): how many VFPU operations ran, by kind, so a rewrite goes where the time
  * is. Index order: add, sub, mul, dot, scl, vtfm, vhtfm, mmul, mscl, 4-op, lv.q, sv.q. */
 #define PSP_VFPU_OP_KINDS 12
 void psp_vfpu_op_counts(uint64_t out[PSP_VFPU_OP_KINDS]);
@@ -117,7 +117,7 @@ void psp_vmmul(uint32_t vd, uint32_t vs, uint32_t vt, int size);
  * arithmetic instruction. While any is pending, arithmetic traps. */
 void psp_vfpu_set_prefix(int which, uint32_t value);
 int  psp_vfpu_prefix_pending(void);
-/* PES6PORT: non-zero while any prefix is pending. The emitter inlines the commonest operations with
+/* PES11PORT: non-zero while any prefix is pending. The emitter inlines the commonest operations with
  * their registers resolved, and calls the functions above only when this is set (docs/32). */
 extern int psp_vfpu_pfx_any;
 void psp_vfpu_reset(void);

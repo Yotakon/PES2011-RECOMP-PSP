@@ -47,5 +47,5 @@ else
     mkdir -p run/SAVEDATA/$id
     cp "$save" run/SAVEDATA/$id/DATA.BIN; cp "${PARAM_BIN:?falta PARAM_BIN}" run/SAVEDATA/$id/PARAM.BIN
     chmod u+w run/SAVEDATA/$id/*
-    PES2011_SHOTS=${CADA:-900} PES2011_PAD="$pad" PES6_DISC_ISO="$ISO" timeout 1200 "$bin" "${EBOOT:?falta EBOOT}" ${SEG:-600} > log 2>&1 || true
+    PES2011_SHOTS=${CADA:-900} PES2011_PAD="$pad" PES11_DISC_ISO="$ISO" timeout 1200 "$bin" "${EBOOT:?falta EBOOT}" ${SEG:-600} > log 2>&1 || true
 fi

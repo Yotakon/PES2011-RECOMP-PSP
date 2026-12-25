@@ -130,7 +130,7 @@ static int clamp16(int v) {
 /* Decode the 16-byte ADPCM block at the voice's current position into its
  * 28-sample buffer. Returns 0 when the voice has run off the end. */
 static int decode_block(sas_voice *v) {
-    /* PES6PORT: VAG block flags -- 6 marks the loop start, 3 the last block
+    /* PES11PORT: VAG block flags -- 6 marks the loop start, 3 the last block
      * of the loop, 7 the end of the data. A looping voice returns to the
      * marked block (not to the start), keeping its predictor history. */
     if (v->loop_next) {
@@ -181,8 +181,8 @@ static int decode_block(sas_voice *v) {
 
 /* A voice that has played its sample to the end: like the hardware, it is silent (envelope 0)
  * as well as ended. A game's sound driver may count a voice as busy while its envelope height
- * is not 0 (PES6's does, with the end flag); leaving it up made each finished one-shot sound
- * look busy for good, and after a few matches the driver had no voice left (PES6PORT docs/11 §9). */
+ * is not 0 (PES11's does, with the end flag); leaving it up made each finished one-shot sound
+ * look busy for good, and after a few matches the driver had no voice left (PES11PORT docs/11 §9). */
 static void voice_end(sas_voice *v) {
     v->playing = 0;
     v->ended = 1;
@@ -248,7 +248,7 @@ static void render(int32_t *mix_l, int32_t *mix_r, int32_t *snd, uint32_t sample
                 if (!decode_block(v)) { voice_end(v); break; }
             }
 
-            /* PES6PORT: interpolate between source samples. Voices are often
+            /* PES11PORT: interpolate between source samples. Voices are often
              * recorded well below 44.1 kHz (crowd, speech at 11-22 kHz), and
              * repeating each sample instead turns them into a harsh, crushed
              * staircase. */
@@ -364,7 +364,7 @@ static void hle_SetADSRmode(void) {
  *         (exponential), bits 0-3 sustain level ((n + 1) / 16 of the maximum);
  *   env2: bits 13-15 sustain mode (0 linear up, 2 linear down, 4 bent, 6 exponential down),
  *         bits 6-12 sustain rate, bit 5 release exponential (else linear), bits 0-4 release rate.
- * PES6 sets 0xFF with 0x1FCF, 0x1FCA or 0x1FC0 (docs/11 §11): an instant attack, the full level held,
+ * PES11 sets 0xFF with 0x1FCF, 0x1FCA or 0x1FC0 (docs/11 §11): an instant attack, the full level held,
  * and a linear release of ~3 s, ~90 ms or none. A fixed approximation here used to hold voices
  * at 3/4 and cut them in ~6 ms: abrupt ends and uneven levels in the crowd. */
 static int32_t simple_rate(int n) {
@@ -567,7 +567,7 @@ void psp_sas_register(void) {
     psp_hle_register(0xF983B186, "sceSasCore", "__sceSasRevVON",            hle_RevVON);
 }
 
-/* PES6PORT: the mixer's state, for the rollback study's snapshot (docs/27 §5): copies it to or
+/* PES11PORT: the mixer's state, for the rollback study's snapshot (docs/27 §5): copies it to or
  * from buf when it is not NULL and returns its size. */
 size_t psp_sas_state(void *buf, int set) {
     const size_t n = sizeof g_voice + sizeof g_frames_rendered + sizeof g_samples_nonzero;

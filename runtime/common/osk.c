@@ -1,10 +1,10 @@
-/* PES6PORT — the PSP's on-screen keyboard, answered by the host.
+/* PES11PORT — the PSP's on-screen keyboard, answered by the host.
  *
- * PES6 asks for text once: the name of a WIRELESS player file ("Create player
+ * PES11 asks for text once: the name of a WIRELESS player file ("Create player
  * file"). The utility is polled like the other dialogs: InitStart, then
  * GetStatus / Update until FINISHED, then ShutdownStart. With a host prompt
- * (pes6_osk_show, Android's own dialog and keyboard) the utility stays RUNNING
- * until the player answers; without one it answers PES6_OSK_TEXT at once
+ * (pes11_osk_show, Android's own dialog and keyboard) the utility stays RUNNING
+ * until the player answers; without one it answers PES11_OSK_TEXT at once
  * (net.c makes that PES<nnnn>, different per device).
  *
  * SceUtilityOskParams: +0x1C base result, +0x34 SceUtilityOskData*.
@@ -25,7 +25,7 @@
 enum { ST_NONE = 0, ST_INIT = 1, ST_RUNNING = 2, ST_FINISHED = 3, ST_SHUTDOWN = 4 };
 #define MAX_TEXT 128
 
-void (*pes6_osk_show)(const char *title, const char *initial, int max_chars);
+void (*pes11_osk_show)(const char *title, const char *initial, int max_chars);
 
 static int g_status;
 static uint32_t g_params, g_data;
@@ -35,7 +35,7 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_answered, g_ok, g_len;
 static uint16_t g_text[MAX_TEXT];
 
-void pes6_osk_answer(int ok, const uint16_t *text, int len) {
+void pes11_osk_answer(int ok, const uint16_t *text, int len) {
     pthread_mutex_lock(&g_mu);
     g_ok = ok;
     g_len = len < MAX_TEXT ? len : MAX_TEXT;
@@ -84,15 +84,15 @@ static void hle_InitStart(void) {
         const uint32_t cap = psp_read32(g_data + 0x24);
         int limit = (int)psp_read32(g_data + 0x30);
         if (limit <= 0 || limit >= (int)cap) limit = cap ? (int)cap - 1 : 0;
-        if (pes6_osk_show) {
+        if (pes11_osk_show) {
             pthread_mutex_lock(&g_mu);
             g_answered = 0;
             pthread_mutex_unlock(&g_mu);
             g_waiting = 1;
             fprintf(stderr, "[osk] asking: \"%s\" (now \"%s\", up to %d characters)\n", title, initial, limit);
-            pes6_osk_show(title, initial, limit);
+            pes11_osk_show(title, initial, limit);
         } else {
-            const char *text = getenv("PES6_OSK_TEXT");
+            const char *text = getenv("PES11_OSK_TEXT");
             if (!text || !*text) text = "PLAYER";
             uint16_t t[MAX_TEXT];
             int n = 0;
@@ -135,7 +135,7 @@ static void hle_ShutdownStart(void) {
     psp_ret(0);
 }
 
-void pes6_osk_init(void) {
+void pes11_osk_init(void) {
     psp_hle_register(0xF6269B82, "sceUtility", "sceUtilityOskInitStart", hle_InitStart);
     psp_hle_register(0xF3F76017, "sceUtility", "sceUtilityOskGetStatus", hle_GetStatus);
     psp_hle_register(0x4B85C861, "sceUtility", "sceUtilityOskUpdate", hle_Update);

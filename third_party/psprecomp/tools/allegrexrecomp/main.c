@@ -509,7 +509,7 @@ static int load_and_discover(const char *path, psp_blob *b, elf_info *e,
     }
 
     memset(an, 0, sizeof *an);
-    /* PES6PORT: bound the walked/emitted extent to `.text`. Widening it to the
+    /* PES11PORT: bound the walked/emitted extent to `.text`. Widening it to the
      * whole segment (as upstream does for Lumberjack's .data constructors)
      * makes discovery follow a stray branch into .data, where it decodes
      * garbage as code and emits interior gotos to labels it never defines --
@@ -601,7 +601,7 @@ static int load_and_discover(const char *path, psp_blob *b, elf_info *e,
         }
     }
 
-    /* PES6PORT: extra seeds from a file (ALLEGREX_SEEDS=path), one hex address
+    /* PES11PORT: extra seeds from a file (ALLEGREX_SEEDS=path), one hex address
      * per line as the first token -- e.g. Ghidra's function list
      * (build/ghidra_symbols.txt). Indirect-call targets built at run time
      * (vtables filled by code, lui/addiu pairs far apart) are invisible to
@@ -802,8 +802,8 @@ static int cmd_emit(const char *path, const char *outdir, const char *prefix) {
         }
     }
 
-    /* PES6PORT: give every stub in the import table a thunk, not only the
-     * ones this module's own code calls. Code loaded later -- PES6's overlays
+    /* PES11PORT: give every stub in the import table a thunk, not only the
+     * ones this module's own code calls. Code loaded later -- PES11's overlays
      * -- calls firmware through the main module's stubs, including stubs the
      * main module never uses itself (memorycard.ovl -> sceUtilitySavedata*),
      * and reaches them through the dispatch table. */
@@ -848,7 +848,7 @@ static int cmd_emit(const char *path, const char *outdir, const char *prefix) {
     return rc == 0 ? 0 : 1;
 }
 
-/* ---- PES6PORT: overlays ---------------------------------------------------
+/* ---- PES11PORT: overlays ---------------------------------------------------
  * A code overlay is a headerless image linked at a fixed address: `code_size`
  * bytes of code followed by initialised data. There is no ELF around it, so
  * no entry point, exports or relocations to seed discovery from. Seeds are:

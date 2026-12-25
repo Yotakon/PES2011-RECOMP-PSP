@@ -43,13 +43,13 @@ enum { PSP_SELECT = 0x1, PSP_START = 0x8, PSP_UP = 0x10, PSP_RIGHT = 0x20, PSP_D
        PSP_LEFT = 0x80, PSP_L = 0x100, PSP_R = 0x200, PSP_TRIANGLE = 0x1000, PSP_CIRCLE = 0x2000,
        PSP_CROSS = 0x4000, PSP_SQUARE = 0x8000 };
 
-/* ge_vk.c (Vulkan); conserva los nombres pes6_ge_gl_* de la interfaz del GE. */
-void pes6_vk_set_window(void *w);
-void pes6_vk_swap(void);
-void pes6_vk_overlay(const void *verts, int n, int w, int h);
-void pes6_vk_overlay_font(const uint8_t *r8, int w, int h);
+/* ge_vk.c (Vulkan); conserva los nombres pes11_ge_gl_* de la interfaz del GE. */
+void pes11_vk_set_window(void *w);
+void pes11_vk_swap(void);
+void pes11_vk_overlay(const void *verts, int n, int w, int h);
+void pes11_vk_overlay_font(const uint8_t *r8, int w, int h);
 
-int pes6_lang = PES6_LANG_EN;                     /* idioma de las pantallas propias (lang.h) */
+int pes11_lang = PES11_LANG_EN;                     /* idioma de las pantallas propias (lang.h) */
 
 /* La superficie es del hilo que dibuja: la interfaz solo pide el cambio y espera. */
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -94,13 +94,13 @@ static int g_controls_mode;
 static atomic_int g_hide;
 
 /* Con el GE en su hilo, solo él toca Vulkan: el del juego le pide cada cosa. */
-static void set_window_job(void) { pes6_vk_set_window(g_cur); }
+static void set_window_job(void) { pes11_vk_set_window(g_cur); }
 
 /* Aplica un cambio de ventana pedido por la interfaz. Con g_lock tomado. */
 static void apply_window(void) {
     if (g_want == g_cur) return;
     g_cur = g_want;
-    if (g_vk) pes6_ge_call(set_window_job);
+    if (g_vk) pes11_ge_call(set_window_job);
     if (g_cur) { g_w = ANativeWindow_getWidth(g_cur); g_h = ANativeWindow_getHeight(g_cur); }
     pthread_cond_broadcast(&g_cond);
 }
@@ -129,12 +129,12 @@ static void graphics_prefs(int *scale, int *full) {
 
 static int vk_start(void) {
     if (g_vk) return 0;
-    pes6_vk_set_window(g_cur);
+    pes11_vk_set_window(g_cur);
     int scale, full;
     graphics_prefs(&scale, &full);
-    if (pes6_ge_gl_enable(scale)) { LOG("Vulkan no arrancó"); return -1; }
-    pes6_ge_gl_configure(scale, 0, 1);
-    pes6_ge_gl_set_stretch(full);
+    if (pes11_ge_gl_enable(scale)) { LOG("Vulkan no arrancó"); return -1; }
+    pes11_ge_gl_configure(scale, 0, 1);
+    pes11_ge_gl_set_stretch(full);
     LOG("[graficos] resolución %dx, %s", scale, full ? "pantalla completa" : "formato original");
     g_vk = 1;
     return 0;
@@ -166,19 +166,19 @@ static uint32_t g_vframe[480 * 272];              /* copia del framebuffer de v�
 
 static void present_pixels(const uint32_t *px) {
     const uint64_t t0 = host_usec();
-    pes6_ge_gl_present_pixels(px, g_w, g_h);
+    pes11_ge_gl_present_pixels(px, g_w, g_h);
     draw_controls();
-    pes6_vk_swap();
+    pes11_vk_swap();
     g_present_usec += host_usec() - t0;
     g_presents++;
 }
 
 static void show(uint32_t fb, uint32_t stride, int format) {
     const uint64_t t0 = host_usec();
-    if (!pes6_ge_gl_present(fb, g_w, g_h) && pes6_ge_read_rgba(g_vframe, fb, stride, format) == 0)
-        pes6_ge_gl_present_pixels(g_vframe, g_w, g_h);
+    if (!pes11_ge_gl_present(fb, g_w, g_h) && pes11_ge_read_rgba(g_vframe, fb, stride, format) == 0)
+        pes11_ge_gl_present_pixels(g_vframe, g_w, g_h);
     draw_controls();
-    pes6_vk_swap();
+    pes11_vk_swap();
     g_present_usec += host_usec() - t0;
     g_presents++;
 }
@@ -197,7 +197,7 @@ static void show_video_job(uint64_t slot, uint64_t unused) {
 
 static void present(void) {
     static uint64_t movie_frames;
-    const uint64_t frames = pes6_mpeg_frames(), posted = pes6_ge_lists_posted();
+    const uint64_t frames = pes11_mpeg_frames(), posted = pes11_ge_lists_posted();
     const uint32_t fb = psp_display_framebuffer(), stride = psp_display_stride();
     const int format = psp_display_format(), video = frames != movie_frames;
     const int movie = video && format == 3 && posted == g_movie_lists;
@@ -213,11 +213,11 @@ static void present(void) {
         if (slot < 0) return;
         for (int y = 0; y < 272; y++) memcpy(g_vshow[slot] + y * 480, mem + (size_t)y * stride * 4, 480 * 4);
         atomic_fetch_add(&g_shows, 1);
-        pes6_ge_post(show_video_job, (uint64_t)slot, 0);
+        pes11_ge_post(show_video_job, (uint64_t)slot, 0);
         return;
     }
     atomic_fetch_add(&g_shows, 1);
-    pes6_ge_post(show_job, (uint64_t)fb | (uint64_t)stride << 32, (uint64_t)format);
+    pes11_ge_post(show_job, (uint64_t)fb | (uint64_t)stride << 32, (uint64_t)format);
 }
 
 static void wait_window(void) {
@@ -232,7 +232,7 @@ static void wait_window(void) {
     pthread_mutex_unlock(&g_lock);
 }
 
-/* ---- salida de sonido (AAudio), como en PES6-RECOMP-PSP ------------------ */
+/* ---- salida de sonido (AAudio), como en la base upstream ------------------ */
 
 static AAudioStream *g_audio;
 static atomic_int g_audio_lost;          /* Android cerró la salida (auriculares): abrir otra */
@@ -252,7 +252,7 @@ static void apply_sound(int16_t *pcm, int32_t frames) {
 
 static aaudio_data_callback_result_t on_audio(AAudioStream *s, void *user, void *data, int32_t frames) {
     (void)s; (void)user;
-    pes6_audio_pull((int16_t *)data, frames);
+    pes11_audio_pull((int16_t *)data, frames);
     static int peak, count;                  /* cada 5 s, el pico: dice si sale sonido */
     const int16_t *pcm = data;
     for (int i = 0; i < frames * 2; i++) { const int v = pcm[i] < 0 ? -pcm[i] : pcm[i]; if (v > peak) peak = v; }
@@ -283,11 +283,11 @@ static void audio_start(void) {
     if (r == AAUDIO_OK) {
         const int32_t burst = AAudioStream_getFramesPerBurst(stream);
         if (burst > 0) AAudioStream_setBufferSizeInFrames(stream, burst * 4);
-        pes6_audio_flush();
+        pes11_audio_flush();
         r = AAudioStream_requestStart(stream);
         if (r == AAUDIO_OK) {
             g_audio = stream;
-            pes6_audio_set_sink(1);
+            pes11_audio_set_sink(1);
             LOG("[audio] salida abierta: %d Hz, ráfaga %d", AAudioStream_getSampleRate(stream), burst);
             return;
         }
@@ -298,7 +298,7 @@ static void audio_start(void) {
 }
 
 static void audio_stop(void) {
-    pes6_audio_set_sink(0);
+    pes11_audio_set_sink(0);
     if (g_audio) { AAudioStream_requestStop(g_audio); AAudioStream_close(g_audio); g_audio = NULL; }
 }
 
@@ -318,23 +318,23 @@ static clockid_t g_game_clock;
 static int g_have_game_clock;
 
 static void on_flip(void) {
-    pes6_ge_pump();
+    pes11_ge_pump();
     audio_watch();
     wait_window();
-    if (atomic_exchange(&g_want_report, 0)) pes6_ge_report(stderr);
+    if (atomic_exchange(&g_want_report, 0)) pes11_ge_report(stderr);
     present();
 }
 
 /* Sin fotogramas nuevos (pantalla fija) solo se refresca cada 0,1 s: presentar en cada espera de
  * vblank, con varios hilos esperando, deja al juego sin tiempo en una GPU lenta. */
 static void on_vblank(void) {
-    pes6_ge_pump();
+    pes11_ge_pump();
     audio_watch();
     wait_window();
     if (host_usec() - g_last_present >= 100000) present();
 }
 
-/* ---- menú de partidas (savemenu.c, tomado de PES6-RECOMP-PSP) ------------ */
+/* ---- menú de partidas (savemenu.c, tomado de la base upstream) ------------ */
 
 #define UI_W (UI_CELL_COLS * UI_CELL_W)
 static ov_vert g_ui[6 * 1200];
@@ -389,7 +389,7 @@ static void ui_font(void) {
     unsigned char *a = calloc(UI_W, UI_ATLAS_H);
     if (!a) return;
     ui_atlas(a, UI_W);
-    pes6_vk_overlay_font(a, UI_W, UI_ATLAS_H);
+    pes11_vk_overlay_font(a, UI_W, UI_ATLAS_H);
     free(a);
     done = 1;
 }
@@ -427,7 +427,7 @@ static void draw_controls(void) {
         const float cx = (float)g_w + BTN[i].x * k;
         ui_text(cx - 0.5f * ui_width(s, cap), 261.0f * k - 0.5f * cap, cap, s, 0.886f, 0.898f, 0.922f, 1.0f);
     }
-    pes6_vk_overlay(g_ui, g_nui, g_w, g_h);
+    pes11_vk_overlay(g_ui, g_nui, g_w, g_h);
 }
 
 /* Dedo sobre el stick: su posición respecto al centro, recortada al círculo. */
@@ -445,22 +445,22 @@ static uint32_t buttons_now(void) {
 
 static const uint32_t *g_menu_base;
 static void menu_show(void) {
-    pes6_ge_gl_present_pixels(g_menu_base, g_w, g_h);
-    pes6_vk_overlay(g_ui, g_nui, g_w, g_h);
-    pes6_vk_swap();
+    pes11_ge_gl_present_pixels(g_menu_base, g_w, g_h);
+    pes11_vk_overlay(g_ui, g_nui, g_w, g_h);
+    pes11_vk_swap();
 }
 
 /* El juego pide una lista de partidas: queda detenido aquí, con su última imagen detrás, hasta que el
  * jugador carga, guarda, borra o vuelve. */
 static int save_menu_run(int kind, const char *prefix, const char *file, const char (*names)[21], int n,
                          char pick[21]) {
-    static pes6_savemenu m;
+    static pes11_savemenu m;
     static uint32_t base[480 * 272];
     wait_window();
     ui_font();
-    if (pes6_ge_read_rgba(base, psp_display_framebuffer(), psp_display_stride(), psp_display_format()))
+    if (pes11_ge_read_rgba(base, psp_display_framebuffer(), psp_display_stride(), psp_display_format()))
         memset(base, 0, sizeof base);
-    pes6_savemenu_open(&m, kind, prefix, file, names, n);
+    pes11_savemenu_open(&m, kind, prefix, file, names, n);
     psp_threadman_set_realtime(0);                /* el tiempo del juego no corre en el menú */
     uint32_t was = buttons_now();                 /* lo ya pulsado no cuenta */
     atomic_store(&g_tap, 0);
@@ -472,14 +472,14 @@ static int save_menu_run(int kind, const char *prefix, const char *file, const c
         const uint32_t now = buttons_now() | (atomic_exchange(&g_back, 0) ? PSP_CIRCLE : 0);
         const uint32_t pressed = now & ~was;
         was = now;
-        if (pressed) state = pes6_savemenu_input(&m, pressed);
+        if (pressed) state = pes11_savemenu_input(&m, pressed);
         if (atomic_exchange(&g_tap, 0) && state == SM_OPEN)
-            state = pes6_savemenu_tap(&m, g_tap_x, g_tap_y, g_w, g_h);
+            state = pes11_savemenu_tap(&m, g_tap_x, g_tap_y, g_w, g_h);
         const ml_dev_ui ui = { ui_rect, ui_text, ui_width, g_w, g_h };
         g_nui = 0;
-        pes6_savemenu_draw(&m, &ui);
+        pes11_savemenu_draw(&m, &ui);
         g_menu_base = base;
-        pes6_ge_call(menu_show);
+        pes11_ge_call(menu_show);
         usleep(16000);
     }
     while (buttons_now()) usleep(16000);          /* los botones que cerraron el menú no llegan al juego */
@@ -505,7 +505,7 @@ static void JNICALL osk_done(JNIEnv *env, jclass cls, jboolean ok, jstring text)
         (*env)->GetStringRegion(env, text, 0, len, (jchar *)buf);
     }
     fprintf(stderr, "[teclado] respuesta: %d, %d caracteres\n", ok == JNI_TRUE, len);
-    pes6_osk_answer(ok == JNI_TRUE, buf, len);
+    pes11_osk_answer(ok == JNI_TRUE, buf, len);
 }
 
 /* UTF-8 (BMP) a cadena de Java. */
@@ -520,7 +520,7 @@ static void osk_dialog(const char *title, const char *initial, int max_chars) {
     JNIEnv *env;
     JavaVM *vm = g_app->activity->vm;
     jobject activity = g_app->activity->clazz;
-    if ((*vm)->AttachCurrentThread(vm, &env, NULL)) { pes6_osk_answer(0, NULL, 0); return; }
+    if ((*vm)->AttachCurrentThread(vm, &env, NULL)) { pes11_osk_answer(0, NULL, 0); return; }
     static jclass cls;
     if (!cls) {
         jclass act = (*env)->GetObjectClass(env, activity);
@@ -535,7 +535,7 @@ static void osk_dialog(const char *title, const char *initial, int max_chars) {
             (*env)->ExceptionDescribe(env);
             (*env)->ExceptionClear(env);
             fprintf(stderr, "[osk] no está TextPrompt en el APK\n");
-            pes6_osk_answer(0, NULL, 0);
+            pes11_osk_answer(0, NULL, 0);
             return;
         }
         cls = (*env)->NewGlobalRef(env, c);
@@ -546,12 +546,12 @@ static void osk_dialog(const char *title, const char *initial, int max_chars) {
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionDescribe(env);
         (*env)->ExceptionClear(env);
-        pes6_osk_answer(0, NULL, 0);
+        pes11_osk_answer(0, NULL, 0);
     }
 }
 
 /* El juego llama a osk_show desde la pila propia de uno de sus hilos (threadman.c) y ART solo admite
- * JNI desde la pila del hilo real: llamarlo desde allí cierra la app. Como en el port de PES 6, el
+ * JNI desde la pila del hilo real: llamarlo desde allí cierra la app. Como en el port de PES 2011, el
  * diálogo lo abre un hilo aparte. */
 static pthread_mutex_t g_osk_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_osk_cv = PTHREAD_COND_INITIALIZER;
@@ -612,23 +612,23 @@ static void *watchdog(void *arg) {
         uint64_t ge_ns = 0, wait_ns = 0;
         if (g_have_game_clock) clock_gettime(g_game_clock, &gc);
         const uint64_t game_ns = (uint64_t)gc.tv_sec * 1000000000u + (uint64_t)gc.tv_nsec;
-        pes6_ge_thread_stats(&ge_ns, &wait_ns);
+        pes11_ge_thread_stats(&ge_ns, &wait_ns);
         const double per = flips > flips0 ? (double)(flips - flips0) * 1e6 : 1e6;
         fprintf(stderr, "[cpu] por fotograma: juego %.1f ms, GE %.1f ms (%s), espera al GE %.1f ms\n",
                 (double)(game_ns - game0) / per, (double)(ge_ns - ge0) / per,
-                pes6_ge_thread_on() ? "en su hilo" : "en el del juego", (double)(wait_ns - wait0) / per);
+                pes11_ge_thread_on() ? "en su hilo" : "en el del juego", (double)(wait_ns - wait0) / per);
         game0 = game_ns; ge0 = ge_ns; wait0 = wait_ns;
         fprintf(stderr, "[rendimiento] %.1f fps del juego, %.1f imágenes/s, %.1f ms por imagen\n",
                 (double)(flips - flips0) / 15.0, (double)n / 15.0, n ? (double)(g_present_usec - usec0) / 1000.0 / (double)n : 0.0);
         flips0 = flips; presents0 = g_presents; usec0 = g_present_usec;
         static unsigned cuts0;                    /* canal de sonido que se quedó sin datos */
-        const unsigned cuts = pes6_audio_underruns();
+        const unsigned cuts = pes11_audio_underruns();
         fprintf(stderr, "[audio] cortes: %u en 15 s, %u en total\n", cuts - cuts0, cuts);
         cuts0 = cuts;
         psp_threadman_dump(stderr);
         psp_hle_dump_recent(stderr);
         atomic_store(&g_want_report, 1);      /* el informe del GE lo pide el hilo del juego */
-        pes6_mpeg_report(stderr);
+        pes11_mpeg_report(stderr);
     }
     return NULL;
 }
@@ -649,15 +649,15 @@ static void *game_thread(void *arg) {
     const int bad = !g_cur || vk_start();
     pthread_mutex_unlock(&g_lock);
     if (bad) { ANativeActivity_finish(app->activity); return NULL; }
-    /* El GE (listas, vértices, texturas y Vulkan) en su propio hilo, como en PES6-RECOMP-PSP. */
-    if (g_ge_thread && pes6_ge_thread_start(NULL) != 0) LOG("sin hilo del GE: sigue en el del juego");
+    /* El GE (listas, vértices, texturas y Vulkan) en su propio hilo, como en la base upstream. */
+    if (g_ge_thread && pes11_ge_thread_start(NULL) != 0) LOG("sin hilo del GE: sigue en el del juego");
     g_have_game_clock = !pthread_getcpuclockid(pthread_self(), &g_game_clock);
     psp_display_on_vblank = on_vblank;
     psp_display_on_flip = on_flip;
     psp_threadman_set_realtime(1);
     { pthread_t osk; pthread_create(&osk, NULL, osk_thread, NULL); }
     psp_savedata_chooser = save_menu_run;
-    pes6_osk_show = osk_show;
+    pes11_osk_show = osk_show;
     if (!access(ROOT "/probar_menus", F_OK)) menu_test();
     LOG("arranca el juego");
     pthread_t wd;
@@ -697,8 +697,8 @@ static void show_message(const unsigned char *bits) {   /* la interfaz es quien 
     apply_window();
     if (g_cur && !vk_start()) {
         for (int i = 0; i < 480 * 272; i++) g_frame[i] = (bits[i / 8] >> (7 - i % 8)) & 1 ? 0xFFFFFFFFu : 0xFF000000u;
-        pes6_ge_gl_present_pixels(g_frame, g_w, g_h);
-        pes6_vk_swap();
+        pes11_ge_gl_present_pixels(g_frame, g_w, g_h);
+        pes11_vk_swap();
     }
     pthread_mutex_unlock(&g_lock);
 }
@@ -785,17 +785,17 @@ static void start(struct android_app *app) {
         if (!asked++) ask_storage(app);
         return;
     }
-    if (!pes6_iso_eboot_valid(ELF)) {
+    if (!pes11_iso_eboot_valid(ELF)) {
         const int fd = open(g_iso, O_RDONLY);
-        const int rc = fd < 0 ? ISO_EBOOT_READ : pes6_iso_eboot(fd, ELF);
+        const int rc = fd < 0 ? ISO_EBOOT_READ : pes11_iso_eboot(fd, ELF);
         if (fd >= 0) close(fd);
-        fprintf(stderr, "[iso] %s\n", pes6_iso_eboot_message(rc));
+        fprintf(stderr, "[iso] %s\n", pes11_iso_eboot_message(rc));
         if (rc != ISO_EBOOT_OK) { show_message(BAD_ISO); return; }
     }
     g_running = 1;
-    setenv("PES6_DISC_ISO", g_iso, 1);
-    setenv("PES6_AUDIO_LOG", "1", 1);             /* cada corte de sonido queda en log.txt, con su momento */
-    if (!access(ROOT "/volcar_video", F_OK)) setenv("PES6_MPEG_DUMP", ROOT, 1);   /* prueba del CI */
+    setenv("PES11_DISC_ISO", g_iso, 1);
+    setenv("PES11_AUDIO_LOG", "1", 1);             /* cada corte de sonido queda en log.txt, con su momento */
+    if (!access(ROOT "/volcar_video", F_OK)) setenv("PES11_MPEG_DUMP", ROOT, 1);   /* prueba del CI */
     pthread_attr_t at;
     pthread_t th;
     pthread_attr_init(&at);
@@ -913,7 +913,7 @@ void android_main(struct android_app *app) {
     g_app = app;
     char lang[2] = { 0, 0 };
     AConfiguration_getLanguage(app->config, lang);
-    pes6_lang = lang[0] == 'e' && lang[1] == 's' ? PES6_LANG_ES : PES6_LANG_EN;
+    pes11_lang = lang[0] == 'e' && lang[1] == 's' ? PES11_LANG_ES : PES11_LANG_EN;
     app->onAppCmd = on_cmd;
     app->onInputEvent = on_input;
     ANativeActivity_setWindowFlags(app->activity, 0x00000080 | 0x00000400, 0);   /* encendida y completa */

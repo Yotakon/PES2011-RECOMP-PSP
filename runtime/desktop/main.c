@@ -14,7 +14,7 @@
    PES2011_SHOTS=N guarda run/shot-<vblank>.ppm cada N vblanks. */
 extern void (*psp_display_on_vblank)(void);
 static void on_vblank(void) {
-    pes6_ge_pump();
+    pes11_ge_pump();
     static const char *pad; static int every = -1; static unsigned long long next, until, held;
     if (every < 0) {
         pad = getenv("PES2011_PAD");
@@ -33,7 +33,7 @@ static void on_vblank(void) {
     if (every > 0 && v % every == 0) {
         char path[64];
         snprintf(path, sizeof path, "run/shot-%05llu.ppm", v);
-        pes6_ge_capture(path, psp_display_framebuffer(), psp_display_stride(), psp_display_format());
+        pes11_ge_capture(path, psp_display_framebuffer(), psp_display_stride(), psp_display_format());
     }
 }
 
@@ -45,8 +45,8 @@ static void on_end(int sig) {
     fprintf(stderr, "vblanks=%llu flips=%llu io_bytes=%llu fb=0x%08X\n",
             (unsigned long long)psp_display_vblanks(), (unsigned long long)psp_display_flips(),
             (unsigned long long)psp_io_bytes_read(), psp_display_framebuffer());
-    pes6_ge_report(stderr);
-    fprintf(stderr, "capture=%d\n", pes6_ge_capture("run/fb.ppm", psp_display_framebuffer(),
+    pes11_ge_report(stderr);
+    fprintf(stderr, "capture=%d\n", pes11_ge_capture("run/fb.ppm", psp_display_framebuffer(),
             psp_display_stride(), psp_display_format()));
     _exit(sig == SIGALRM ? 0 : 1);
 }
@@ -62,7 +62,7 @@ int main(int argc, char **argv) {
     alarm(argc > 2 ? atoi(argv[2]) : 20);
     psp_display_on_vblank = on_vblank;
     if (getenv("PES2011_REALTIME")) psp_threadman_set_realtime(1);
-    if (getenv("PES2011_GE_THREAD")) pes6_ge_thread_start(NULL);   /* como en Android */
+    if (getenv("PES2011_GE_THREAD")) pes11_ge_thread_start(NULL);   /* como en Android */
     pes2011_run();
     fprintf(stderr, "scheduler returned\n");
     psp_hle_dump_recent(stderr);

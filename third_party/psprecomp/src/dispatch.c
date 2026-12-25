@@ -327,7 +327,7 @@ void psp_trace_sp(uint32_t fn, uint32_t sp_in, uint32_t sp_out) {
      * makes those separate bodies, so the invariant does not hold for them and
      * they are noise. A *negative* delta is the dangerous case: stack consumed
      * and never returned. */
-    /* PES6PORT: only print leaks (negative); positive deltas are split-body
+    /* PES11PORT: only print leaks (negative); positive deltas are split-body
      * noise and used to exhaust the cap before any real leak appeared. */
     static int printed;
     if ((int32_t)(sp_out - sp_in) < 0 && printed++ < 24)
@@ -348,7 +348,7 @@ int32_t  psp_sp_first_delta(void){ return g_sp_delta; }
 static uint64_t g_spc_bad;
 void psp_trace_sp_call(uint32_t callee, uint32_t sp_before, uint32_t sp_after) {
     if (sp_before == sp_after) return;
-    /* PES6PORT: a *positive* delta is the normal signature of a tail call or a
+    /* PES11PORT: a *positive* delta is the normal signature of a tail call or a
      * split continuation (the callee runs the caller's epilogue), and there are
      * many. Printing them used up the cap and hid the one negative delta that
      * mattered (malloc's core leaking -16). Report leaks only. */

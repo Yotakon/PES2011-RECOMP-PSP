@@ -231,7 +231,7 @@ index b7b74ca..9bb50de 100644
       * they are noise. A *negative* delta is the dangerous case: stack consumed
       * and never returned. */
 -    if (g_sp_bad < 24)
-+    /* PES6PORT: only print leaks (negative); positive deltas are split-body
++    /* PES11PORT: only print leaks (negative); positive deltas are split-body
 +     * noise and used to exhaust the cap before any real leak appeared. */
 +    static int printed;
 +    if ((int32_t)(sp_out - sp_in) < 0 && printed++ < 24)
@@ -244,7 +244,7 @@ index b7b74ca..9bb50de 100644
      if (sp_before == sp_after) return;
 -    if (g_spc_bad < 16)
 -        fprintf(stderr, "sp NOT RESTORED by callee 0x%08X: %+d\n",
-+    /* PES6PORT: a *positive* delta is the normal signature of a tail call or a
++    /* PES11PORT: a *positive* delta is the normal signature of a tail call or a
 +     * split continuation (the callee runs the caller's epilogue), and there are
 +     * many. Printing them used up the cap and hid the one negative delta that
 +     * mattered (malloc's core leaking -16). Report leaks only. */
@@ -270,7 +270,7 @@ index 01acad3..5440fd3 100644
  void psp_display_init(void) { psp_display_reset(); }
  
  uint64_t psp_display_vblanks(void) { return g_vblank_count; }
-+/* PES6PORT: what sceDisplaySetFrameBuf last selected -- the displayed buffer's
++/* PES11PORT: what sceDisplaySetFrameBuf last selected -- the displayed buffer's
 + * own layout, which need not match the one the GE is drawing to (a movie is
 + * shown as 8888 while the game renders in 5551). */
 +static uint64_t g_flips;
@@ -299,7 +299,7 @@ index 01acad3..5440fd3 100644
 +#define PSP_VBLANK_USEC 16683u   /* 59.94 Hz */
  static void hle_WaitVblank(void) {
      g_vblank_count++;
-+    /* PES6PORT: on hardware this blocks until the next vblank, which is when
++    /* PES11PORT: on hardware this blocks until the next vblank, which is when
 +     * other threads (loader, sound, ...) get CPU. With a cooperative scheduler
 +     * it must yield, or a render loop starves every peer. */
 +    psp_callbacks_run();
@@ -311,14 +311,14 @@ index 01acad3..5440fd3 100644
 +/* No scanout, so there is no beam position and no independent frame rate.
 + * Report a plausible 60 Hz and a vcount that advances with the vblank waits --
 + * enough for timing code that polls these instead of blocking on a vblank. */
-+/* PES6PORT: the vertical-blank count is a property of time, not of how often
++/* PES11PORT: the vertical-blank count is a property of time, not of how often
 + * somebody waited for one. Counting sceDisplayWaitVblank calls made it advance
-+ * once per waiting *thread* per frame; PES6 measures its frame time with it,
++ * once per waiting *thread* per frame; PES11 measures its frame time with it,
 + * concluded it was running slow, and dropped its match to 20 fps. */
 +static void hle_GetVcount(void)        { psp_ret((uint32_t)(psp_time_usec() / PSP_VBLANK_USEC)); }
 +static void hle_GetCurrentHcount(void) { psp_ret(0); }
-+/* PES6PORT: returns a *float* (in $f0), 59.94 on every PSP. Returned as an
-+ * integer it left $f0 stale; PES6's movie player divides by it to get its
++/* PES11PORT: returns a *float* (in $f0), 59.94 on every PSP. Returned as an
++ * integer it left $f0 stale; PES11's movie player divides by it to get its
 + * frame period, got infinity, and lost audio/video sync (black intro). */
 +static void hle_GetFramePerSec(void)   { psp_cpu.f[0] = 59.94006f; psp_ret(0); }
 +
@@ -350,7 +350,7 @@ index f610b98..c981255 100644
      /* (list, stall, cbid, arg) */
      ge_queue *q = NULL;
 -    for (int i = 0; i < MAX_QUEUES; i++) if (!g_queue[i].used) { q = &g_queue[i]; break; }
-+    /* PES6PORT: a finished list's slot is free again. Without this the ninth
++    /* PES11PORT: a finished list's slot is free again. Without this the ninth
 +     * list ever enqueued was refused, and every one after it -- the game kept
 +     * running and nothing was drawn. A list still waiting at its stall
 +     * address stays allocated. */
@@ -441,9 +441,9 @@ index b9b4168..4179d28 100644
  static io_dir  g_dir[MAX_DIRS];
  static char    g_root[512];
 +static char    g_disc[512];      /* raw disc image served for the device root */
-+/* PES6PORT: where the image starts inside g_disc, and its length (-1 = to the
++/* PES11PORT: where the image starts inside g_disc, and its length (-1 = to the
 + * end). Non-zero when the ISO is stored uncompressed inside the Android APK
-+ * and read in place (PES6_DISC_ISO_OFFSET / PES6_DISC_ISO_SIZE). */
++ * and read in place (PES11_DISC_ISO_OFFSET / PES11_DISC_ISO_SIZE). */
 +static int64_t g_disc_base, g_disc_size = -1;
  static uint64_t g_bytes_read;
  
@@ -478,9 +478,9 @@ index b9b4168..4179d28 100644
 -void psp_io_init(void) { g_root[0] = '\0'; psp_io_reset(); }
 +void psp_io_init(void) {
 +    g_root[0] = '\0';
-+    const char *d = getenv("PES6_DISC_ISO");
-+    snprintf(g_disc, sizeof g_disc, "%s", (d && *d) ? d : "data/pes6.iso");
-+    const char *o = getenv("PES6_DISC_ISO_OFFSET"), *z = getenv("PES6_DISC_ISO_SIZE");
++    const char *d = getenv("PES11_DISC_ISO");
++    snprintf(g_disc, sizeof g_disc, "%s", (d && *d) ? d : "data/pes11.iso");
++    const char *o = getenv("PES11_DISC_ISO_OFFSET"), *z = getenv("PES11_DISC_ISO_SIZE");
 +    g_disc_base = o ? strtoll(o, NULL, 0) : 0;
 +    g_disc_size = z ? strtoll(z, NULL, 0) : -1;
 +    psp_io_reset();
@@ -498,7 +498,7 @@ index b9b4168..4179d28 100644
 -    uint32_t flags = psp_arg(1);
 -    map_path(guest, host, sizeof host);
 +/* ---- files served from the disc image ------------------------------------
-+ * PES6PORT: the game's assets (0_sound.afs, 0_text.afs, ...) total >1 GB.
++ * PES11PORT: the game's assets (0_sound.afs, 0_text.afs, ...) total >1 GB.
 + * Rather than extract them, a read-only `disc0:/path` that has no host file is
 + * looked up in the ISO9660 directory tree of the disc image and served as a
 + * byte window into it. Host files under <root>/disc/ still take precedence, so
@@ -607,7 +607,7 @@ index b9b4168..4179d28 100644
 +    /* Read-only disc path with no host override: serve it from the image. */
 +    if (!is_device_root(guest) && is_disc_path(guest) &&
 +        !(flags & (PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC | PSP_O_APPEND))) {
-+        /* PES6PORT: the image wins over a loose host copy. A disc file has a
++        /* PES11PORT: the image wins over a loose host copy. A disc file has a
 +         * sector address that games read back through sceIoGetstat and use to
 +         * build raw-extent paths; a host copy has none. The host tree stays
 +         * as the fallback for running without an image. */
@@ -615,9 +615,9 @@ index b9b4168..4179d28 100644
 +        if (iso) {
 +            const char *rel = guest + (guest[0] == 'd' ? 6 : 5);
 +            int64_t off, size;
-+            /* PES6PORT: "sce_lbn0x<sector>_size0x<bytes>" is the firmware's
++            /* PES11PORT: "sce_lbn0x<sector>_size0x<bytes>" is the firmware's
 +             * raw-extent syntax -- a window of the disc by sector number, no
-+             * directory lookup. Games that index their own archives (PES6
++             * directory lookup. Games that index their own archives (PES11
 +             * resolves .afs members to sectors itself) read everything this
 +             * way. */
 +            const char *lbn = rel;
@@ -648,9 +648,9 @@ index b9b4168..4179d28 100644
  
      FILE *f = fopen(host, mode);
      if (!f && (flags & PSP_O_CREAT)) f = fopen(host, "w+b");
-+    /* PES6PORT: `umd0:` is the disc as a block device -- offsets and lengths
++    /* PES11PORT: `umd0:` is the disc as a block device -- offsets and lengths
 +     * count 2048-byte sectors, and a read returns the sectors transferred.
-+     * PES6 streams its music this way (sector seek + 4-sector async reads). */
++     * PES11 streams its music this way (sector seek + 4-sector async reads). */
 +    if (f && !strncmp(guest, "umd0:", 5) && is_device_root(guest)) {
 +        int32_t fd = alloc_fd(f, g_disc_base, g_disc_size);
 +        if (fd >= 3) g_file[fd - 3].unit = 2048;
@@ -873,7 +873,7 @@ index 4f1cf0f..951874e 100644
   * rather than unimplemented. */
  static void hle_CacheOp(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
  
-+/* PES6PORT: the libc clocks run on the virtual time base from a fixed date
++/* PES11PORT: the libc clocks run on the virtual time base from a fixed date
 + * (2006-10-13 12:00 UTC), like sceRtc below. A host clock here makes every run
 + * different -- games seed their random numbers from it -- and it cannot stall:
 + * virtual time advances with every vblank and thread wait. */
@@ -916,7 +916,7 @@ index 4f1cf0f..951874e 100644
      g_audio_blocks++;
 -    psp_ret(psp_arg(0) < AUDIO_CHANNELS ? g_audio[psp_arg(0)].samples : 0);
 +    uint32_t n = psp_arg(0) < AUDIO_CHANNELS ? g_audio[psp_arg(0)].samples : 0;
-+    /* PES6PORT: block for the buffer's play time (44.1 kHz) on the virtual
++    /* PES11PORT: block for the buffer's play time (44.1 kHz) on the virtual
 +     * clock. Returning at once let the sound thread spin and starve its peers. */
 +    psp_thread_sleep_usec((uint64_t)(n ? n : 256) * 1000000ull / 44100ull);
 +    psp_ret(n);
@@ -946,7 +946,7 @@ index 4f1cf0f..951874e 100644
 + * No interrupt controller exists in the host, so sub-interrupt registration is
 + * a no-op that returns success. Games register VBLANK/GE handlers at startup;
 + * they never observe one, but they also never fault for its absence. */
-+/* PES6PORT: vblank (interrupt 30) handlers are real -- the scheduler raises
++/* PES11PORT: vblank (interrupt 30) handlers are real -- the scheduler raises
 + * them once per frame. Other interrupts are accepted and never raised. */
 +static void hle_RegisterSubIntr(void) {
 +    psp_subintr_register(psp_arg(0), psp_arg(1), psp_arg(2), psp_arg(3));
@@ -987,7 +987,7 @@ index 4f1cf0f..951874e 100644
 +
 +/* sceUtilityGetSystemParamString(id, char *buf, int len): id 1 = nickname. */
 +static void hle_UtilityGetSystemParamString(void) {
-+    static const char nick[] = "PES6PORT";
++    static const char nick[] = "PES11PORT";
 +    uint32_t buf = psp_arg(1), len = psp_arg(2);
 +    if (psp_arg(0) != 1) { psp_ret(0x80110103u); return; }
 +    for (uint32_t i = 0; buf && i < len; i++) {
@@ -997,14 +997,14 @@ index 4f1cf0f..951874e 100644
 +    psp_ret(SCE_KERNEL_ERROR_OK);
 +}
 +
-+/* ---- savedata utility (PES6PORT) --------------------------------------------
++/* ---- savedata utility (PES11PORT) --------------------------------------------
 + * The firmware's save/load dialog is a small state machine the game polls:
 + * InitStart -> status INIT -> RUNNING (Update each frame) -> FINISHED ->
 + * ShutdownStart -> SHUTDOWN -> NONE, with the outcome in the parameter block's
 + * common header (+0x1C).
 + *
 + * The "memory stick" is a host directory: a save is the file
-+ *   <io root>/SAVEDATA/<gameName><saveName>/<fileName>   (or $PES6_SAVEDATA/...)
++ *   <io root>/SAVEDATA/<gameName><saveName>/<fileName>   (or $PES11_SAVEDATA/...)
 + * holding the game's buffer as it gave it (the firmware would encrypt it; the
 + * game only ever sees the plain data, so plain is what is kept), next to
 + * PARAM.BIN, the title/detail block the game supplied with it. There is no
@@ -1029,10 +1029,10 @@ index 4f1cf0f..951874e 100644
 +
 +#include <sys/stat.h>
 +
-+/* PES6PORT: the save directory -- <io root>/SAVEDATA, or PES6_SAVEDATA when the
++/* PES11PORT: the save directory -- <io root>/SAVEDATA, or PES11_SAVEDATA when the
 + * host keeps several (one per game version, runtime/common/version.c). */
 +static void sd_base(char *out, size_t n) {
-+    const char *alt = getenv("PES6_SAVEDATA");
++    const char *alt = getenv("PES11_SAVEDATA");
 +    if (alt && *alt) snprintf(out, n, "%s", alt);
 +    else snprintf(out, n, "%s/SAVEDATA", psp_io_root());
 +}
@@ -1199,7 +1199,7 @@ index 4f1cf0f..951874e 100644
 +    psp_ret(SCE_KERNEL_ERROR_OK);
 +}
 +
-+/* ---- message dialog utility (PES6PORT) --------------------------------------
++/* ---- message dialog utility (PES11PORT) --------------------------------------
 + * Same polling protocol as the savedata utility. There is no dialog to show
 + * yet, so it completes at once: the text goes to the log and a yes/no
 + * question is answered "yes" (what a player does to "create save data?").
@@ -1235,9 +1235,9 @@ index 4f1cf0f..951874e 100644
 +    psp_ret(SCE_KERNEL_ERROR_OK);
 +}
 +
-+/* ---- on-screen keyboard utility (PES6PORT) -----------------------------------
++/* ---- on-screen keyboard utility (PES11PORT) -----------------------------------
 + * Same polling protocol again. There is no keyboard to show yet, so the text
-+ * "typed" is PES6_OSK_TEXT (default "PLAYER") -- enough for the name a game
++ * "typed" is PES11_OSK_TEXT (default "PLAYER") -- enough for the name a game
 + * asks for when it creates a profile.
 + * SceUtilityOskParams: +0x30 count, +0x34 SceUtilityOskData*.
 + * SceUtilityOskData: +0x24 out length (UTF-16 units), +0x28 out text,
@@ -1247,7 +1247,7 @@ index 4f1cf0f..951874e 100644
 +static void hle_OskInitStart(void) {
 +    const uint32_t p = psp_arg(0), d = p ? psp_read32(p + 0x34) : 0;
 +    if (d) {
-+        const char *text = getenv("PES6_OSK_TEXT");
++        const char *text = getenv("PES11_OSK_TEXT");
 +        if (!text || !*text) text = "PLAYER";
 +        const uint32_t out = psp_read32(d + 0x28), cap = psp_read32(d + 0x24);
 +        uint32_t i = 0;
@@ -1275,7 +1275,7 @@ index 4f1cf0f..951874e 100644
 +    psp_ret(SCE_KERNEL_ERROR_OK);
 +}
 +
-+/* ---- sceRtc (PES6PORT) ------------------------------------------------------
++/* ---- sceRtc (PES11PORT) ------------------------------------------------------
 + * The clock runs on the virtual time base from a fixed date, so a run is
 + * reproducible. pspTime: u16 year, month, day, hour, minute, second; u32 usec. */
 +#define RTC_EPOCH_TICKS 63296640000000000ull   /* 2006-10-13 00:00:00, in usec since year 1 */
@@ -1330,7 +1330,7 @@ index 4f1cf0f..951874e 100644
 +    psp_ret(SCE_KERNEL_ERROR_OK);
 +}
 +
-+/* ---- PES6PORT additions -------------------------------------------------- */
++/* ---- PES11PORT additions -------------------------------------------------- */
 +
 +/* sceKernelGetSystemTime(SceKernelSysClock *clk): 64-bit microseconds. */
 +static void hle_GetSystemTime(void) {
@@ -1450,7 +1450,7 @@ index 63ea5cd..279e3c5 100644
  /* Decode the 16-byte ADPCM block at the voice's current position into its
   * 28-sample buffer. Returns 0 when the voice has run off the end. */
  static int decode_block(sas_voice *v) {
-+    /* PES6PORT: VAG block flags -- 6 marks the loop start, 3 the last block
++    /* PES11PORT: VAG block flags -- 6 marks the loop start, 3 the last block
 +     * of the loop, 7 the end of the data. A looping voice returns to the
 +     * marked block (not to the start), keeping its predictor history. */
 +    if (v->loop_next) {
@@ -1485,7 +1485,7 @@ index 63ea5cd..279e3c5 100644
              }
  
 -            int32_t s = v->decoded[v->sample_idx];
-+            /* PES6PORT: interpolate between source samples. Voices are often
++            /* PES11PORT: interpolate between source samples. Voices are often
 +             * recorded well below 44.1 kHz (crowd, speech at 11-22 kHz), and
 +             * repeating each sample instead turns them into a harsh, crushed
 +             * staircase. */
@@ -1530,8 +1530,8 @@ index a739946..1f7023c 100644
  
  void psp_sysmem_init(void) { psp_sysmem_reset(); }
  
-+/* PES6PORT: the range the user partition hands out. The host sets the low end
-+ * to the end of the loaded module *including its BSS*: PES6's image is 20 MB
++/* PES11PORT: the range the user partition hands out. The host sets the low end
++ * to the end of the loaded module *including its BSS*: PES11's image is 20 MB
 + * in memory (its overlay regions are BSS), and with the default base its heap
 + * was allocated on top of the addresses overlays load at. */
 +void psp_sysmem_set_range(uint32_t lo, uint32_t hi) {
@@ -1624,7 +1624,7 @@ index a769e99..f2e386e 100644
  #include <stdio.h>
 +#include <stdlib.h>
  #include <string.h>
-+/* PES6PORT: host context switching. Android's libc has no makecontext /
++/* PES11PORT: host context switching. Android's libc has no makecontext /
 + * swapcontext, so there the switch is a few lines of AArch64 assembly: push
 + * the callee-saved registers, swap stack pointers, pop, return. Everywhere
 + * else the (deprecated but functional) ucontext routines do the same job. */
@@ -1746,7 +1746,7 @@ index a769e99..f2e386e 100644
 +
 +#define MAX_ALARMS 16
 +
-+/* ---- virtual clock (PES6PORT) ---------------------------------------------
++/* ---- virtual clock (PES11PORT) ---------------------------------------------
 + * Guest time is virtual and deterministic: it advances a fixed quantum per
 + * context switch, a tick per clock read, and jumps straight to the next
 + * deadline when every thread is waiting on time. Nothing here reads the host
@@ -1792,7 +1792,7 @@ index a769e99..f2e386e 100644
 +
 +/* Vertical-blank sub-interrupt handlers (sceKernelRegisterSubIntrHandler on
 + * interrupt 30). The scheduler calls the enabled ones once per display frame,
-+ * in interrupt context like an alarm. Games hang real work on this: PES6's
++ * in interrupt context like an alarm. Games hang real work on this: PES11's
 + * handler drives its frame counters and releases its movie player's threads. */
 +#define PSP_VBLANK_INT   30
 +#define PSP_VBLANK_USEC  16683u            /* 59.94 Hz */
@@ -1942,13 +1942,13 @@ index a769e99..f2e386e 100644
 +    else                  a->used = 0;
 +}
 +
-+/* PES6PORT: called once per virtual vblank, on the scheduler's own (host main
++/* PES11PORT: called once per virtual vblank, on the scheduler's own (host main
 + * thread) stack -- where a host presents the frame, polls input and waits for
 + * real time to catch up with guest time. */
 +static void (*g_vblank_hook)(void);
 +void psp_set_vblank_hook(void (*fn)(void)) { g_vblank_hook = fn; }
 +
-+/* PES6PORT: firmware services that need to run without being called (the
++/* PES11PORT: firmware services that need to run without being called (the
 + * network: receive, time out peers, deliver events to guest handlers) get a
 + * turn here, once per virtual vblank, in "interrupt context" like an alarm. */
 +#define MAX_VBLANK_TASKS 4
@@ -2150,7 +2150,7 @@ index a769e99..f2e386e 100644
 -        psp_dispatch(t->entry);          /* runs to completion */
 -        t->exit_status = psp_cpu.r[PSP_REG_V0];
 +    /* The firmware copies the argument block onto the new thread's stack and
-+     * hands it that copy. Callers rely on it: PES6 passes the address of a
++     * hands it that copy. Callers rely on it: PES11 passes the address of a
 +     * local, which is long gone (and reused) by the time the thread first
 +     * runs under a cooperative scheduler. */
 +    t->arg_len = psp_arg(1);
@@ -2387,7 +2387,7 @@ index a769e99..f2e386e 100644
 +static void hle_ok_ret(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
 +
 +/* sceKernelSetAlarm(usec, handler, common) -> alarm uid. Fired by the
-+ * scheduler (alarm_fire). PES6 paces its sound thread with one: the handler
++ * scheduler (alarm_fire). PES11 paces its sound thread with one: the handler
 + * signals a semaphore and returns 12500 to re-arm itself. */
 +static void hle_SetAlarm(void) {
 +    for (int i = 0; i < MAX_ALARMS; i++) {
@@ -2428,11 +2428,11 @@ index a769e99..f2e386e 100644
      psp_ret(c->uid);
  }
  
-+/* Callbacks (PES6PORT). A notification is only recorded here; the handler
++/* Callbacks (PES11PORT). A notification is only recorded here; the handler
 + * runs later on the thread that created the callback, when that thread
 + * reaches a callback-processing point (sceKernelCheckCallback or a *CB wait)
 + * -- which is the firmware's contract and what games are written against.
-+ * PES6 learns the disc is ready through one: its loader does not start until
++ * PES11 learns the disc is ready through one: its loader does not start until
 + * the UMD callback has reported the drive state. */
 +void psp_callback_notify(uint32_t uid, uint32_t arg) {
 +    for (int i = 0; i < MAX_CBS; i++)
@@ -2469,7 +2469,7 @@ index a769e99..f2e386e 100644
 +    return ran;
 +}
 +
-+/* ---- PES6PORT additions -------------------------------------------------- */
++/* ---- PES11PORT additions -------------------------------------------------- */
 +
 +void psp_thread_yield(void) {
 +    if (!g_current) return;
@@ -2508,7 +2508,7 @@ index a769e99..f2e386e 100644
 +/* sceKernelSleepThread / sceKernelWakeupThread. A wakeup that arrives while
 + * the target is not asleep is counted, and the next sleep consumes it instead
 + * of blocking -- without the count a wakeup racing ahead of its sleep is lost
-+ * and the sleeper never runs again. PES6 parks worker threads this way. */
++ * and the sleeper never runs again. PES11 parks worker threads this way. */
 +static void hle_SleepThread(void) {
 +    psp_callbacks_run();
 +    if (g_current) {
@@ -2604,7 +2604,7 @@ index ceb83f9..99c7878 100644
  
  static void sw_target(uint32_t addr, uint32_t stride, int fmt) {
      (void)fmt;
-+    /* PES6PORT: the GE's FBP/FBW registers carry a VRAM-relative address
++    /* PES11PORT: the GE's FBP/FBW registers carry a VRAM-relative address
 +     * (sceGuDrawBuffer takes an offset into EDRAM, e.g. 0x44000 for the second
 +     * 512x272x16 buffer), so the hardware supplies the 0x04000000 base. Taken
 +     * as absolute, every pixel landed in unmapped low memory. */
@@ -2637,14 +2637,14 @@ index 1725913..77a3a5c 100644
          psp_write_f32(addr + (uint32_t)i * 4, psp_cpu.v[r[i]]);
  }
  
-+/* ---- prefixes (PES6PORT) ---------------------------------------------------
++/* ---- prefixes (PES11PORT) ---------------------------------------------------
 + * vpfxs / vpfxt rewrite the next operation's source operands -- per lane: pick
 + * another lane (swizzle), take the absolute value, substitute a constant,
 + * negate. vpfxd rewrites its destination: saturate to [0,1] or [-1,1], or
 + * leave a lane unwritten. They apply to exactly one operation and are then
 + * gone. Every source read and destination write below goes through these, so
 + * a prefixed operation computes what the hardware computes instead of being
-+ * dropped (which is what happened before: 187 prefixed sites in PES6 trapped
++ * dropped (which is what happened before: 187 prefixed sites in PES11 trapped
 + * to no-ops, and its 2D sprite corners all collapsed onto one point). */
 +static void apply_st(int which, float v[4], int n) {
 +    if (!g_prefix_set[which]) return;
@@ -2781,7 +2781,7 @@ index 1725913..77a3a5c 100644
  }
  
 -/* ---- unary element-wise ops (VFPU4) -------------------------------------- */
-+/* vqmul.q: quaternion product (x, y, z, w). PES6PORT: it shares vcrsp's
++/* vqmul.q: quaternion product (x, y, z, w). PES11PORT: it shares vcrsp's
 + * opcode and differs only in the size bits. */
 +void psp_vqmul(uint32_t vd, uint32_t vs, uint32_t vt) {
 +    float a[4], b[4], out[4];
@@ -3010,7 +3010,7 @@ index 1725913..77a3a5c 100644
      int d[4];
      int n = psp_vfpu_regs(vd, size, d);
 -    const int one = (int)((vd >> 6) & 3);
-+    /* PES6PORT: the lane is the register's *column* number (bits 0-1; one bit
++    /* PES11PORT: the lane is the register's *column* number (bits 0-1; one bit
 +     * for a pair): C000 -> (1,0,0,0), C010 -> (0,1,0,0), ... which is what
 +     * makes four vidt's an identity matrix. It was read from bits 6-7, which
 +     * are zero for those registers, so every column came out (1,0,0,0). */
@@ -3075,13 +3075,13 @@ index 1725913..77a3a5c 100644
 - * columns are the transformed basis vectors, so transforming (1,0,0,0) yields
 - * column 0. That property is what the test pins, and it is the one that
 - * distinguishes this from its transpose. */
-+ * PES6PORT: like vmmul below, the hardware takes the dot product of the vector
++ * PES11PORT: like vmmul below, the hardware takes the dot product of the vector
 + * with each *column register* of its matrix operand, and assemblers flip the
 + * operand's transpose bit to compensate (so `vtfm4 R, M000, C` is encoded
 + * with E000). matrix_read() already honours that bit. The two operations must
 + * agree -- column c of vmmul's result is vtfm of column c of its second
 + * operand -- and the previous orientation here was the transpose of vmmul's,
-+ * which sent every skinning matrix PES6 builds off by orders of magnitude. */
++ * which sent every skinning matrix PES11 builds off by orders of magnitude. */
  void psp_vtfm(uint32_t vd, uint32_t vs, uint32_t vt, int size) {
 -    if (!take_prefixes(psp_cpu.pc, "vtfm")) return;
 +    eat_prefixes();     /* matrix and constant ops take no prefix */
@@ -3141,7 +3141,7 @@ index 1725913..77a3a5c 100644
          for (int r = 0; r < size; r++) {
              float sum = 0.0f;
 -            for (int k = 0; k < size; k++) sum += a[k][r] * b[c][k];
-+            /* PES6PORT: the hardware multiplies with the *rows* of its first
++            /* PES11PORT: the hardware multiplies with the *rows* of its first
 +             * operand, and assemblers compensate by flipping that operand's
 +             * transpose bit in the encoding (`vmmul M000, M100, M200` is
 +             * encoded with E100). matrix_read() already honoured the bit, so
@@ -3234,7 +3234,7 @@ index a40a286..cf5f620 100644
      CHECK(psp_vfpu_trap_count() == before, "no prefix, no trap");
  
 -    /* With one pending, it must trap instead of quietly ignoring it. */
-+    /* PES6PORT: a pending prefix is *applied*, not trapped on. vpfxs 0x55
++    /* PES11PORT: a pending prefix is *applied*, not trapped on. vpfxs 0x55
 +     * makes every source lane read lane 1 (y) of the first operand. */
      psp_vfpu_set_prefix(0, 0x00000055);
      CHECK(psp_vfpu_prefix_pending(), "prefix registers as pending");
@@ -3337,7 +3337,7 @@ index 7512695..829a299 100644
 -    case 0x36: op = A_LV_Q; break;
 -    case 0x3A: op = A_SV_S; break;
 -    case 0x3E: op = A_SV_Q; break;
-+    /* PES6PORT: in these the vector register is NOT the generic 7-bit vt
++    /* PES11PORT: in these the vector register is NOT the generic 7-bit vt
 +     * field -- bits 21-25 are the base register here. It is the 5-bit rt
 +     * field plus high bits taken from the bottom of the word (two for the
 +     * scalar forms, one for the quad forms, whose bit 1 is a cache hint).
@@ -3359,7 +3359,7 @@ index 7512695..829a299 100644
 -        out->vd = (word >> 16) & 0x7F;
 -        out->imm = (int32_t)(int16_t)(word & 0xFFFF);
 -        out->vsize = 1;
-+        /* PES6PORT: these were assigned through `out`, which is overwritten
++        /* PES11PORT: these were assigned through `out`, which is overwritten
 +         * by `*out = in` below -- so viim/vfim wrote to the register named by
 +         * the low bits of their own immediate. */
 +        in.vd = (uint8_t)((word >> 16) & 0x7F);
@@ -3404,7 +3404,7 @@ index e1285c5..60a7c7f 100644
  }
  
 +
-+/* PES6PORT: readable names for the generated C. ALLEGREX_NAMES=<file> lists
++/* PES11PORT: readable names for the generated C. ALLEGREX_NAMES=<file> lists
 + * "<hex address> <name>" lines ('#' starts a comment); a named function's
 + * header and every call to it carry the name as a comment. The symbols stay
 + * psp_func_<address>: dispatch and linking are keyed on them. */
@@ -3478,7 +3478,7 @@ index e1285c5..60a7c7f 100644
  
 +/* Emit a control *transfer* (not a call) to a static target outside this body.
 + *
-+ * PES6PORT: discovery routinely splits one original routine into several
++ * PES11PORT: discovery routinely splits one original routine into several
 + * bodies (a loop head that something else jumps to becomes its own entry), so
 + * a plain branch or fall-through crosses a C function boundary. Emitted as
 + * `f(); return;` that is a C call per iteration: a guest loop becomes host
@@ -3510,7 +3510,7 @@ index e1285c5..60a7c7f 100644
                  ind, in->fd, in->fs); return;
 -    case A_CVT_W_S: case A_TRUNC_W_S:
 -        fprintf(f, "%spsp_cpu.f[%u] = psp_bits_to_f32((uint32_t)(int32_t)psp_cpu.f[%u]);\n",
-+    /* PES6PORT: each conversion with its own rounding (cvt.w.s uses the FPU's
++    /* PES11PORT: each conversion with its own rounding (cvt.w.s uses the FPU's
 +     * current mode, which is round-to-nearest unless a game changes it), and
 +     * saturating like the hardware instead of a C cast, which is undefined
 +     * out of range. */
@@ -3532,7 +3532,7 @@ index e1285c5..60a7c7f 100644
      case A_VCMP:
          fprintf(f, "%spsp_vcmp(%u, %u, %u, %u);\n", ind, in->vd & 0xF, in->vs, in->vt, in->vsize); return;
  
-+    /* PES6PORT: the rest of what this game's vector code uses. */
++    /* PES11PORT: the rest of what this game's vector code uses. */
 +    case A_VSGE:
 +        fprintf(f, "%spsp_vsge(%u, %u, %u, %u);\n", ind, in->vd, in->vs, in->vt, in->vsize); return;
 +    case A_VSLT:
@@ -3602,7 +3602,7 @@ index e1285c5..60a7c7f 100644
          return;
      case A_VCST:
 -        fprintf(f, "%spsp_vcst(%u, %u, %u);\n", ind, in->vd, in->vs, in->vsize);
-+        /* PES6PORT: the constant's index is bits 16-20, not the vs field
++        /* PES11PORT: the constant's index is bits 16-20, not the vs field
 +         * (which is zero here, so every vcst loaded constant 0 = 0.0). */
 +        fprintf(f, "%spsp_vcst(%u, %u, %u);\n", ind, in->vd, (in->raw >> 16) & 0x1F, in->vsize);
          return;
@@ -3615,7 +3615,7 @@ index e1285c5..60a7c7f 100644
 -        fprintf(f, "%spsp_vimm(%u, %.9gf);\n", ind, in->vd,
 -                (double)half_to_float((uint16_t)in->imm));
 +    case A_VFIM: {
-+        /* PES6PORT: "%.9gf" printed integral values as e.g. "-2f", which is
++        /* PES11PORT: "%.9gf" printed integral values as e.g. "-2f", which is
 +         * not a valid C literal (compile error), and inf/nan as "inff".
 +         * Emit a cast of a double literal and spell out the specials. */
 +        double v = (double)half_to_float((uint16_t)in->imm);
@@ -3632,7 +3632,7 @@ index e1285c5..60a7c7f 100644
 -    case A_VTFM2: case A_VTFM3: case A_VTFM4:
 -        fprintf(f, "%spsp_vtfm(%u, %u, %u, %u);\n", ind, in->vd, in->vs, in->vt, in->vsize); return;
 +    case A_VTFM2: case A_VTFM3: case A_VTFM4: {
-+        /* PES6PORT: the opcode fixes the matrix order; the vector size bits
++        /* PES11PORT: the opcode fixes the matrix order; the vector size bits
 +         * then tell vtfmN (N lanes) from vhtfm(N-1): N-1 lanes plus an
 +         * implicit 1, i.e. a point through an affine matrix. */
 +        const unsigned order = in->op == A_VTFM2 ? 2 : in->op == A_VTFM3 ? 3 : 4;
@@ -3654,7 +3654,7 @@ index e1285c5..60a7c7f 100644
 +        if (owned_by(an, after, owner) && label_in_range(c->func, after))
 +            fprintf(c->out, "    goto L_%08X;\n", after);
 +        else
-+            /* PES6PORT: execution continues at `after`, which another body
++            /* PES11PORT: execution continues at `after`, which another body
 +             * owns. This was a bare `return`, which silently ended the
 +             * routine after its last call instead of running on into the
 +             * code that follows -- 364 sites in we10psp once more delay
@@ -3681,7 +3681,7 @@ index e1285c5..60a7c7f 100644
              c->is_label[widx(an, in.target)] = 1;
          if (in.has_delay_slot && owned_by(an, a + 4, owner))
              c->is_slot[widx(an, a + 4)] = 1;
-+        /* PES6PORT: where ownership changes hands, the instruction before
++        /* PES11PORT: where ownership changes hands, the instruction before
 +         * belongs to another body, and if that body can fall through it
 +         * continues here by address, through the dispatch table. So this
 +         * address needs an entry -- a label and its thunk -- whether or not
@@ -3698,7 +3698,7 @@ index e1285c5..60a7c7f 100644
 -     * the one compile error in 256,566 generated lines. */
 +     * the one compile error in 256,566 generated lines.
 +     *
-+     * PES6PORT: the function's own entry is a label too, and it can itself be
++     * PES11PORT: the function's own entry is a label too, and it can itself be
 +     * a delay slot (a seed that points at one). It must be marked before this
 +     * pass, not after, or the standalone copy's fall-through jumps to a label
 +     * that is never defined. */
@@ -3761,12 +3761,12 @@ index e1285c5..60a7c7f 100644
 -        last_terminal = in.is_return || in.is_indirect ||
 -                        (in.is_jump && !in.is_call);
 +        if (c->is_label[i]) { fprintf(f, "L_%08X: PSP_MARK(0x%08Xu);\n", a, a); c->defined[i] = 1; }
-+        /* PES6PORT: a call returns, direct or not. `jalr` is both indirect
++        /* PES11PORT: a call returns, direct or not. `jalr` is both indirect
 +         * and a call; counting it as terminal dropped the fall-through after
 +         * it whenever it was the last instruction a body owned -- the routine
 +         * then returned without its epilogue, leaking $sp and leaving the
 +         * callee-saved registers unrestored (seen at 0x088C2350 and
-+         * 0x08CD9470: PES6's formation screen "finished" with a garbage
++         * 0x08CD9470: PES11's formation screen "finished" with a garbage
 +         * return value and the match started without closing it). */
 +        last_terminal = in.is_return || ((in.is_indirect || in.is_jump) && !in.is_call);
          comment(c, &in);
@@ -3775,7 +3775,7 @@ index e1285c5..60a7c7f 100644
          a_insn slot;
 -        int have_slot = 0;
 -        if (in.has_delay_slot && owned_by(an, a + 4, owner)) {
-+        /* PES6PORT: the delay slot executes with its branch no matter which
++        /* PES11PORT: the delay slot executes with its branch no matter which
 +         * body discovery assigned it to. A seed that lands on a delay slot
 +         * makes that instruction the entry of another "function" and takes it
 +         * away from this one; emitting the branch without it then silently
@@ -3884,7 +3884,7 @@ index e1285c5..60a7c7f 100644
 -            fprintf(f, "    psp_func_%08X();\n", next);
 +            emit_tail(c, next, "    ");
 +        } else {
-+            /* PES6PORT: the next address is not a function entry but an
++            /* PES11PORT: the next address is not a function entry but an
 +             * interior label of another body (discovery split a function and
 +             * gave this short block its own entry). Ending here silently turns
 +             * the fall-through into a `return` that skips the rest of the
@@ -3898,7 +3898,7 @@ index e1285c5..60a7c7f 100644
 +            emit_tail(c, next, "    ");
          }
      }
-+    /* PES6PORT: every label that was referenced must exist. In real code they
++    /* PES11PORT: every label that was referenced must exist. In real code they
 +     * all do. In data decoded as code they may not -- a branch sitting in
 +     * another branch's delay slot (undefined on the hardware) leaves its own
 +     * slot's label with nowhere to be emitted -- and one undefined label
@@ -3975,7 +3975,7 @@ index e1285c5..60a7c7f 100644
      }
  
      /* Registration */
-+    /* PES6PORT: the table is data, walked by a loop. As straight-line code --
++    /* PES11PORT: the table is data, walked by a loop. As straight-line code --
 +     * one psp_register() call per entry -- this was a single function of over
 +     * 100,000 statements for game.ovl, which the compiler takes superlinear
 +     * time over: it alone accounted for most of a quarter-hour build. */
@@ -4029,7 +4029,7 @@ index 5e726b5..81b2873 100644
      const psp_import_entry *imports;
      int                     nimports;
 +
-+    /* PES6PORT: overlay mode. Several overlays are linked at the same
++    /* PES11PORT: overlay mode. Several overlays are linked at the same
 +     * addresses, so their psp_func_<addr> names collide: every generated
 +     * symbol becomes `static`, and the one exported symbol is
 +     * `<prefix>_register`, which the host calls when that overlay is loaded. */
@@ -4101,7 +4101,7 @@ index 2e9e8f2..ead589a 100644
 -     * executable code outside it (C++ static initialisers, notably), and
 -     * restricting the extent to .text makes that code invisible. The linear
 -     * jal harvest stays confined to .text via scan_base/scan_size. */
-+    /* PES6PORT: bound the walked/emitted extent to `.text`. Widening it to the
++    /* PES11PORT: bound the walked/emitted extent to `.text`. Widening it to the
 +     * whole segment (as upstream does for Lumberjack's .data constructors)
 +     * makes discovery follow a stray branch into .data, where it decodes
 +     * garbage as code and emits interior gotos to labels it never defines --
@@ -4140,7 +4140,7 @@ index 2e9e8f2..ead589a 100644
          }
      }
  
-+    /* PES6PORT: extra seeds from a file (ALLEGREX_SEEDS=path), one hex address
++    /* PES11PORT: extra seeds from a file (ALLEGREX_SEEDS=path), one hex address
 +     * per line as the first token -- e.g. Ghidra's function list
 +     * (build/ghidra_symbols.txt). Indirect-call targets built at run time
 +     * (vtables filled by code, lui/addiu pairs far apart) are invisible to
@@ -4175,8 +4175,8 @@ index 2e9e8f2..ead589a 100644
          }
      }
  
-+    /* PES6PORT: give every stub in the import table a thunk, not only the
-+     * ones this module's own code calls. Code loaded later -- PES6's overlays
++    /* PES11PORT: give every stub in the import table a thunk, not only the
++     * ones this module's own code calls. Code loaded later -- PES11's overlays
 +     * -- calls firmware through the main module's stubs, including stubs the
 +     * main module never uses itself (memorycard.ovl -> sceUtilitySavedata*),
 +     * and reaches them through the dispatch table. */
@@ -4200,7 +4200,7 @@ index 2e9e8f2..ead589a 100644
      return rc == 0 ? 0 : 1;
  }
  
-+/* ---- PES6PORT: overlays ---------------------------------------------------
++/* ---- PES11PORT: overlays ---------------------------------------------------
 + * A code overlay is a headerless image linked at a fixed address: `code_size`
 + * bytes of code followed by initialised data. There is no ELF around it, so
 + * no entry point, exports or relocations to seed discovery from. Seeds are:

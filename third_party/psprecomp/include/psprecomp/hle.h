@@ -123,7 +123,7 @@ uint64_t psp_display_vblanks(void);
 uint32_t psp_display_framebuffer(void);
 uint64_t psp_display_flips(void);      /* times the displayed buffer changed */
 uint32_t psp_display_stride(void);     /* pixels per row of the displayed buffer */
-void     psp_display_counters(uint64_t *vblanks, uint64_t *flips, int set);   /* PES6PORT, docs/27 §5 */
+void     psp_display_counters(uint64_t *vblanks, uint64_t *flips, int set);   /* PES11PORT, docs/27 §5 */
 int      psp_display_format(void);     /* 0=565 1=5551 2=4444 3=8888 */
 
 void psp_ge_init(void);
@@ -147,13 +147,13 @@ void psp_io_reset(void);
 void psp_io_set_root(const char *root);
 const char *psp_io_root(void);
 uint64_t psp_io_bytes_read(void);
-/* PES6PORT: byte ranges of the disc image replaced on read (mods, docs/28).
+/* PES11PORT: byte ranges of the disc image replaced on read (mods, docs/28).
  * psp_io_disc_extent: where a disc file (path from the disc root) lies in the
  * image; psp_io_disc_patch: from then on, reads of the image covering
  * [off, off+len) see `data` there (copied). Both return 0 on success. */
 int psp_io_disc_extent(const char *path, int64_t *off, int64_t *size);
 int psp_io_disc_patch(int64_t off, const void *data, uint32_t len);
-/* PES6PORT: virtual disc extents (Kitserver-style entries, docs/45). A raw-extent open of absolute
+/* PES11PORT: virtual disc extents (Kitserver-style entries, docs/45). A raw-extent open of absolute
  * sector `lbn` (sce_lbn0x<lbn>_size0x...) is served from `data` (copied, padded to whole sectors)
  * instead of the image. psp_io_disc_lbn: absolute sector of a disc file, or -1. psp_io_disc_read:
  * n bytes at `off` inside a disc file (0 on success). */
@@ -179,7 +179,7 @@ void psp_threadman_reset(void);
  * module_start only creates and starts the first thread, which is then
  * dispatched here. */
 void psp_threadman_run(void);
-/* PES6PORT, rollback study (docs/27 §5): kernel tables, clock and used host stacks, from the vblank
+/* PES11PORT, rollback study (docs/27 §5): kernel tables, clock and used host stacks, from the vblank
  * hook only. snapshot returns the size it needs (and writes nothing if buf is NULL or too small). */
 #include <stddef.h>
 size_t psp_threadman_snapshot(void *buf, size_t cap, size_t *stack_bytes);
@@ -230,7 +230,7 @@ void     psp_sysmem_release(uint32_t addr);
 }
 #endif
 
-/* PES6PORT: a host that shows the savedata lists itself. Called inside InitStart with the guest
+/* PES11PORT: a host that shows the savedata lists itself. Called inside InitStart with the guest
  * stopped; kind 0 load, 1 save, 2 delete. The saves are <prefix><name>/<file>. */
 enum { PSP_SAVEDATA_PICKED, PSP_SAVEDATA_DONE, PSP_SAVEDATA_CANCELLED, PSP_SAVEDATA_EMPTY };
 typedef int (*psp_savedata_chooser_fn)(int kind, const char *prefix, const char *file,

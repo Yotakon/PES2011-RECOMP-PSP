@@ -1,4 +1,4 @@
-/* PES6PORT — the port's own save list (savemenu.h). Sizes are in 480x272 units, scaled by H/272. */
+/* PES11PORT — the port's own save list (savemenu.h). Sizes are in 480x272 units, scaled by H/272. */
 #include "savemenu.h"
 #include "lang.h"
 
@@ -27,11 +27,11 @@
 #define BT_W 104.0f
 static const float BT_X[3] = { 10.0f, 128.0f, 246.0f };   /* accept, delete, back */
 
-static void path_of(const pes6_savemenu *m, const sm_slot *s, const char *file, char *out, size_t cap) {
+static void path_of(const pes11_savemenu *m, const sm_slot *s, const char *file, char *out, size_t cap) {
     snprintf(out, cap, "%s%s/%s", m->prefix, s->name, file);
 }
 
-static void scan(pes6_savemenu *m) {
+static void scan(pes11_savemenu *m) {
     char path[800];
     struct stat st;
     for (int i = 0; i < m->n; i++) {
@@ -61,7 +61,7 @@ static void scan(pes6_savemenu *m) {
     if (m->sel < 0) m->sel = 0;
 }
 
-void pes6_savemenu_open(pes6_savemenu *m, int kind, const char *prefix, const char *file,
+void pes11_savemenu_open(pes11_savemenu *m, int kind, const char *prefix, const char *file,
                         const char (*names)[21], int n) {
     memset(m, 0, sizeof *m);
     m->kind = kind;
@@ -82,7 +82,7 @@ void pes6_savemenu_open(pes6_savemenu *m, int kind, const char *prefix, const ch
         if (m->slot[m->row[i]].when > m->slot[m->row[m->sel]].when) m->sel = i;
 }
 
-static void erase(pes6_savemenu *m, const sm_slot *s) {
+static void erase(pes11_savemenu *m, const sm_slot *s) {
     char path[800];
     path_of(m, s, m->file, path, sizeof path);
     if (remove(path) == 0) m->deleted++;
@@ -92,12 +92,12 @@ static void erase(pes6_savemenu *m, const sm_slot *s) {
     rmdir(path);                                         /* only if nothing else is in it */
 }
 
-static int choose(pes6_savemenu *m) {
+static int choose(pes11_savemenu *m) {
     snprintf(m->chosen, sizeof m->chosen, "%s", m->slot[m->row[m->sel]].name);
     return SM_CHOSEN;
 }
 
-int pes6_savemenu_input(pes6_savemenu *m, uint32_t pressed) {
+int pes11_savemenu_input(pes11_savemenu *m, uint32_t pressed) {
     if (m->confirm) {                                    /* 1 overwrite, 2 delete */
         if (pressed & (BTN_LEFT | BTN_RIGHT)) m->yes = !m->yes;
         if (pressed & BTN_CIRCLE) m->confirm = 0;
@@ -126,19 +126,19 @@ int pes6_savemenu_input(pes6_savemenu *m, uint32_t pressed) {
     return SM_OPEN;
 }
 
-static int first_row(const pes6_savemenu *m) {
+static int first_row(const pes11_savemenu *m) {
     int start = m->sel - VIS / 2;
     if (start > m->rows - VIS) start = m->rows - VIS;
     return start < 0 ? 0 : start;
 }
 
-int pes6_savemenu_tap(pes6_savemenu *m, float x, float y, int w, int h) {
+int pes11_savemenu_tap(pes11_savemenu *m, float x, float y, int w, int h) {
     const float u = (float)h / 272.0f;
     const float px = (x - ((float)w - PW * u) * 0.5f) / u, py = (y - ((float)h - PH * u) * 0.5f) / u;
     if (m->confirm) {                                    /* NO on the left button, YES on the right */
         if (py >= BT_Y && py < BT_Y + BT_H) {
-            if (px >= BT_X[0] && px < BT_X[0] + BT_W) return pes6_savemenu_input(m, BTN_CIRCLE);
-            if (px >= BT_X[2] && px < BT_X[2] + BT_W) { m->yes = 1; return pes6_savemenu_input(m, BTN_CROSS); }
+            if (px >= BT_X[0] && px < BT_X[0] + BT_W) return pes11_savemenu_input(m, BTN_CIRCLE);
+            if (px >= BT_X[2] && px < BT_X[2] + BT_W) { m->yes = 1; return pes11_savemenu_input(m, BTN_CROSS); }
         }
         return SM_OPEN;
     }
@@ -150,7 +150,7 @@ int pes6_savemenu_tap(pes6_savemenu *m, float x, float y, int w, int h) {
         for (int b = 0; b < 3; b++) {
             if (px < BT_X[b] || px >= BT_X[b] + BT_W) continue;
             if (b == 2) return SM_CANCEL;
-            return pes6_savemenu_input(m, b == 1 ? BTN_SQUARE : BTN_CROSS);
+            return pes11_savemenu_input(m, b == 1 ? BTN_SQUARE : BTN_CROSS);
         }
     }
     return SM_OPEN;
@@ -224,7 +224,7 @@ static void hints(const ml_dev_ui *ui, float W, float H, float u, const char *a,
     if (b) a_icon(ui, b, x, top, cap, WHITE, 1.0f);
 }
 
-void pes6_savemenu_draw(const pes6_savemenu *m, const ml_dev_ui *ui) {
+void pes11_savemenu_draw(const pes11_savemenu *m, const ml_dev_ui *ui) {
     static const char *const MONTH_ES[12] = { "ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC" };
     static const char *const MONTH_EN[12] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
     const float W = (float)ui->w, H = (float)ui->h, u = H / 272.0f;
@@ -268,7 +268,7 @@ void pes6_savemenu_draw(const pes6_savemenu *m, const ml_dev_ui *ui) {
         char date[48] = "";
         if (localtime_r(&when, &tm))
             snprintf(date, sizeof date, "%d %s %02d:%02d", tm.tm_mday,
-                     (pes6_lang == PES6_LANG_ES ? MONTH_ES : MONTH_EN)[tm.tm_mon], tm.tm_hour, tm.tm_min);
+                     (pes11_lang == PES11_LANG_ES ? MONTH_ES : MONTH_EN)[tm.tm_mon], tm.tm_hour, tm.tm_min);
         const float dw = date[0] ? text_w(ui, date, date_cap) : 0;
         text_cut(ui, x + 36 * u, ty, label_cap, title_s, (PW - 48) * u - dw - 10 * u, ink, 1.0f);
         if (date[0])

@@ -28,7 +28,7 @@ typedef struct {
     const char *linkage;   /* "" or "static " (overlay mode) */
     uint8_t *boundary;     /* per word: first instruction of a run with a new owner */
     uint8_t *defined;      /* per word: its C label has been emitted */
-    /* PES6PORT: registers holding a known constant (lui / addiu / ori) since the last label,
+    /* PES11PORT: registers holding a known constant (lui / addiu / ori) since the last label,
      * only to name the data a load or store touches (ALLEGREX_DATA_NAMES, see comment()). */
     uint32_t kval[32];
     uint32_t kmask;        /* bit r set: kval[r] is known */
@@ -121,7 +121,7 @@ static void comment(ectx *c, const a_insn *in) {
 }
 
 
-/* PES6PORT: readable names for the generated C. ALLEGREX_NAMES=<file> lists
+/* PES11PORT: readable names for the generated C. ALLEGREX_NAMES=<file> lists
  * "<hex address> <name>" lines ('#' starts a comment); a named function's
  * header and every call to it carry the name as a comment. The symbols stay
  * psp_func_<address>: dispatch and linking are keyed on them. */
@@ -174,7 +174,7 @@ static void name_comment(FILE *f, uint32_t addr) {
     if (n) fprintf(f, "  /* %s */", n);
 }
 
-/* PES6PORT: names of the game's data. ALLEGREX_DATA_NAMES=<file> lists "<hex address> <hex
+/* PES11PORT: names of the game's data. ALLEGREX_DATA_NAMES=<file> lists "<hex address> <hex
  * size> <label>" ranges (tools/names/data_ranges.py: globals and every named field of their
  * structs). Only comments use them; the generated code does not change. */
 typedef struct { uint32_t addr, size; char label[80]; } data_name_t;
@@ -293,7 +293,7 @@ static void emit_static_call(ectx *c, uint32_t target) {
 
 /* Emit a control *transfer* (not a call) to a static target outside this body.
  *
- * PES6PORT: discovery routinely splits one original routine into several
+ * PES11PORT: discovery routinely splits one original routine into several
  * bodies (a loop head that something else jumps to becomes its own entry), so
  * a plain branch or fall-through crosses a C function boundary. Emitted as
  * `f(); return;` that is a C call per iteration: a guest loop becomes host
@@ -321,7 +321,7 @@ static void emit_tail(ectx *c, uint32_t target, const char *ind) {
 /* `ind` is the indentation, so a delay slot emitted inside an `if` body lines
  * up. Returns nothing: unhandled opcodes emit a trap rather than nothing, so
  * a gap is loud at run time instead of silently doing the wrong thing. */
-/* PES6PORT: adjustable constants. ALLEGREX_TUNABLES=<file> lists "<hex address> <name> <hex
+/* PES11PORT: adjustable constants. ALLEGREX_TUNABLES=<file> lists "<hex address> <name> <hex
  * value>": the instruction there loads a constant (lui, or addiu/ori from $zero), or adds one
  * (addiu from another register: a step), and that constant becomes a read of the host variable
  * psp_tune_<name> (defined by the runtime, holding the original value
@@ -357,9 +357,9 @@ static const tunable_t *tunable_at(uint32_t addr) {
     return NULL;
 }
 
-/* PES6PORT: memory-displacement scaling. ALLEGREX_MEM_SCALE=<file> lists "<hex address> <signed
+/* PES11PORT: memory-displacement scaling. ALLEGREX_MEM_SCALE=<file> lists "<hex address> <signed
  * bytes>": the lwc1/swc1 displacement there gains <bytes> when the host variable
- * pes6_match_at_60 is non-zero. Used by game.ovl for the fixed-index reads of the ball prediction
+ * pes11_match_at_60 is non-zero. Used by game.ovl for the fixed-index reads of the ball prediction
  * arrays (index i must be 2*i at 60 Hz; tools/names/pred_scale_game.txt). */
 typedef struct { uint32_t addr; int add; } mscale_t;
 static mscale_t *g_ms;
@@ -390,7 +390,7 @@ static const mscale_t *mscale_at(uint32_t addr) {
     return NULL;
 }
 
-/* PES6PORT: replaceable functions. ALLEGREX_HOOKS=<file> lists "<hex address> <name>" of
+/* PES11PORT: replaceable functions. ALLEGREX_HOOKS=<file> lists "<hex address> <name>" of
  * function entries the host may replace at run time (see the function wrapper below). */
 typedef struct { uint32_t addr; char name[64]; int site; } hook_t;
 static hook_t *g_hooks;
@@ -422,7 +422,7 @@ static const char *hook_name(uint32_t addr) {
     return NULL;
 }
 
-/* PES6PORT: a site hook ("<addr> <name> site"): the host's psp_site_<name>() runs just before the
+/* PES11PORT: a site hook ("<addr> <name> site"): the host's psp_site_<name>() runs just before the
  * instruction at addr, like Kitserver 6 patching a code address. It sees and may change the game's
  * registers (psp_cpu) and memory. */
 static const char *site_name(uint32_t addr) {
@@ -460,7 +460,7 @@ static int emit_tunable(ectx *c, const a_insn *in, const char *ind) {
     return 1;
 }
 
-/* PES6PORT: a VFPU register's lanes as indices into psp_cpu.v -- the runtime's addressing
+/* PES11PORT: a VFPU register's lanes as indices into psp_cpu.v -- the runtime's addressing
  * (src/vfpu.c, regs_slow), worked out here so that the commonest vector instructions become plain
  * C with their registers named, instead of a call that decodes them every time (docs/32). */
 static int emit_vregs(uint32_t vreg, int size, int out[4]) {
@@ -785,14 +785,14 @@ static void emit_simple(ectx *c, const a_insn *in, const char *ind) {
         fprintf(f, "%s%s = psp_cpu.fcr31;\n", ind, rt); return;
     case A_LWC1:
         if (mscale)
-            fprintf(f, "%spsp_cpu.f[%u] = psp_read_f32(%s + %d + (pes6_match_at_60 ? %d : 0));\n",
+            fprintf(f, "%spsp_cpu.f[%u] = psp_read_f32(%s + %d + (pes11_match_at_60 ? %d : 0));\n",
                     ind, in->ft, rs, in->imm, mscale->add);
         else
             fprintf(f, "%spsp_cpu.f[%u] = psp_read_f32(%s + %d);\n", ind, in->ft, rs, in->imm);
         return;
     case A_SWC1:
         if (mscale)
-            fprintf(f, "%spsp_write_f32(%s + %d + (pes6_match_at_60 ? %d : 0), psp_cpu.f[%u]);\n",
+            fprintf(f, "%spsp_write_f32(%s + %d + (pes11_match_at_60 ? %d : 0), psp_cpu.f[%u]);\n",
                     ind, rs, in->imm, mscale->add, in->ft);
         else
             fprintf(f, "%spsp_write_f32(%s + %d, psp_cpu.f[%u]);\n", ind, rs, in->imm, in->ft);
@@ -816,7 +816,7 @@ static void emit_simple(ectx *c, const a_insn *in, const char *ind) {
     case A_CVT_S_W:
         fprintf(f, "%spsp_cpu.f[%u] = (float)(int32_t)psp_f32_to_bits(psp_cpu.f[%u]);\n",
                 ind, in->fd, in->fs); return;
-    /* PES6PORT: each conversion with its own rounding (cvt.w.s uses the FPU's
+    /* PES11PORT: each conversion with its own rounding (cvt.w.s uses the FPU's
      * current mode, which is round-to-nearest unless a game changes it), and
      * saturating like the hardware instead of a C cast, which is undefined
      * out of range. */
@@ -865,7 +865,7 @@ static void emit_simple(ectx *c, const a_insn *in, const char *ind) {
     case A_VCMP:
         fprintf(f, "%spsp_vcmp(%u, %u, %u, %u);\n", ind, in->vd & 0xF, in->vs, in->vt, in->vsize); return;
 
-    /* PES6PORT: the rest of what this game's vector code uses. */
+    /* PES11PORT: the rest of what this game's vector code uses. */
     case A_VSGE:
         fprintf(f, "%spsp_vsge(%u, %u, %u, %u);\n", ind, in->vd, in->vs, in->vt, in->vsize); return;
     case A_VSLT:
@@ -930,7 +930,7 @@ static void emit_simple(ectx *c, const a_insn *in, const char *ind) {
         };
         for (size_t k = 0; k < sizeof U / sizeof U[0]; k++) {
             if (U[k].op != in->op) continue;
-            /* PES6PORT: the moves and constants inline when no prefix is pending (docs/32), with
+            /* PES11PORT: the moves and constants inline when no prefix is pending (docs/32), with
              * vunary's own expressions. */
             const char *e = in->op == A_VMOV ? "_s%d" : in->op == A_VNEG ? "-_s%d" :
                             in->op == A_VABS ? "(_s%d < 0 ? -_s%d : _s%d)" :
@@ -963,7 +963,7 @@ static void emit_simple(ectx *c, const a_insn *in, const char *ind) {
         fprintf(f, "%spsp_vidt(%u, %u);\n", ind, in->vd, in->vsize);
         return;
     case A_VCST:
-        /* PES6PORT: the constant's index is bits 16-20, not the vs field
+        /* PES11PORT: the constant's index is bits 16-20, not the vs field
          * (which is zero here, so every vcst loaded constant 0 = 0.0). */
         fprintf(f, "%spsp_vcst(%u, %u, %u);\n", ind, in->vd, (in->raw >> 16) & 0x1F, in->vsize);
         return;
@@ -973,7 +973,7 @@ static void emit_simple(ectx *c, const a_insn *in, const char *ind) {
         fprintf(f, "%spsp_vimm(%u, %.1ff);\n", ind, in->vd, (double)in->imm);
         return;
     case A_VFIM: {
-        /* PES6PORT: "%.9gf" printed integral values as e.g. "-2f", which is
+        /* PES11PORT: "%.9gf" printed integral values as e.g. "-2f", which is
          * not a valid C literal (compile error), and inf/nan as "inff".
          * Emit a cast of a double literal and spell out the specials. */
         double v = (double)half_to_float((uint16_t)in->imm);
@@ -989,7 +989,7 @@ static void emit_simple(ectx *c, const a_insn *in, const char *ind) {
         if (in->vsize >= 2 && in->vsize <= 4) { emit_vmatrix(f, in, ind, 0, in->vsize); return; }
         fprintf(f, "%spsp_vmmul(%u, %u, %u, %u);\n", ind, in->vd, in->vs, in->vt, in->vsize); return;
     case A_VTFM2: case A_VTFM3: case A_VTFM4: {
-        /* PES6PORT: the opcode fixes the matrix order; the vector size bits
+        /* PES11PORT: the opcode fixes the matrix order; the vector size bits
          * then tell vtfmN (N lanes) from vhtfm(N-1): N-1 lanes plus an
          * implicit 1, i.e. a point through an affine matrix. */
         const unsigned order = in->op == A_VTFM2 ? 2 : in->op == A_VTFM3 ? 3 : 4;
@@ -1046,7 +1046,7 @@ static void branch_cond(char *buf, size_t n, const a_insn *in) {
     case A_BGEZAL: case A_BGEZALL: snprintf(buf, n, "(int32_t)%s >= 0", rs); break;
     case A_BC1T: case A_BC1TL: snprintf(buf, n, "psp_fpu_cond()"); break;
     case A_BC1F: case A_BC1FL: snprintf(buf, n, "!psp_fpu_cond()"); break;
-    /* PES6PORT: VFPU branches on a vcmp condition bit, imm3 = bits 18-20 (RT >> 2). They used to
+    /* PES11PORT: VFPU branches on a vcmp condition bit, imm3 = bits 18-20 (RT >> 2). They used to
      * fall to the default and were never taken (docs/32 §13). */
     case A_BVT: case A_BVTL: case A_BVF: case A_BVFL: {
         const char *r = getenv("ALLEGREX_BV_RANGE");     /* bisecting: lo-hi (hex), others never taken */
@@ -1078,7 +1078,7 @@ static void emit_slot_alias(ectx *c, uint32_t a, const a_insn *slot, int falls_t
         if (owned_by(an, after, owner) && label_in_range(c->func, after))
             fprintf(c->out, "    goto L_%08X;\n", after);
         else
-            /* PES6PORT: execution continues at `after`, which another body
+            /* PES11PORT: execution continues at `after`, which another body
              * owns. This was a bare `return`, which silently ended the
              * routine after its last call instead of running on into the
              * code that follows -- 364 sites in we10psp once more delay
@@ -1116,7 +1116,7 @@ static void emit_function(ectx *c, const a_func *fn) {
             c->is_label[widx(an, in.target)] = 1;
         if (in.has_delay_slot && owned_by(an, a + 4, owner))
             c->is_slot[widx(an, a + 4)] = 1;
-        /* PES6PORT: where ownership changes hands, the instruction before
+        /* PES11PORT: where ownership changes hands, the instruction before
          * belongs to another body, and if that body can fall through it
          * continues here by address, through the dispatch table. So this
          * address needs an entry -- a label and its thunk -- whether or not
@@ -1135,7 +1135,7 @@ static void emit_function(ectx *c, const a_func *fn) {
      * Exactly one site in Lumberjack's 2206 functions; ignoring it produced
      * the one compile error in 256,566 generated lines.
      *
-     * PES6PORT: the function's own entry is a label too, and it can itself be
+     * PES11PORT: the function's own entry is a label too, and it can itself be
      * a delay slot (a seed that points at one). It must be marked before this
      * pass, not after, or the standalone copy's fall-through jumps to a label
      * that is never defined. */
@@ -1251,19 +1251,19 @@ static void emit_function(ectx *c, const a_func *fn) {
         a_decode(fetch(an, a), a, &in);
 
         if (c->is_label[i]) { fprintf(f, "L_%08X: PSP_MARK(0x%08Xu);\n", a, a); c->defined[i] = 1; c->kmask = 0; }
-        /* PES6PORT: a call returns, direct or not. `jalr` is both indirect
+        /* PES11PORT: a call returns, direct or not. `jalr` is both indirect
          * and a call; counting it as terminal dropped the fall-through after
          * it whenever it was the last instruction a body owned -- the routine
          * then returned without its epilogue, leaking $sp and leaving the
          * callee-saved registers unrestored (seen at 0x088C2350 and
-         * 0x08CD9470: PES6's formation screen "finished" with a garbage
+         * 0x08CD9470: PES11's formation screen "finished" with a garbage
          * return value and the match started without closing it). */
         last_terminal = in.is_return || ((in.is_indirect || in.is_jump) && !in.is_call);
         comment(c, &in);
 
         /* The delay-slot instruction, if this transfers control. */
         a_insn slot;
-        /* PES6PORT: the delay slot executes with its branch no matter which
+        /* PES11PORT: the delay slot executes with its branch no matter which
          * body discovery assigned it to. A seed that lands on a delay slot
          * makes that instruction the entry of another "function" and takes it
          * away from this one; emitting the branch without it then silently
@@ -1413,7 +1413,7 @@ static void emit_function(ectx *c, const a_func *fn) {
             fprintf(f, "    /* falls through into the next function */\n");
             emit_tail(c, next, "    ");
         } else {
-            /* PES6PORT: the next address is not a function entry but an
+            /* PES11PORT: the next address is not a function entry but an
              * interior label of another body (discovery split a function and
              * gave this short block its own entry). Ending here silently turns
              * the fall-through into a `return` that skips the rest of the
@@ -1427,7 +1427,7 @@ static void emit_function(ectx *c, const a_func *fn) {
             emit_tail(c, next, "    ");
         }
     }
-    /* PES6PORT: every label that was referenced must exist. In real code they
+    /* PES11PORT: every label that was referenced must exist. In real code they
      * all do. In data decoded as code they may not -- a branch sitting in
      * another branch's delay slot (undefined on the hardware) leaves its own
      * slot's label with nowhere to be emitted -- and one undefined label
@@ -1445,7 +1445,7 @@ static void emit_function(ectx *c, const a_func *fn) {
      * jumped to can also be dispatched to. */
     const char *hook = hook_name(fn->addr);
     if (hook) {
-        /* PES6PORT: a replaceable function (ALLEGREX_HOOKS). Every way in -- direct calls, tail
+        /* PES11PORT: a replaceable function (ALLEGREX_HOOKS). Every way in -- direct calls, tail
          * jumps, the dispatch table -- goes through psp_func_X, which runs the host's
          * replacement when psp_hook_<name> is set; psp_orig_<name> is the game's own code. */
         fprintf(f, "extern void (*psp_hook_%s)(void);\n", hook);
@@ -1488,7 +1488,7 @@ static void emit_header(FILE *f, const a_analysis *an, const emit_opts *o) {
         "#include <psprecomp/recomp_rt.h>\n"
         "#include <psprecomp/dispatch.h>\n"
         "#include <psprecomp/vfpu.h>\n"
-        "extern int pes6_match_at_60;\n"
+        "extern int pes11_match_at_60;\n"
         "\n"
         "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
         "\n"
@@ -1647,7 +1647,7 @@ int a_emit(const a_analysis *an, const emit_opts *o) {
     }
 
     /* Registration */
-    /* PES6PORT: the table is data, walked by a loop. As straight-line code --
+    /* PES11PORT: the table is data, walked by a loop. As straight-line code --
      * one psp_register() call per entry -- this was a single function of over
      * 100,000 statements for game.ovl, which the compiler takes superlinear
      * time over: it alone accounted for most of a quarter-hour build. */

@@ -74,7 +74,7 @@ extern uint32_t psp_mem_watch_stamp;                        /* host-set tag prin
 int psp_mem_watch_hits(void);
 
 #if defined(PSP_MEM_FAST) && !defined(PSPRECOMP_TRACE)
-/* PES6PORT, fast path: the whole masked guest space (1 GB, PSP_ADDR_MASK) is one host
+/* PES11PORT, fast path: the whole masked guest space (1 GB, PSP_ADDR_MASK) is one host
  * reservation, with RAM, VRAM and the scratchpad at their own offsets and every other page
  * reading as zero. A guest address is then a host pointer after one mask and one add: no
  * region tests, no call. Unmapped pages behave like the checked path for reads (0) and

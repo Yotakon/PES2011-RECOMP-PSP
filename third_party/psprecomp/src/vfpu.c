@@ -8,12 +8,12 @@
 #include <stdio.h>
 #include <string.h>
 
-/* PES6_VFPU_LOG=1 (docs/18): how many VFPU operations the game runs and which ones, so a rewrite
+/* PES11_VFPU_LOG=1 (docs/18): how many VFPU operations the game runs and which ones, so a rewrite
  * (NEON, no copies) goes where the time actually is. One increment per operation. */
 enum { VOP_ADD, VOP_SUB, VOP_MUL, VOP_DOT, VOP_SCL, VOP_VTFM, VOP_VHTFM, VOP_MMUL, VOP_MScl,
        VOP_4, VOP_LQ, VOP_SQ, VOP_COUNT };
-uint64_t pes6_vfpu_ops[VOP_COUNT];
-void psp_vfpu_op_counts(uint64_t out[VOP_COUNT]) { memcpy(out, pes6_vfpu_ops, sizeof pes6_vfpu_ops); }
+uint64_t pes11_vfpu_ops[VOP_COUNT];
+void psp_vfpu_op_counts(uint64_t out[VOP_COUNT]) { memcpy(out, pes11_vfpu_ops, sizeof pes11_vfpu_ops); }
 
 static uint32_t g_prefix[3];      /* vpfxs, vpfxt, vpfxd */
 static int      g_prefix_set[3];
@@ -76,7 +76,7 @@ static int regs_slow(uint32_t vreg, int size, int out[4]) {
     return len;
 }
 
-/* PES6PORT: the addressing above, worked out once for every register and size. It runs for every
+/* PES11PORT: the addressing above, worked out once for every register and size. It runs for every
  * operand of every VFPU instruction (a fifth of the game thread in a match, docs/32). */
 static uint8_t g_idx[4][128][4];
 static int     g_idx_ready;
@@ -120,7 +120,7 @@ void psp_sv_s(uint32_t vt, uint32_t addr) {
 
 void psp_lv_q(
 uint32_t vt, uint32_t addr) {
-    pes6_vfpu_ops[VOP_LQ]++;
+    pes11_vfpu_ops[VOP_LQ]++;
     const uint8_t *r = idx(vt, 4);
     addr &= ~15u;                       /* quad access is 16-byte aligned */
     for (int i = 0; i < 4; i++)
@@ -129,7 +129,7 @@ uint32_t vt, uint32_t addr) {
 
 void psp_sv_q(
 uint32_t vt, uint32_t addr) {
-    pes6_vfpu_ops[VOP_SQ]++;
+    pes11_vfpu_ops[VOP_SQ]++;
     const uint8_t *r = idx(vt, 4);
     addr &= ~15u;
     for (int i = 0; i < 4; i++)
@@ -138,14 +138,14 @@ uint32_t vt, uint32_t addr) {
 
 
 
-/* ---- prefixes (PES6PORT) ---------------------------------------------------
+/* ---- prefixes (PES11PORT) ---------------------------------------------------
  * vpfxs / vpfxt rewrite the next operation's source operands -- per lane: pick
  * another lane (swizzle), take the absolute value, substitute a constant,
  * negate. vpfxd rewrites its destination: saturate to [0,1] or [-1,1], or
  * leave a lane unwritten. They apply to exactly one operation and are then
  * gone. Every source read and destination write below goes through these, so
  * a prefixed operation computes what the hardware computes instead of being
- * dropped (which is what happened before: 187 prefixed sites in PES6 trapped
+ * dropped (which is what happened before: 187 prefixed sites in PES11 trapped
  * to no-ops, and its 2D sprite corners all collapsed onto one point). */
 static void apply_st(int which, float v[4], int n) {
     if (!g_prefix_set[which]) return;
@@ -217,7 +217,7 @@ static void eat_prefixes(void) {
 
 #define BINOP(name, id, expr)                                                \
     void psp_##name(uint32_t vd, uint32_t vs, uint32_t vt, int size) {       \
-        pes6_vfpu_ops[id]++;                                                 \
+        pes11_vfpu_ops[id]++;                                                 \
         float sv[4], tv[4], out[4];                                          \
         int n = get_src(0, vs, size, sv);                                    \
         get_src(1, vt, size, tv);                                            \
@@ -241,7 +241,7 @@ BINOP(vslt, VOP_ADD, a <  b ? 1.0f : 0.0f)
 /* Dot product: sums all lanes into a single destination lane. */
 void psp_vdot(
 uint32_t vd, uint32_t vs, uint32_t vt, int size) {
-    pes6_vfpu_ops[VOP_DOT]++;
+    pes11_vfpu_ops[VOP_DOT]++;
     float sv[4], tv[4], out[4] = { 0 };
     int n = get_src(0, vs, size, sv);
     get_src(1, vt, size, tv);
@@ -253,7 +253,7 @@ uint32_t vd, uint32_t vs, uint32_t vt, int size) {
 /* Scale: every lane of vs multiplied by the scalar in vt. */
 void psp_vscl(
 uint32_t vd, uint32_t vs, uint32_t vt, int size) {
-    pes6_vfpu_ops[VOP_SCL]++;
+    pes11_vfpu_ops[VOP_SCL]++;
     float sv[4], tv[4], out[4];
     int n = get_src(0, vs, size, sv);
     get_src(1, vt, 1, tv);
@@ -274,7 +274,7 @@ void psp_vcrsp(uint32_t vd, uint32_t vs, uint32_t vt) {
     eat_prefixes();
 }
 
-/* vqmul.q: quaternion product (x, y, z, w). PES6PORT: it shares vcrsp's
+/* vqmul.q: quaternion product (x, y, z, w). PES11PORT: it shares vcrsp's
  * opcode and differs only in the size bits. */
 void psp_vqmul(uint32_t vd, uint32_t vs, uint32_t vt) {
     float a[4], b[4], out[4];
@@ -399,7 +399,7 @@ static float sat1(float v) { return v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v); }
  * packing. `sel` is the instruction's selector field (bits 16-22). */
 void psp_vfpu4(
 uint32_t sel, uint32_t vd, uint32_t vs, int size) {
-    pes6_vfpu_ops[VOP_4]++;
+    pes11_vfpu_ops[VOP_4]++;
     float a[4], o[4] = { 0, 0, 0, 0 };
     int n = get_src(0, vs, size, a), dn = size;
 #define MIN(x, y) ((x) < (y) ? (x) : (y))
@@ -553,7 +553,7 @@ void psp_vidt(uint32_t vd, int size) {
     eat_prefixes();     /* matrix and constant ops take no prefix */
     int d[4];
     int n = psp_vfpu_regs(vd, size, d);
-    /* PES6PORT: the lane is the register's *column* number (bits 0-1; one bit
+    /* PES11PORT: the lane is the register's *column* number (bits 0-1; one bit
      * for a pair): C000 -> (1,0,0,0), C010 -> (0,1,0,0), ... which is what
      * makes four vidt's an identity matrix. It was read from bits 6-7, which
      * are zero for those registers, so every column came out (1,0,0,0). */
@@ -631,7 +631,7 @@ void psp_vmmov(uint32_t vd, uint32_t vs, int size) {
  * this one is unambiguous. */
 void psp_vmscl(
 uint32_t vd, uint32_t vs, uint32_t vt, int size) {
-    pes6_vfpu_ops[VOP_MScl]++;
+    pes11_vfpu_ops[VOP_MScl]++;
     eat_prefixes();     /* matrix and constant ops take no prefix */
     float m[4][4];
     int t[4];
@@ -646,16 +646,16 @@ uint32_t vd, uint32_t vs, uint32_t vt, int size) {
 /* Transform a vector by a matrix: vd[r] = sum over c of M[r][c] * v[c], with
  * M indexed [column][row] as matrix_read() returns it.
  *
- * PES6PORT: like vmmul below, the hardware takes the dot product of the vector
+ * PES11PORT: like vmmul below, the hardware takes the dot product of the vector
  * with each *column register* of its matrix operand, and assemblers flip the
  * operand's transpose bit to compensate (so `vtfm4 R, M000, C` is encoded
  * with E000). matrix_read() already honours that bit. The two operations must
  * agree -- column c of vmmul's result is vtfm of column c of its second
  * operand -- and the previous orientation here was the transpose of vmmul's,
- * which sent every skinning matrix PES6 builds off by orders of magnitude. */
+ * which sent every skinning matrix PES11 builds off by orders of magnitude. */
 void psp_vtfm(
 uint32_t vd, uint32_t vs, uint32_t vt, int size) {
-    pes6_vfpu_ops[VOP_VTFM]++;
+    pes11_vfpu_ops[VOP_VTFM]++;
     eat_prefixes();     /* matrix and constant ops take no prefix */
     float m[4][4];
     int d[4], t[4];
@@ -681,14 +681,14 @@ uint32_t vd, uint32_t vs, uint32_t vt, int size) {
  * psp_vtfm. */
 void psp_vhtfm(
 uint32_t vd, uint32_t vs, uint32_t vt, int order) {
-    pes6_vfpu_ops[VOP_VHTFM]++;
+    pes11_vfpu_ops[VOP_VHTFM]++;
     eat_prefixes();
     float m[4][4];
     int d[4], t[4];
     const int n = order - 1;
     matrix_read(vs, order, m);
     psp_vfpu_regs(vt, n, t);
-    /* PES6PORT: the destination is `order` lanes, the last one included (PPSSPP Int_Vtfm: n++ and
+    /* PES11PORT: the destination is `order` lanes, the last one included (PPSSPP Int_Vtfm: n++ and
      * the write at the grown size). vhtfm4 writes w: the game's frustum test reads it (docs/32 §13). */
     psp_vfpu_regs(vd, order, d);
 
@@ -714,7 +714,7 @@ uint32_t vd, uint32_t vs, uint32_t vt, int order) {
  * than glossed, because a wrong orientation produces plausible output. */
 void psp_vmmul(
 uint32_t vd, uint32_t vs, uint32_t vt, int size) {
-    pes6_vfpu_ops[VOP_MMUL]++;
+    pes11_vfpu_ops[VOP_MMUL]++;
     eat_prefixes();     /* matrix and constant ops take no prefix */
     float a[4][4], b[4][4], out[4][4];
     matrix_read(vs, size, a);
@@ -723,7 +723,7 @@ uint32_t vd, uint32_t vs, uint32_t vt, int size) {
     for (int c = 0; c < size; c++)
         for (int r = 0; r < size; r++) {
             float sum = 0.0f;
-            /* PES6PORT: the hardware multiplies with the *rows* of its first
+            /* PES11PORT: the hardware multiplies with the *rows* of its first
              * operand, and assemblers compensate by flipping that operand's
              * transpose bit in the encoding (`vmmul M000, M100, M200` is
              * encoded with E100). matrix_read() already honoured the bit, so

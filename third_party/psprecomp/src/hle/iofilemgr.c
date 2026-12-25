@@ -58,13 +58,13 @@ static io_file g_file[MAX_FILES];
 static io_dir  g_dir[MAX_DIRS];
 static char    g_root[512];
 static char    g_disc[512];      /* raw disc image served for the device root */
-/* PES6PORT: where the image starts inside g_disc, and its length (-1 = to the
+/* PES11PORT: where the image starts inside g_disc, and its length (-1 = to the
  * end). Non-zero when the ISO is stored uncompressed inside the Android APK
- * and read in place (PES6_DISC_ISO_OFFSET / PES6_DISC_ISO_SIZE). */
+ * and read in place (PES11_DISC_ISO_OFFSET / PES11_DISC_ISO_SIZE). */
 static int64_t g_disc_base, g_disc_size = -1;
 static uint64_t g_bytes_read;
 
-/* PES6PORT: replaced byte ranges of the disc image, in image offsets. */
+/* PES11PORT: replaced byte ranges of the disc image, in image offsets. */
 typedef struct { int64_t off; uint32_t len; uint8_t *data; } disc_patch;
 static disc_patch *g_patch;
 static int g_npatch;
@@ -103,9 +103,9 @@ void psp_io_reset(void) {
 
 void psp_io_init(void) {
     g_root[0] = '\0';
-    const char *d = getenv("PES6_DISC_ISO");
-    snprintf(g_disc, sizeof g_disc, "%s", (d && *d) ? d : "data/pes6.iso");
-    const char *o = getenv("PES6_DISC_ISO_OFFSET"), *z = getenv("PES6_DISC_ISO_SIZE");
+    const char *d = getenv("PES11_DISC_ISO");
+    snprintf(g_disc, sizeof g_disc, "%s", (d && *d) ? d : "data/pes11.iso");
+    const char *o = getenv("PES11_DISC_ISO_OFFSET"), *z = getenv("PES11_DISC_ISO_SIZE");
     g_disc_base = o ? strtoll(o, NULL, 0) : 0;
     g_disc_size = z ? strtoll(z, NULL, 0) : -1;
     psp_io_reset();
@@ -131,7 +131,7 @@ static void map_path(const char *guest, char *out, size_t cap) {
 }
 
 /* ---- files served from the disc image ------------------------------------
- * PES6PORT: the game's assets (0_sound.afs, 0_text.afs, ...) total >1 GB.
+ * PES11PORT: the game's assets (0_sound.afs, 0_text.afs, ...) total >1 GB.
  * Rather than extract them, a read-only `disc0:/path` that has no host file is
  * looked up in the ISO9660 directory tree of the disc image and served as a
  * byte window into it. Host files under <root>/disc/ still take precedence, so
@@ -346,7 +346,7 @@ static int32_t do_open(const char *guest, uint32_t flags) {
     /* Read-only disc path with no host override: serve it from the image. */
     if (!is_device_root(guest) && is_disc_path(guest) &&
         !(flags & (PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC | PSP_O_APPEND))) {
-        /* PES6PORT: the image wins over a loose host copy. A disc file has a
+        /* PES11PORT: the image wins over a loose host copy. A disc file has a
          * sector address that games read back through sceIoGetstat and use to
          * build raw-extent paths; a host copy has none. The host tree stays
          * as the fallback for running without an image. */
@@ -354,9 +354,9 @@ static int32_t do_open(const char *guest, uint32_t flags) {
         if (iso) {
             const char *rel = guest + (guest[0] == 'd' ? 6 : 5);
             int64_t off, size;
-            /* PES6PORT: "sce_lbn0x<sector>_size0x<bytes>" is the firmware's
+            /* PES11PORT: "sce_lbn0x<sector>_size0x<bytes>" is the firmware's
              * raw-extent syntax -- a window of the disc by sector number, no
-             * directory lookup. Games that index their own archives (PES6
+             * directory lookup. Games that index their own archives (PES11
              * resolves .afs members to sectors itself) read everything this
              * way. */
             const char *lbn = rel;
@@ -371,7 +371,7 @@ static int32_t do_open(const char *guest, uint32_t flags) {
                         if (g_vext[vi].lbn == sector) {
                             FILE *vf = g_vext[vi].path ? fopen(g_vext[vi].path, "rb")
                                                        : fmemopen(g_vext[vi].data, g_vext[vi].len, "rb");
-                            if (getenv("PES6_BODY_READ"))
+                            if (getenv("PES11_BODY_READ"))
                                 fprintf(stderr, "[afs] extent virtual abierto: lbn 0x%X, %u B%s\n",
                                         sector, g_vext[vi].len, g_vext[vi].path ? " (fichero, sin RAM)" : "");
                             if (vf) { fclose(iso); return alloc_fd(vf, 0, g_vext[vi].len); }
@@ -400,9 +400,9 @@ static int32_t do_open(const char *guest, uint32_t flags) {
 
     FILE *f = fopen(host, mode);
     if (!f && (flags & PSP_O_CREAT)) f = fopen(host, "w+b");
-    /* PES6PORT: `umd0:` is the disc as a block device -- offsets and lengths
+    /* PES11PORT: `umd0:` is the disc as a block device -- offsets and lengths
      * count 2048-byte sectors, and a read returns the sectors transferred.
-     * PES6 streams its music this way (sector seek + 4-sector async reads). */
+     * PES11 streams its music this way (sector seek + 4-sector async reads). */
     if (f && !strncmp(guest, "umd0:", 5) && is_device_root(guest)) {
         int32_t fd = alloc_disc_fd(f, g_disc_base, g_disc_size);
         if (fd >= 3) g_file[fd - 3].unit = 2048;
@@ -448,7 +448,7 @@ static void hle_Close(void) {
     psp_ret(0);
 }
 
-/* PES6PORT: whoever is interested in the image's reads (kits.c: which archive member a read is).
+/* PES11PORT: whoever is interested in the image's reads (kits.c: which archive member a read is).
  * Weak here, replaced by the runtime when it has something to say. */
 __attribute__((weak)) void psp_io_disc_read_notify(int64_t pos, size_t n) {
     (void)pos;
@@ -469,13 +469,13 @@ static int32_t do_read(io_file *h, uint32_t dst, uint32_t size) {
     const int64_t pos = (int64_t)ftell(h->f);
     size_t got = fread(tmp, 1, size, h->f);
     if (h->disc && g_npatch && got) apply_patches(tmp, pos, got);
-    /* PES6PORT: PES6_DISC_READ_LOG=file lists every read of the disc image as
+    /* PES11PORT: PES11_DISC_READ_LOG=file lists every read of the disc image as
      * "<vblank> <image offset> <bytes>" (which archive members a scene loads). */
     static FILE *rlog;
     static int rlog_init;
     if (!rlog_init) {
         rlog_init = 1;
-        const char *p = getenv("PES6_DISC_READ_LOG");
+        const char *p = getenv("PES11_DISC_READ_LOG");
         if (p && *p) rlog = fopen(p, "w");
     }
     if (rlog && h->disc && got) fprintf(rlog, "%llu %lld %zu\n", (unsigned long long)psp_display_vblanks(),

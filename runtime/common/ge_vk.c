@@ -1,7 +1,7 @@
 /* PES2011 — GE rasterization on the GPU through Vulkan (docs/43-vulkan.md, phase 1).
  *
- * This file is #included by ge.c when the host defines PES6_USE_VK and keeps the
- * function names pes6_ge_gl_*, so ge.c and the hosts change as little as possible.
+ * This file is #included by ge.c when the host defines PES11_USE_VK and keeps the
+ * function names pes11_ge_gl_*, so ge.c and the hosts change as little as possible.
  * The front half -- gl_draw: vertices, state, command merging, gl_settle_opaque --
  * stays in ge.c; the back half is Vulkan:
  *
@@ -20,7 +20,7 @@
  * Mid-frame uploads (a new texture, a new target, a read-back) flush and wait for the queue: simple and
  * correct first; making them asynchronous is a later phase.
  */
-#if defined(__ANDROID__) || defined(PES6_VK_HEADLESS)      /* headless tests: only for the surface types */
+#if defined(__ANDROID__) || defined(PES11_VK_HEADLESS)      /* headless tests: only for the surface types */
 #define VK_USE_PLATFORM_ANDROID_KHR 1
 #endif
 #define VK_NO_PROTOTYPES 1
@@ -332,7 +332,7 @@ typedef struct {
     float x, y, z, w, u, v;
     uint32_t col;
     float fog;
-    uint8_t wt[8];               /* weights 0..7, 0..255 (PES6_GPU_XFORM=2) */
+    uint8_t wt[8];               /* weights 0..7, 0..255 (PES11_GPU_XFORM=2) */
     int16_t nrm[4];              /* the model normal, 16-bit signed */
 } gl_vert;
 
@@ -393,7 +393,7 @@ typedef struct {
     VkCommandBuffer upcb;            /* the frame's texture uploads: one command buffer, one submit */
     VkCommandBuffer dcb[8];          /* the draws' command buffers, made once and reused: allocating them
                                       * from the pool every frame left the Adreno driver's host memory
-                                      * growing ~2,4 MB/s (PES6_VK_STATS) */
+                                      * growing ~2,4 MB/s (PES11_VK_STATS) */
     int dcb_n;
     VkCommandBuffer pcb;             /* the present: the same, one per frame slot */
     VkFence ufence;
@@ -461,7 +461,7 @@ static struct {
     int lg_w, lg_h;                  /* the window as the player holds the phone (what the host draws in) */
     gl_tex rtex;                     /* the letterboxed picture, upright, in lg_w x lg_h: turned onto the swapchain by a quad */
     int rtex_w, rtex_h;
-    struct {                         /* the picture blitted to the window and not yet presented (pes6_vk_swap) */
+    struct {                         /* the picture blitted to the window and not yet presented (pes11_vk_swap) */
         int active, in_ov;
         VkCommandBuffer cb;
         uint32_t idx;
@@ -473,11 +473,11 @@ static struct {
     gl_vert *verts;
 } G;
 
-void *pes6_vk_window;                /* the ANativeWindow, set by the host before pes6_ge_gl_enable */
+void *pes11_vk_window;                /* the ANativeWindow, set by the host before pes11_ge_gl_enable */
 
 static void gl_flush(void);
 static void vk_frame_ready(void);
-void pes6_vk_swap(void);
+void pes11_vk_swap(void);
 
 #define VKOK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { fprintf(stderr, "ge_vk: %s failed (%d) at %s:%d\n", #x, (int)_r, __FILE__, __LINE__); return -1; } } while (0)
 #define VKOKV(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { fprintf(stderr, "ge_vk: %s failed (%d) at %s:%d\n", #x, (int)_r, __FILE__, __LINE__); return; } } while (0)
@@ -770,7 +770,7 @@ static void vk_slab_free(int slab, VkDeviceSize off, VkDeviceSize size) {
 }
 
 /* A sampled RGBA image for a texture, in a slab. */
-/* PES6_VK_STATS=1: que objetos crea y destruye Vulkan por segundo (la fuga de host del driver). */
+/* PES11_VK_STATS=1: que objetos crea y destruye Vulkan por segundo (la fuga de host del driver). */
 static uint64_t g_st_tex, g_st_tex_d, g_st_sets, g_st_sets_d, g_st_cb;
 static int vk_tex_image(gl_tex *e, int w, int h, int levels) {
     VkImageCreateInfo ii = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
@@ -960,9 +960,9 @@ static int vk_make_swapchain(void) {
     vkGetPhysicalDeviceSurfacePresentModesKHR(G.phys, G.surf, &nm, pm);
     /* The same pace the OpenGL backend keeps (eglSwapInterval(0)): the scheduler's emulated vblank is what
      * sets the frame rate, so the present must not block inside the driver waiting for the display. Only
-     * PES6_VK_PRESENT=fifo goes back to blocking on vsync (docs/43). */
+     * PES11_VK_PRESENT=fifo goes back to blocking on vsync (docs/43). */
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
-    const char *want = getenv("PES6_VK_PRESENT");            /* fifo | mailbox (default) | immediate */
+    const char *want = getenv("PES11_VK_PRESENT");            /* fifo | mailbox (default) | immediate */
     if (!(want && *want && !strcmp(want, "fifo"))) {
         for (uint32_t i = 0; i < nm; i++) if (pm[i] == VK_PRESENT_MODE_MAILBOX_KHR) mode = VK_PRESENT_MODE_MAILBOX_KHR;
         if (mode == VK_PRESENT_MODE_FIFO_KHR)
@@ -970,7 +970,7 @@ static int vk_make_swapchain(void) {
     }
     fprintf(stderr, "ge_vk: present mode %s\n", mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox, no vsync wait"
                                                : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate, no vsync wait"
-                                               : "fifo, vsync (PES6_VK_PRESENT=fifo)");
+                                               : "fifo, vsync (PES11_VK_PRESENT=fifo)");
     /* One extra image on top of minImageCount (the usual 4 at 1080p): with mailbox the compositor has
      * one to take while we draw into the next, and a hitch does not stall the acquire. */
     uint32_t n = cap.minImageCount + 1;
@@ -982,7 +982,7 @@ static int vk_make_swapchain(void) {
     /* The game draws upright, so ask for IDENTITY and let the compositor rotate. With IDENTITY the extent is
      * the window's own (currentExtent, unswapped); swapping it is only for a pre-rotated swapchain. */
     VkSurfaceTransformFlagBitsKHR pre = cap.currentTransform;
-    const char *vp = getenv("PES6_VK_PRE");                 /* test: 0 auto, 1 identity + swapped extent, 2 the current one, 3 no pre-rotation */
+    const char *vp = getenv("PES11_VK_PRE");                 /* test: 0 auto, 1 identity + swapped extent, 2 the current one, 3 no pre-rotation */
     const int mode_pre = vp ? atoi(vp) : 0;
     G.rot = 0; G.lg_w = (int)cap.currentExtent.width; G.lg_h = (int)cap.currentExtent.height;
     /* Phones report the panel's own (portrait) extent with ROTATE_90/270 when the game is held sideways: an
@@ -1020,8 +1020,8 @@ static int vk_make_swapchain(void) {
 }
 
 /* The host's window came (w != NULL) or went (NULL): Android pauses and resumes the surface. */
-void pes6_vk_set_window(void *w) {
-    pes6_vk_window = w;
+void pes11_vk_set_window(void *w) {
+    pes11_vk_window = w;
     if (!G.dev) return;
     vk_destroy_swapchain();
     if (G.surf) { vkDestroySurfaceKHR(G.inst, G.surf, NULL); G.surf = VK_NULL_HANDLE; }
@@ -1281,7 +1281,7 @@ static int vk_init_frames(void) {
     return 0;
 }
 
-static int g_gl_timing;                       /* defined with PES6_GL_TIMING below */
+static int g_gl_timing;                       /* defined with PES11_GL_TIMING below */
 static uint64_t g_gl_ns[6];
 static inline uint64_t gl_now(void);
 
@@ -1302,20 +1302,20 @@ static void vk_frame_ready(void) {
     f->ready = 1;
 }
 
-int pes6_ge_gl_enable(int scale) {
+int pes11_ge_gl_enable(int scale) {
     G.scale = scale < 1 ? 1 : scale > 4 ? 4 : scale;
     G.wide = 480;
     {
-        const char *mask = getenv("PES6_GLX");
+        const char *mask = getenv("PES11_GLX");
         if (mask) g_glx = (int)strtol(mask, NULL, 0);
         fprintf(stderr, "ge_vk: fill-rate options 0x%X\n", g_glx);
     }
-#if !defined(__ANDROID__) && !defined(PES6_VK_HEADLESS)
+#if !defined(__ANDROID__) && !defined(PES11_VK_HEADLESS)
     fprintf(stderr, "ge_vk: only the Android surface is implemented\n");
     return -1;
 #else
-#ifndef PES6_VK_HEADLESS
-    if (!pes6_vk_window) { fprintf(stderr, "ge_vk: no window\n"); return -1; }
+#ifndef PES11_VK_HEADLESS
+    if (!pes11_vk_window) { fprintf(stderr, "ge_vk: no window\n"); return -1; }
     const char *iext[2] = { "VK_KHR_surface", "VK_KHR_android_surface" };
     VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
     app.pApplicationName = "PES2011"; app.apiVersion = VK_API_VERSION_1_1;
@@ -1334,9 +1334,9 @@ int pes6_ge_gl_enable(int scale) {
         r = vkCreateInstance(&ii, NULL, &G.inst);
         if (r == VK_SUCCESS) {
             vk_resolve(G.inst);
-#ifndef PES6_VK_HEADLESS
+#ifndef PES11_VK_HEADLESS
             VkAndroidSurfaceCreateInfoKHR si = { VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR };
-            si.window = (struct ANativeWindow *)pes6_vk_window;
+            si.window = (struct ANativeWindow *)pes11_vk_window;
             r = vkCreateAndroidSurfaceKHR(G.inst, &si, NULL, &G.surf);
 #endif
             if (r == VK_SUCCESS) {
@@ -1360,13 +1360,13 @@ int pes6_ge_gl_enable(int scale) {
      * transform stays on the CPU (docs/43). */
     if (props.limits.maxPushConstantsSize < sizeof(vk_pc)) {
         g_pc_bytes = props.limits.maxPushConstantsSize & ~3u;
-        fprintf(stderr, "ge_vk: push constants %u < %u: PES6_GPU_XFORM not available\n",
+        fprintf(stderr, "ge_vk: push constants %u < %u: PES11_GPU_XFORM not available\n",
                 props.limits.maxPushConstantsSize, (unsigned)sizeof(vk_pc));
     } else {
         g_xf_backend = 2;                    /* unskinned and skinned (docs/43) */
         _Static_assert(sizeof(vk_pc) <= 128, "a Vulkan device must take the draw state");
     }
-    if (getenv("PES6_GPU_XFORM"))
+    if (getenv("PES11_GPU_XFORM"))
         fprintf(stderr, "ge_vk: hardware vertex transform %s (push constants %u)\n",
                 g_xf_backend ? "on" : "unavailable", g_pc_bytes);
     vkGetPhysicalDeviceMemoryProperties(G.phys, &G.mem);
@@ -1490,7 +1490,7 @@ int pes6_ge_gl_enable(int scale) {
 #endif
 }
 
-void pes6_ge_gl_configure(int scale, int smooth_textures, int smooth_present) {
+void pes11_ge_gl_configure(int scale, int smooth_textures, int smooth_present) {
     if (scale > 0 && (scale > 4 ? 4 : scale) != G.scale) {
         G.scale = scale > 4 ? 4 : scale;
         gl_drop_all_targets();
@@ -1508,7 +1508,7 @@ void pes6_ge_gl_configure(int scale, int smooth_textures, int smooth_present) {
             smooth_textures ? "smoothed" : "sharp", smooth_present ? "smoothly" : "sharp");
 }
 
-void pes6_ge_gl_set_stretch(int on) { G.stretch = !!on; }
+void pes11_ge_gl_set_stretch(int on) { G.stretch = !!on; }
 
 static uint32_t gl_fb_key(uint32_t addr) { return addr & 0x00FFFFFFu; }
 
@@ -1570,7 +1570,7 @@ typedef struct {
     int keep_alpha;                  /* blending was dropped (gl_settle_opaque): destination alpha stays */
     int cull;                        /* face culling: 0 none, 1 back, 2 front (front = counter-clockwise on screen) */
 } gl_state;
-/* PES6_GL_TIMING=1: wall time spent in each stage of gl_flush, printed every
+/* PES11_GL_TIMING=1: wall time spent in each stage of gl_flush, printed every
  * 300 presents. The way to find which GL call a mobile driver stalls on. */
 #include <time.h>
 static int g_gl_timing = -1;
@@ -1864,7 +1864,7 @@ GE_STAGE static void gl_settle_opaque(gl_state *st, const gl_vert *v, uint32_t c
     }
 }
 
-/* PES6_GL_TIMING: what a frame is made of, for the fill-rate work (docs/32). */
+/* PES11_GL_TIMING: what a frame is made of, for the fill-rate work (docs/32). */
 static uint64_t g_gl_mix[8];         /* triangles: all, alpha tested, blended, no depth test; clears */
 static char g_gl_first[160];
 static void gl_note_frame(void) {
@@ -1889,7 +1889,7 @@ static void gl_note_frame(void) {
 static int g_end_frame;              /* set while the flush at the frame's end runs */
 static void gl_flush(void) {
     if (!g_ncmds) return;
-    if (g_gl_timing < 0) g_gl_timing = getenv("PES6_GL_TIMING") != NULL;
+    if (g_gl_timing < 0) g_gl_timing = getenv("PES11_GL_TIMING") != NULL;
     uint64_t _t = g_gl_timing ? gl_now() : 0;
     vk_frame_ready();
     vk_frame *f = &G.fr[G.fidx];
@@ -1965,7 +1965,7 @@ static void gl_flush(void) {
     {   /* una linea por envio, para ver en el log que pasaba justo antes de un cierre */
         static int trace = -1;
         static unsigned n_trace;
-        if (trace < 0) trace = getenv("PES6_VK_TRACE") != NULL;
+        if (trace < 0) trace = getenv("PES11_VK_TRACE") != NULL;
         if (trace && n_trace < 3000 && g_nverts > 20000) {
             n_trace++;
             fprintf(stderr, "[vk] envio %u: %u vertices, %u ordenes, %u bloques de huesos, buffer %u/%u KB\n",
@@ -2198,7 +2198,7 @@ static void vk_rot_quad(VkCommandBuffer cb) {
 /* Show a picture on the window: a GPU target (`t`) or w x h RGBA from memory, letterboxed to the
  * picture's shape and filtered. One command buffer: [upload], blit, present. */
 static void vk_present_picture(gl_target *t, const uint32_t *rgba, int w, int h, int sw, int sh) {
-    if (getenv("PES6_VK_STATS")) {
+    if (getenv("PES11_VK_STATS")) {
         static time_t t; static uint64_t a, b, c, d, e_;
         const time_t now = time(NULL);
         if (now != t) {
@@ -2211,16 +2211,16 @@ static void vk_present_picture(gl_target *t, const uint32_t *rgba, int w, int h,
     }
     if (!G.sc) {                     /* the window came back (from the background) but its swapchain could not be made yet: retry */
         if (G.surf) vk_make_swapchain();
-        else if (pes6_vk_window) pes6_vk_set_window(pes6_vk_window);
+        else if (pes11_vk_window) pes11_vk_set_window(pes11_vk_window);
         if (!G.sc) return;
     }
-    pes6_vk_swap();                  /* a picture still waiting (the host did not swap): show it first */
+    pes11_vk_swap();                  /* a picture still waiting (the host did not swap): show it first */
     vk_frame_ready();
     vk_frame *f = &G.fr[G.fidx];
     uint32_t idx = 0;
     VkResult r = vkAcquireNextImageKHR(G.dev, G.sc, UINT64_MAX, G.acquire, VK_NULL_HANDLE, &idx);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { vk_make_swapchain(); return; }
-    if (r == VK_ERROR_SURFACE_LOST_KHR) { pes6_vk_set_window(pes6_vk_window); return; }       /* the surface died: a new one */
+    if (r == VK_ERROR_SURFACE_LOST_KHR) { pes11_vk_set_window(pes11_vk_window); return; }       /* the surface died: a new one */
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return;
     VkImage src;
     if (rgba) {
@@ -2294,8 +2294,8 @@ static void vk_present_picture(gl_target *t, const uint32_t *rgba, int w, int h,
         vk_barrier(cb, src, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                    VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-    /* The frame stays open: the host may draw the touch controls over it (pes6_vk_overlay), then
-     * pes6_vk_swap() submits and presents -- the place eglSwapBuffers had. */
+    /* The frame stays open: the host may draw the touch controls over it (pes11_vk_overlay), then
+     * pes11_vk_swap() submits and presents -- the place eglSwapBuffers had. */
     G.pend.active = 1; G.pend.in_ov = 0; G.pend.cb = cb; G.pend.idx = idx;
     if (G.rot) vk_rot_quad(cb);
 }
@@ -2325,7 +2325,7 @@ static void vk_opaque(VkCommandBuffer cb) {
 }
 
 /* The picture (and the controls, if any) go to the window. */
-void pes6_vk_swap(void) {
+void pes11_vk_swap(void) {
     if (!G.pend.active) return;
     VkCommandBuffer cb = G.pend.cb;
     const uint32_t idx = G.pend.idx;
@@ -2356,7 +2356,7 @@ void pes6_vk_swap(void) {
 }
 
 /* The touch controls' lettering: a w x h distance field, one byte a texel (main.c font_init). */
-void pes6_vk_overlay_font(const uint8_t *r8, int w, int h) {
+void pes11_vk_overlay_font(const uint8_t *r8, int w, int h) {
     if (!G.ready) return;
     uint32_t *px = (uint32_t *)malloc((size_t)w * (size_t)h * 4);
     if (!px) return;
@@ -2371,8 +2371,8 @@ void pes6_vk_overlay_font(const uint8_t *r8, int w, int h) {
 }
 
 /* Draw `n` vertices of the touch controls (OV_STRIDE bytes each, main.c ov_vert) over the picture that
- * is waiting for pes6_vk_swap, in a w x h pixel space. */
-void pes6_vk_overlay(const void *verts, int n, int w, int h) {
+ * is waiting for pes11_vk_swap, in a w x h pixel space. */
+void pes11_vk_overlay(const void *verts, int n, int w, int h) {
     if (!G.pend.active || n <= 0 || !G.ov_pipe) return;
     vk_frame *f = &G.fr[G.fidx];
     const VkDeviceSize bytes = (VkDeviceSize)n * OV_STRIDE;
@@ -2391,7 +2391,7 @@ void pes6_vk_overlay(const void *verts, int n, int w, int h) {
     vkCmdDraw(cb, (uint32_t)n, 1, 0, 0);
 }
 
-/* PES6_GPU_FINISH=1: the GPU's real time per frame, for measuring. It waits for the GPU after the
+/* PES11_GPU_FINISH=1: the GPU's real time per frame, for measuring. It waits for the GPU after the
  * game's pass and after the picture reaches the window, so it costs frames: not for playing. */
 static void gl_finish_report(double pass_ms, double show_ms) {
     enum { N = 300 };
@@ -2416,8 +2416,8 @@ static void gl_finish_report(double pass_ms, double show_ms) {
 }
 
 /* Show the guest framebuffer at `display_addr`. Returns 1 if the GPU held it (drawn recently), 0 if the
- * caller must supply the pixels from guest memory with pes6_ge_gl_present_pixels. */
-/* What the process's memory is made of (PES6_MEM_MAP=1): /proc/self/smaps, grouped by mapping name
+ * caller must supply the pixels from guest memory with pes11_ge_gl_present_pixels. */
+/* What the process's memory is made of (PES11_MEM_MAP=1): /proc/self/smaps, grouped by mapping name
  * and summed by RESIDENT pages (Size is address space, and dalvik reserves 512 MB of it). kgsl-3d0 is
  * the GPU driver and [anon:libc_malloc] our own mallocs, so it says what to trim (docs/43). */
 static void mem_dump(const char *why) {
@@ -2458,10 +2458,10 @@ static void mem_dump(const char *why) {
 }
 
 
-int pes6_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
+int pes11_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
     (void)win_w; (void)win_h;
     static int finish = -1;
-    if (finish < 0) finish = getenv("PES6_GPU_FINISH") != NULL;
+    if (finish < 0) finish = getenv("PES11_GPU_FINISH") != NULL;
     const int new_frame = g_ncmds != 0;
     const uint64_t t0 = finish ? gl_now() : 0;
     g_end_frame = 1;
@@ -2473,7 +2473,7 @@ int pes6_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
     if (G.tick % 13 == 0) vk_tex_trim();
 
     {   static int mm = -1;
-        if (mm < 0) mm = getenv("PES6_MEM_MAP") != NULL;
+        if (mm < 0) mm = getenv("PES11_MEM_MAP") != NULL;
         if (mm && G.tick % 1800 == 0) mem_dump("30 s");
     }
     if (G.tick % 300 == 0) {                        /* where the memory is going (docs/43) */
@@ -2505,7 +2505,7 @@ int pes6_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
     return 1;
 }
 
-void pes6_ge_gl_present_pixels(const uint32_t *rgba, int win_w, int win_h) {
+void pes11_ge_gl_present_pixels(const uint32_t *rgba, int win_w, int win_h) {
     (void)win_w; (void)win_h;
     vk_present_picture(NULL, rgba, 480, 272, 480, 272);
 }
@@ -2547,7 +2547,7 @@ static int gl_read_rgba_w(uint32_t *out, uint32_t addr, int *width) {
 
 static int gl_read_rgba(uint32_t *out, uint32_t addr) { return gl_read_rgba_w(out, addr, NULL); }
 
-/* PES6_CAPTURE_FULL=1: a GPU-held framebuffer at the internal resolution, as a PPM. */
+/* PES11_CAPTURE_FULL=1: a GPU-held framebuffer at the internal resolution, as a PPM. */
 static int gl_capture_full(const char *path, uint32_t addr) {
     gl_target *t = G.on ? gl_find_target(addr, 0) : NULL;
     if (!t || t->drawn_at + 30 < G.tick) return -1;

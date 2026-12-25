@@ -1,13 +1,13 @@
-/* PES6PORT — sceMpeg (PSMF player library). See mpeg.c. */
-#ifndef PES6_MPEG_H
-#define PES6_MPEG_H
+/* PES11PORT — sceMpeg (PSMF player library). See mpeg.c. */
+#ifndef PES11_MPEG_H
+#define PES11_MPEG_H
 
 #include <stdio.h>
 
 /* Register the sceMpeg firmware calls. Call once, after psp_hle_init(). */
-void pes6_mpeg_init(void);
-void pes6_mpeg_report(FILE *out);
+void pes11_mpeg_init(void);
+void pes11_mpeg_report(FILE *out);
 #include <stdint.h>
-uint64_t pes6_mpeg_frames(void);   /* fotogramas de video entregados */
+uint64_t pes11_mpeg_frames(void);   /* fotogramas de video entregados */
 
 #endif

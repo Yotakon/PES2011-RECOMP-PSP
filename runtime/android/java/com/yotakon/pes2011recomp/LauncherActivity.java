@@ -687,8 +687,8 @@ public final class LauncherActivity extends Activity {
         line(c, p, es ? "Agradecimientos" : "Thanks", 424, 30, GREEN, true);
         line(c, p, es ? "sp00nznet, creador de psprecomp, la herramienta de recompilación que usamos (MIT)."
                       : "sp00nznet, author of psprecomp, the recompilation toolkit we use (MIT).", 470, 26, white, true);
-        line(c, p, es ? "haveniiii (PES6ANDROIDPORT) y PES6-RECOMP-PSP: base del host y del renderizador."
-                      : "haveniiii (PES6ANDROIDPORT) and PES6-RECOMP-PSP: host and renderer base.", 510, 26, white, false);
+        line(c, p, es ? "Base del host y del renderizador: ver NOTICE."
+                      : "Host and renderer base: see NOTICE.", 510, 26, white, false);
         line(c, p, es ? "FFmpeg (video y sonido), pspdecrypt y libkirk, y la letra Montserrat."
                       : "FFmpeg (video and sound), pspdecrypt and libkirk, and the Montserrat typeface.", 550, 26, white, false);
         line(c, p, es ? "Código (GPL-3.0): github.com/Yotakon/PES2011-RECOMP-PSP"

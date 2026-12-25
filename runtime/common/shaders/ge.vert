@@ -5,7 +5,7 @@ layout(location=0) in vec4 a_pos;
 layout(location=1) in vec2 a_uv;
 layout(location=2) in vec4 a_col;
 layout(location=3) in float a_fog;
-layout(location=4) in vec4 a_w0;        // skinning weights 0..3, 8 bits each (PES6_GPU_XFORM=2)
+layout(location=4) in vec4 a_w0;        // skinning weights 0..3, 8 bits each (PES11_GPU_XFORM=2)
 layout(location=5) in vec4 a_w1;        // weights 4..7
 layout(location=6) in vec4 a_n;         // the model normal, 16-bit signed
 layout(push_constant) uniform PC {
@@ -33,7 +33,7 @@ layout(set = 0, binding = 1) uniform DrawData {
     vec4 fogz;          // the view z row of view x world
     vec4 fog2;          // fog end, fog scale, fog on, lit
     vec4 m4;            // a vertex colour is present, MATALPHA | 1
-    vec4 xm[4];         // model -> clip (PES6_GPU_XFORM, docs/43)
+    vec4 xm[4];         // model -> clip (PES11_GPU_XFORM, docs/43)
     vec4 mode;          // x: 0 none, 1 the matrix only, 2 the bones, the lights and the fog too
 } dd;
 layout(location=0) out vec4 v_col;

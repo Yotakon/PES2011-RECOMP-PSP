@@ -44,7 +44,7 @@ void psp_display_reset(void) {
 void psp_display_init(void) { psp_display_reset(); }
 
 uint64_t psp_display_vblanks(void) { return g_vblank_count; }
-/* PES6PORT: what sceDisplaySetFrameBuf last selected -- the displayed buffer's
+/* PES11PORT: what sceDisplaySetFrameBuf last selected -- the displayed buffer's
  * own layout, which need not match the one the GE is drawing to (a movie is
  * shown as 8888 while the game renders in 5551). */
 static uint64_t g_flips;
@@ -152,7 +152,7 @@ void (*psp_display_on_vblank)(void);
 static void hle_WaitVblank(void) {
     g_vblank_count++;
     if (psp_display_on_vblank) psp_display_on_vblank();
-    /* PES6PORT: on hardware this blocks until the next vblank, which is when
+    /* PES11PORT: on hardware this blocks until the next vblank, which is when
      * other threads (loader, sound, ...) get CPU. With a cooperative scheduler
      * it must yield, or a render loop starves every peer. */
     psp_callbacks_run();
@@ -164,14 +164,14 @@ static void hle_WaitVblank(void) {
 /* No scanout, so there is no beam position and no independent frame rate.
  * Report a plausible 60 Hz and a vcount that advances with the vblank waits --
  * enough for timing code that polls these instead of blocking on a vblank. */
-/* PES6PORT: the vertical-blank count is a property of time, not of how often
+/* PES11PORT: the vertical-blank count is a property of time, not of how often
  * somebody waited for one. Counting sceDisplayWaitVblank calls made it advance
- * once per waiting *thread* per frame; PES6 measures its frame time with it,
+ * once per waiting *thread* per frame; PES11 measures its frame time with it,
  * concluded it was running slow, and dropped its match to 20 fps. */
 static void hle_GetVcount(void)        { psp_ret((uint32_t)(psp_time_usec() / PSP_VBLANK_USEC)); }
 static void hle_GetCurrentHcount(void) { psp_ret(0); }
-/* PES6PORT: returns a *float* (in $f0), 59.94 on every PSP. Returned as an
- * integer it left $f0 stale; PES6's movie player divides by it to get its
+/* PES11PORT: returns a *float* (in $f0), 59.94 on every PSP. Returned as an
+ * integer it left $f0 stale; PES11's movie player divides by it to get its
  * frame period, got infinity, and lost audio/video sync (black intro). */
 static void hle_GetFramePerSec(void)   { psp_cpu.f[0] = 59.94006f; psp_ret(0); }
 
@@ -196,7 +196,7 @@ void psp_display_register(void) {
     psp_hle_register(0xEEDA2E54, "sceDisplay", "sceDisplayGetFrameBuf",       hle_GetFrameBuf);
 }
 
-/* PES6PORT: the frame counters, for the rollback study's snapshot (docs/27 §5). */
+/* PES11PORT: the frame counters, for the rollback study's snapshot (docs/27 §5). */
 void psp_display_counters(uint64_t *vblanks, uint64_t *flips, int set) {
     if (set) { g_vblank_count = *vblanks; g_flips = *flips; }
     else     { *vblanks = g_vblank_count; *flips = g_flips; }

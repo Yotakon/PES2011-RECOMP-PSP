@@ -7,7 +7,7 @@ set(GEN_OVL "${ROOT}/build/gen_ovl")
 if(NOT EXISTS "${GEN}/pes2011_funcs.c" OR NOT EXISTS "${GEN_OVL}/overlays_registry.c")
     message(FATAL_ERROR "falta el código recompilado: tools/gen.sh")
 endif()
-# Las mismas opciones que el port de PES 6 para el código recompilado: -O2, y -fwrapv y
+# Las mismas opciones que el port de PES 2011 para el código recompilado: -O2, y -fwrapv y
 # -fno-strict-aliasing para que el compilador no explote un UB que en MIPS no existe.
 add_compile_options(-w -O2 -foptimize-sibling-calls -fwrapv -fno-strict-aliasing)
 add_subdirectory("${ROOT}/third_party/psprecomp" psprecomp EXCLUDE_FROM_ALL)
@@ -26,8 +26,8 @@ target_include_directories(pes2011 PRIVATE ${ROOT}/runtime/common ${ROOT}/runtim
 set_target_properties(pes2011 PROPERTIES CXX_STANDARD 17)
 # El EBOOT.elf que sale de la ISO de ULUS10553 (tamaño y FNV-1a 64): debe ser el que se recompiló.
 set_source_files_properties(${ROOT}/runtime/common/iso_eboot.c PROPERTIES COMPILE_DEFINITIONS
-    "PES6_EBOOT_SIZE=3146744;PES6_EBOOT_FNV=0xD4E8EE4A5FD4F877ull")
-target_compile_definitions(pes2011 PRIVATE PES6_USE_VK=1)
+    "PES11_EBOOT_SIZE=3146744;PES11_EBOOT_FNV=0xD4E8EE4A5FD4F877ull")
+target_compile_definitions(pes2011 PRIVATE PES11_USE_VK=1)
 # GE en Vulkan: shaders -> SPIR-V -> cabecera C
 file(GLOB GLSLC_DIRS LIST_DIRECTORIES true "${ANDROID_NDK}/shader-tools/*")
 find_program(GLSLC glslc HINTS ${GLSLC_DIRS} NO_CMAKE_FIND_ROOT_PATH REQUIRED)
@@ -54,7 +54,7 @@ if(NOT EXISTS "${FFMPEG}/lib/libavcodec.a")
     message(FATAL_ERROR "falta ${FFMPEG}: ejecuta tools/android_ffmpeg.sh")
 endif()
 target_include_directories(pes2011 PRIVATE "${FFMPEG}/include")
-target_compile_definitions(pes2011 PRIVATE PES6_HAVE_FFMPEG=1)
+target_compile_definitions(pes2011 PRIVATE PES11_HAVE_FFMPEG=1)
 target_link_libraries(pes2011 PRIVATE "${FFMPEG}/lib/libavcodec.a" "${FFMPEG}/lib/libswscale.a" "${FFMPEG}/lib/libavutil.a")
 # El ensamblador AArch64 de FFmpeg enlaza en una biblioteca compartida solo con símbolos locales.
 target_link_options(pes2011 PRIVATE -Wl,-Bsymbolic)

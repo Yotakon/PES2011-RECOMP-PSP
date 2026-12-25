@@ -1,1 +1,1 @@
-- Gráficos: hilo GE corregido (callbacks entregados en vblank/flip, estado de callbacks protegido y presentación sin esperas bloqueantes en el hilo del juego, vídeo con copia y cola en el hilo GE); pendiente de probar en el dispositivo.
+- Código: renombrado el prefijo PES6 a PES11 en APIs, macros, variables de entorno, scripts y archivos; atribuciones legales conservadas en NOTICE/README.

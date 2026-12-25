@@ -54,8 +54,8 @@ void psp_sysmem_reset(void) {
 
 void psp_sysmem_init(void) { psp_sysmem_reset(); }
 
-/* PES6PORT: the range the user partition hands out. The host sets the low end
- * to the end of the loaded module *including its BSS*: PES6's image is 20 MB
+/* PES11PORT: the range the user partition hands out. The host sets the low end
+ * to the end of the loaded module *including its BSS*: PES11's image is 20 MB
  * in memory (its overlay regions are BSS), and with the default base its heap
  * was allocated on top of the addresses overlays load at. */
 void psp_sysmem_set_range(uint32_t lo, uint32_t hi) {

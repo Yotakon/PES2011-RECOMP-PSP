@@ -1,4 +1,4 @@
-/* PES6PORT — el EBOOT de la ISO del jugador (de PES6-RECOMP-PSP). See iso_eboot.h. */
+/* PES11PORT — el EBOOT de la ISO del jugador (de la base upstream). See iso_eboot.h. */
 #include "iso_eboot.h"
 
 #include <ctype.h>
@@ -7,20 +7,20 @@
 #include <string.h>
 #include <unistd.h>
 
-#ifndef PES6_EBOOT_SIZE
-#define PES6_EBOOT_SIZE 0          /* not built against an EBOOT: any decrypted one is taken */
+#ifndef PES11_EBOOT_SIZE
+#define PES11_EBOOT_SIZE 0          /* not built against an EBOOT: any decrypted one is taken */
 #endif
-#ifndef PES6_EBOOT_FNV
-#define PES6_EBOOT_FNV 0
+#ifndef PES11_EBOOT_FNV
+#define PES11_EBOOT_FNV 0
 #endif
 
 #define SECTOR 2048
 #define L(en, es) es
 
 /* third_party/pspdecrypt, through pspdecrypt_shim.cpp */
-int pes6_decrypt_prx(const uint8_t *in, uint8_t *out, uint32_t size);
+int pes11_decrypt_prx(const uint8_t *in, uint8_t *out, uint32_t size);
 
-uint64_t pes6_fnv64(const uint8_t *p, size_t n) {
+uint64_t pes11_fnv64(const uint8_t *p, size_t n) {
     uint64_t h = 1469598103934665603ull;
     for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
     return h;
@@ -63,7 +63,7 @@ static int dir_find(int fd, uint32_t lba, uint32_t size, const char *name, uint3
     return -1;
 }
 
-int pes6_iso_eboot(int fd, const char *out_path) {
+int pes11_iso_eboot(int fd, const char *out_path) {
     uint8_t pvd[SECTOR];
     if (read_at(fd, pvd, SECTOR, 16ull * SECTOR) != 0) return ISO_EBOOT_READ;
     if (pvd[0] != 1 || memcmp(pvd + 1, "CD001", 5)) return ISO_EBOOT_NOT_ISO;
@@ -84,12 +84,12 @@ int pes6_iso_eboot(int fd, const char *out_path) {
     } else if (memcmp(in, "~PSP", 4)) {
         rc = ISO_EBOOT_DECRYPT;
     } else {
-        const int r = pes6_decrypt_prx(in, out, size);
+        const int r = pes11_decrypt_prx(in, out, size);
         if (r <= 0 || memcmp(out, "\x7f" "ELF", 4)) rc = ISO_EBOOT_DECRYPT;
         else n = (uint32_t)r;
     }
-    if (rc == ISO_EBOOT_OK && PES6_EBOOT_SIZE &&
-        (n != (uint32_t)PES6_EBOOT_SIZE || pes6_fnv64(out, n) != (uint64_t)PES6_EBOOT_FNV))
+    if (rc == ISO_EBOOT_OK && PES11_EBOOT_SIZE &&
+        (n != (uint32_t)PES11_EBOOT_SIZE || pes11_fnv64(out, n) != (uint64_t)PES11_EBOOT_FNV))
         rc = ISO_EBOOT_OTHER_GAME;
     if (rc == ISO_EBOOT_OK) {
         char tmp[1024];
@@ -105,7 +105,7 @@ int pes6_iso_eboot(int fd, const char *out_path) {
     return rc;
 }
 
-int pes6_iso_eboot_valid(const char *path) {
+int pes11_iso_eboot_valid(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     fseek(f, 0, SEEK_END);
@@ -113,14 +113,14 @@ int pes6_iso_eboot_valid(const char *path) {
     fseek(f, 0, SEEK_SET);
     uint8_t *b = n > 0 ? malloc((size_t)n) : NULL;
     int ok = b && fread(b, 1, (size_t)n, f) == (size_t)n && !memcmp(b, "\x7f" "ELF", 4);
-    if (ok && PES6_EBOOT_SIZE)
-        ok = n == (long)PES6_EBOOT_SIZE && pes6_fnv64(b, (size_t)n) == (uint64_t)PES6_EBOOT_FNV;
+    if (ok && PES11_EBOOT_SIZE)
+        ok = n == (long)PES11_EBOOT_SIZE && pes11_fnv64(b, (size_t)n) == (uint64_t)PES11_EBOOT_FNV;
     free(b);
     fclose(f);
     return ok;
 }
 
-const char *pes6_iso_eboot_message(int code) {
+const char *pes11_iso_eboot_message(int code) {
     switch (code) {
     case ISO_EBOOT_OK:         return L("ISO OK.", "ISO correcta.");
     case ISO_EBOOT_READ:       return L("The file could not be read.", "No se pudo leer el archivo.");

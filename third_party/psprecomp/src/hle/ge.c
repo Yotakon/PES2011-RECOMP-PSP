@@ -358,7 +358,7 @@ static ge_queue *find_queue(uint32_t id) {
 static void enqueue(int head) {
     /* (list, stall, cbid, arg) */
     ge_queue *q = NULL;
-    /* PES6PORT: a finished list's slot is free again. Without this the ninth
+    /* PES11PORT: a finished list's slot is free again. Without this the ninth
      * list ever enqueued was refused, and every one after it -- the game kept
      * running and nothing was drawn. A list still waiting at its stall
      * address stays allocated. */

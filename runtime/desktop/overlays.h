@@ -1,4 +1,4 @@
-/* PES6PORT — recompiled MWo3 code overlays.
+/* PES11PORT — recompiled MWo3 code overlays.
  *
  * The game's overlay manager copies an overlay (0x80-byte "MWo3" header, then
  * code and data) to its fixed load address and calls into it. Each overlay was
@@ -7,8 +7,8 @@
  * because several overlays are linked at the same addresses and replace each
  * other.
  */
-#ifndef PES6_OVERLAYS_H
-#define PES6_OVERLAYS_H
+#ifndef PES11_OVERLAYS_H
+#define PES11_OVERLAYS_H
 
 #include <stdint.h>
 #include <stdio.h>
@@ -19,17 +19,17 @@ typedef struct {
     uint32_t    code_size;
     const char *name;
     void      (*reg)(void);  /* registers this overlay's functions for dispatch */
-} pes6_overlay;
+} pes11_overlay;
 
 /* Generated: build/gen_ovl/overlays_registry.c */
-extern const pes6_overlay pes6_overlays[];
-extern const int pes6_overlay_count;
+extern const pes11_overlay pes11_overlays[];
+extern const int pes11_overlay_count;
 
 /* Hook the firmware call the manager makes after every load, so the dispatch
  * table follows the overlays in memory. Call once, after psp_hle_init(). */
-void pes6_overlays_init(void);
+void pes11_overlays_init(void);
 
 /* Compare guest memory against the registry and (un)register accordingly. */
-void pes6_overlays_sync(void);
+void pes11_overlays_sync(void);
 
 #endif
