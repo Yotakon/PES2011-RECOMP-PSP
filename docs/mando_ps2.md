@@ -90,4 +90,6 @@ El EBOOT de PSP conserva el mismo módulo de mando de PS2 (estado de 88 bytes en
   (`00 73 70EF 30 220 10 200`); zona muerta 38 y bit analógico ≥97; conversión `psp_ctrl_set`
   L/R→L1/R1 (`0x0C00`). El binario de escritorio arranca 5 s, llama al hook y registra
   `[mando] entrada PS2 nativa activa`, sin avisos de tabla ni fallos de escritura.
+- [x] CI de Android (run `51817328910`, commit `431a42d`): compila el APK arm64 con Vulkan
+  (`Recompilar a C`, `APK arm64-v8a` y publicación correctos).
 - [ ] Prueba en partido en dispositivo: L2/R2, stick derecho y tiempos de pulsación (pendiente).
