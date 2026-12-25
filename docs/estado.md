@@ -51,6 +51,13 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   resolución interna. Comprobado en escritorio (Vulkan/lavapipe) a 604x272: menús (incluida la
   selección de uniforme) y secuencia 3D previa al partido (estadio, túnel y alineaciones) a todo el
   ancho sin deformarse. Falta probar el partido en juego y el dispositivo.
+- Comparación A/B (Adreno 650 sin ventana, binario de escritorio -O0): Original 480 a 3x y pantalla
+  completa 574 a 3x dieron el mismo número de flips, primitivas y draw calls en la escena pesada
+  (segmento 18000→22000 vblancos: 92,3 s frente a 90,9 s; límite CPU del binario -O0, no sirve para
+  medir relleno GPU). En el log del Adreno 610 las caídas a 30–37 fps coinciden con escenas de
+  partido/entrada de ~276–390 draw calls y 3–5 mil primitivas por cuadro, con el modo 60 Hz activo:
+  el +20 % de píxeles del cuadro ancho a 3x no explica por sí solo la caída. Para aislarlo falta el
+  A/B en el dispositivo con `[graficos]` y la resolución real en el log.
 
 
 ## Avance 2026-12-25: mando nativo de PS2

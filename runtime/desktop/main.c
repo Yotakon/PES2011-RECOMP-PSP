@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 #include "boot.h"
 #include "camera.h"
 #include "ge.h"
@@ -14,10 +15,42 @@
 #include "ps2pad.h"
 
 /* Pruebas sin ventana. PES2011_PAD="vblank:botones,..." pulsa durante 8 vblanks cada entrada;
-   PES2011_SHOTS=N guarda run/shot-<vblank>.ppm cada N vblanks. */
+   PES2011_SHOTS=N guarda run/shot-<vblank>.ppm cada N vblanks.
+   PES2011_BENCH_VBLANK=V (y opcionalmente PES2011_BENCH_SPLIT=S): al llegar al vblanco V imprime
+   [bench] con tiempos, CPU del proceso/GE y el informe del GE, y termina. */
 extern void (*psp_display_on_vblank)(void);
 extern void (*psp_display_on_flip)(void);
 static int g_gpu;
+static unsigned long long g_bench_until, g_bench_split, g_bench_t0;
+static uint64_t g_bench_split_us;
+static uint64_t bench_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+static void bench_done(unsigned long long v) {
+    if (g_bench_split && !g_bench_split_us && v >= g_bench_split) {
+        g_bench_split_us = bench_now();
+        fprintf(stderr, "[split] vblanks=%llu flips=%llu sec=%.3f\n",
+                v, (unsigned long long)psp_display_flips(), (double)(g_bench_split_us - g_bench_t0) / 1e6);
+        pes11_ge_report(stderr);                   /* totales en el punto de partida */
+        fflush(stderr);
+    }
+    if (!g_bench_until || v < g_bench_until) return;
+    g_bench_until = 0;
+    pes11_ge_report(stderr);                       /* drena el hilo del GE antes de medir */
+    const double sec = (double)(bench_now() - g_bench_t0) / 1e6;
+    const double part = g_bench_split_us ? (double)(bench_now() - g_bench_split_us) / 1e6 : sec;
+    struct timespec c;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c);
+    uint64_t gc = 0, gw = 0;
+    pes11_ge_thread_stats(&gc, &gw);
+    fprintf(stderr, "[bench] vblanks=%llu flips=%llu sec=%.3f part_sec=%.3f proc_cpu=%.3f ge_cpu=%.3f ge_wait=%.3f\n",
+            v, (unsigned long long)psp_display_flips(), sec, part,
+            (double)c.tv_sec + (double)c.tv_nsec / 1e9, (double)gc / 1e9, (double)gw / 1e9);
+    fflush(stderr);
+    _exit(0);
+}
 static void on_flip(void) {
 #ifdef PES11_USE_VK
     if (g_gpu) {
@@ -51,6 +84,7 @@ static void on_vblank(void) {
         snprintf(path, sizeof path, "run/shot-%05llu.ppm", v);
         pes11_ge_capture(path, psp_display_framebuffer(), psp_display_stride(), psp_display_format());
     }
+    bench_done(v);
 }
 
 static void on_end(int sig) {
@@ -96,6 +130,9 @@ int main(int argc, char **argv) {
     }
 #endif
     if (pes11_ge_thread_start(NULL) != 0) fprintf(stderr, "sin hilo del GE\n");   /* siempre en su hilo */
+    if (getenv("PES2011_BENCH_VBLANK")) g_bench_until = strtoull(getenv("PES2011_BENCH_VBLANK"), NULL, 0);
+    if (getenv("PES2011_BENCH_SPLIT")) g_bench_split = strtoull(getenv("PES2011_BENCH_SPLIT"), NULL, 0);
+    g_bench_t0 = bench_now();
     pes2011_run();
     fprintf(stderr, "scheduler returned\n");
     psp_hle_dump_recent(stderr);

@@ -194,6 +194,7 @@ static int vk_start(void) {
     pes11_ge_gl_set_wide_max(g_wide_max);
     pes_camera_set_wide(g_wide);
     pes11_ge_gl_set_wide(g_wide);
+    fprintf(stderr, "[graficos] resolución %dx, %s (cuadro %d)\n", scale, full ? "pantalla completa" : "formato original", g_wide);
     LOG("[graficos] resolución %dx, %s (cuadro %d)", scale, full ? "pantalla completa" : "formato original", g_wide);
     g_vk = 1;
     return 0;

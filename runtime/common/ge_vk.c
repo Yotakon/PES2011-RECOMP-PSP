@@ -202,10 +202,11 @@ static PFN_vkWaitForFences pf_vkWaitForFences;
 #define vkUpdateDescriptorSets pf_vkUpdateDescriptorSets
 #define vkWaitForFences pf_vkWaitForFences
 static PFN_vkGetInstanceProcAddr pf_gipa;
-/* The system's Vulkan loader. */
+/* The system's Vulkan loader. PES11_VK_LIB allows forcing another loader (p. ej. el de Android en Termux). */
 static int vk_open(void) {
-    void *h = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
-    if (!h) { fprintf(stderr, "ge_vk: libvulkan.so not found\n"); return -1; }
+    const char *lib = getenv("PES11_VK_LIB");
+    void *h = dlopen(lib && *lib ? lib : "libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    if (!h) { fprintf(stderr, "ge_vk: %s not found\n", lib && *lib ? lib : "libvulkan.so"); return -1; }
     pf_gipa = (PFN_vkGetInstanceProcAddr)dlsym(h, "vkGetInstanceProcAddr");
     if (!pf_gipa) return -1;
     pf_vkCreateInstance = (PFN_vkCreateInstance)pf_gipa(NULL, "vkCreateInstance");
@@ -2592,9 +2593,10 @@ static int gl_capture_full(const char *path, uint32_t addr) {
 static void gl_report(FILE *f) {
     if (G.on) {
         fprintf(f, "ge gpu (vulkan): %llu primitives in %llu draw calls, %llu texture uploads, %llu target switches, "
-                "%llu presents, internal resolution %dx%d, %d pipelines\n",
+                "%llu presents, internal resolution %dx%d (cuadro %d, max %d), %d pipelines\n",
                 (unsigned long long)G.prims, (unsigned long long)G.draws, (unsigned long long)G.tex_uploads,
-                (unsigned long long)G.target_switches, (unsigned long long)G.tick, 480 * G.scale, 272 * G.scale, G.npipes);
+                (unsigned long long)G.target_switches, (unsigned long long)G.tick,
+                G.wide_max * G.scale, 272 * G.scale, G.wide, G.wide_max, G.npipes);
         fprintf(f, "ge gpu targets:");
         for (int i = 0; i < GL_MAX_TARGETS; i++)
             if (G.target[i].valid) fprintf(f, " 0x%06X", G.target[i].addr);
