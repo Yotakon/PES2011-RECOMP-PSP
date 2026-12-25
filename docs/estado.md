@@ -75,6 +75,22 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   actualiza a 60 Hz.
 - Host: compilado y probado con el arnés de escritorio (pendiente: prueba en partido/dispositivo).
 
+## Avance 2026-12-25: latencia de audio
+
+- El registro del dispositivo con la versión anterior mostraba los canales de audio con 5.5–10 k
+  muestras en cola (125–225 ms), además del búfer de AAudio a 4 ráfagas; por eso la locución y los
+  efectos llegaban tarde respecto al partido. No es que la lógica narre a 30 Hz: el hilo de sonido
+  del juego se acompasa por `sceAudioOutputBlocking` a 44.1 kHz y el retraso estaba en el colchón
+  del mezclador del host.
+- `runtime/common/audio.c`: `PREBUFFER` baja de 6144 (139 ms) a **1536 muestras (35 ms)**; si un
+  canal se queda seco, su colchón se duplica (hasta 6144) para absorber el tirón y se reinicia al
+  reservar/cortar el canal (cambios de escena).
+- `runtime/android/main.c`: el búfer de AAudio pasa de 4 a **2 ráfagas** y el arranque anota
+  frecuencia, ráfaga y búfer en ms.
+- Probado en host: `build/test_audio_latency` comprueba que un canal de 256 muestras no suena con
+  1280 en cola y sí con 1536; el binario de escritorio arranca con el nuevo audio sin errores.
+  Falta probar en partido/dispositivo.
+
 ## Pendiente
 - Probar controles más allá del primer menú; audio, vídeo y guardado.
 - Firmware sin implementar visto al ejecutar: `0x469989AD` (scePower), `sceImposeSetLanguageMode`,

@@ -8,8 +8,10 @@
  * out; an output call sleeps until then, and appends its block.
  *
  * The samples go, volume applied, into a per-channel ring that the host's
- * audio device drains through pes11_audio_pull() (see window.c). With no host
- * sink (headless) they are dropped, or written to WAV files:
+ * audio device drains through pes11_audio_pull() (see window.c); the ring only
+ * starts playing after a short cushion (PREBUFFER, ~35 ms), which doubles up to
+ * PREBUFFER_MAX if a channel runs dry. With no host sink (headless) they are
+ * dropped, or written to WAV files:
  *
  *   PES11_AUDIO_DUMP=prefix   ->  prefix_ch<N>.wav, one per channel used
  */
@@ -34,7 +36,8 @@
 #define MAX_BLOCK     0x10000u
 #define FORMAT_MONO   0x10u
 #define CATCHUP_USEC  250000u         /* lateness a channel may make up */
-#define PREBUFFER     6144u           /* frames queued before a channel plays (~139 ms) */
+#define PREBUFFER     1536u           /* frames queued before a channel plays (~35 ms) */
+#define PREBUFFER_MAX 6144u           /* adaptive ceiling after underruns (~139 ms) */
 #define RELEASE_FADE  512             /* ~12 ms fade when the game releases a channel */
 #define REUSE_FADE    256             /* ~6 ms fade of the old tail when a channel is reserved again */
 
@@ -51,6 +54,7 @@ typedef struct {
     atomic_uint wr, rd;              /* frame counters; guest writes, host reads */
     int      primed;                 /* host side: playing, not (re)buffering */
     int      played;                 /* it has played at least once: re-priming needs less */
+    uint32_t cushion;                /* host side: current PREBUFFER, doubles after underruns */
     int      fade_in;                /* host side: frames of fade-in left after (re)starting */
     int      fade_out;               /* host side: frames of fade-out left on an old released tail */
     int      fade_out_total;         /* denominator of that fade */
@@ -409,6 +413,7 @@ void pes11_audio_flush(void) {
         c->fade_out_total = 0;
         atomic_store_explicit(&c->cut_on, 0, memory_order_release);
         c->starved = 0;
+        c->cushion = PREBUFFER;
         atomic_store_explicit(&c->reset_req, 0, memory_order_release);
     }
 }
@@ -473,6 +478,7 @@ static void reset_stream_state(channel *c) {
     c->idle_wr = atomic_load(&c->wr);
     c->frac = 0;
     c->ratio = 1.0f;
+    c->cushion = PREBUFFER;
 }
 static void clear_host_state(channel *c) {
     reset_stream_state(c);
@@ -538,7 +544,7 @@ void pes11_audio_pull(int16_t *out, int frames) {
              * out what is left. */
             c->idle_pulls = wr == c->idle_wr ? c->idle_pulls + 1 : 0;
             c->idle_wr = wr;
-            uint32_t base_cushion = PREBUFFER;
+            uint32_t base_cushion = c->cushion ? c->cushion : PREBUFFER;
             uint32_t cushion = base_cushion;
             if (atomic_load(&g_boost_until_us) > host_usec_now()) cushion *= 2;  /* a load is stalling the guest */
             if (!c->primed) {
@@ -568,6 +574,7 @@ void pes11_audio_pull(int16_t *out, int frames) {
                 }
                 if (take > 0 && c->idle_pulls < 8) dry = 1;
                 pes11_audio_boost(2);
+                if (c->cushion < PREBUFFER_MAX) c->cushion *= 2;   /* more headroom for the next stream/recovery */
                 c->primed = 0;
             } else {
                 c->starved = 0;

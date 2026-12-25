@@ -349,13 +349,15 @@ static void audio_start(void) {
     AAudioStreamBuilder_delete(b);
     if (r == AAUDIO_OK) {
         const int32_t burst = AAudioStream_getFramesPerBurst(stream);
-        if (burst > 0) AAudioStream_setBufferSizeInFrames(stream, burst * 4);
+        if (burst > 0) AAudioStream_setBufferSizeInFrames(stream, burst * 2);
+        const int32_t bufsz = AAudioStream_getBufferSizeInFrames(stream);
         pes11_audio_flush();
         r = AAudioStream_requestStart(stream);
         if (r == AAUDIO_OK) {
             g_audio = stream;
             pes11_audio_set_sink(1);
-            LOG("[audio] salida abierta: %d Hz, ráfaga %d", AAudioStream_getSampleRate(stream), burst);
+            LOG("[audio] salida abierta: %d Hz, ráfaga %d, búfer %d (%.0f ms)",
+                AAudioStream_getSampleRate(stream), burst, bufsz, (double)bufsz * 1000.0 / 44100.0);
             return;
         }
         AAudioStream_close(stream);
