@@ -1,4 +1,4 @@
-# Estado (24/12/2026)
+# Estado (25/12/2026)
 
 ## EBOOT ULUS10553
 - SHA-256 `0aa2997321e35c435095367df3563eb1f5f19149f80580c685552b7a12e8f6b6`
@@ -41,3 +41,9 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 
 - PC: llega a dificultad, nombre y nacionalidad. Los videos avanzan en negro (falta FFmpeg).
 - Android: la pantalla negra era el coste de presentar en cada espera de vblank; corregido con un freno (ver `boot.c`), probado en PC con GPU lenta simulada. Falta verlo en el emulador.
+
+## Avance 2026-12-25: 60 fps nativos
+
+- Opción **Gráficos > 60 fps nativos (PS2)**: engancha `0x088FD868` para pedir el modo 0 (60 Hz) del propio juego, salta el limitador (`0x08810D44`, rama de `0x08810D48`) y pone a 60 la tabla de pasos `0x08AA92B4`. Un paso de lógica y una lectura de mando por vblank, sin doble paso.
+- Referencia PS2 (`SLUS_219.42`, Ghidra): `0x0026E5B0` llama a `0x0026E4A0` con modo 0 = 60 Hz; el mando se actualiza una vez por bucle (`0x0014FA70` -> `0x00150150` -> `0x00150240`) y su tabla de repetición `0x003FEA20` coincide con la PSP `0x08AA9B04` (14/4 cuadros en el perfil 1); a 60 Hz el mando se lee una vez por cuadro (16,7 ms), como en PS2.
+- Probado en host: arranque de 25 s con la opción activa sin errores y llamada directa a `0x088FD868` con modo 2 -> `Hz=60`, factor `1.0`, divisor `256`; el site hook del limitador queda enlazado. Sin probar en partido.

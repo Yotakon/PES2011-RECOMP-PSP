@@ -1,2 +1,7 @@
 # Funciones que el port sustituye: <dirección> <nombre>  (psp_hook_<nombre> / psp_orig_<nombre>)
 08808CFC projection_update
+# Modo 60 Hz nativo de ULUS10553 (ver runtime/common/mode60.c).
+088FD868 frame_rate60
+# Sitio en el limitador (0x08810D44, antes de addiu $v1,$v1,1): el hook pone $v1=$v0
+# y tras el addiu ($v1=$v0+1) el bne de 0x08810D48 salta la espera extra.
+08810D44 limiter_skip site

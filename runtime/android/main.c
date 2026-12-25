@@ -23,6 +23,7 @@
 #include <stdatomic.h>
 #include "ge.h"
 #include "iso_eboot.h"
+#include "mode60.h"
 #include "mpeg.h"
 #include "no_iso.h"
 #include "osk.h"
@@ -117,12 +118,15 @@ static void graphics_prefs(int *scale, int *full) {
     snprintf(path, sizeof path, "%s/graficos.txt", g_app->activity->internalDataPath);
     FILE *f = fopen(path, "r");
     if (!f) return;
-    int s = 0, c = -1, cam = 1, hilo = 0;
-    if (fscanf(f, "escala=%d completa=%d camara=%d hilo=%d", &s, &c, &cam, &hilo) >= 2) {
+    int s = 0, c = -1, cam = 1, hilo = 0, fps = 0;
+    const int got = fscanf(f, "escala=%d completa=%d camara=%d hilo=%d fps60=%d",
+                           &s, &c, &cam, &hilo, &fps);
+    if (got >= 2) {
         g_ge_thread = hilo == 1;
         pes_camera_set_ps2(cam != 0);
         if (s >= 1 && s <= 4) *scale = s;
         if (c == 0 || c == 1) *full = c;
+        if (got >= 5) pes11_mode60_set(fps == 1);
     }
     fclose(f);
 }

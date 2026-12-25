@@ -233,6 +233,7 @@ public final class LauncherActivity extends Activity {
     private int fullChoice;                       /* 0: original; 1: pantalla completa */
     private int threadChoice;                     /* 1: gráficos en hilo aparte */
     private int cameraChoice;                     /* 1: cámara de PS2; 0: la de PSP */
+    private int fps60Choice;                      /* 1: modo 60 Hz nativo (PS2); 0: 30 Hz */
     private int controlsChoice;                   /* 0: ocultar con mando; 1: visibles; 2: ocultos */
     private int volume = 100, mono;               /* volumen general 0..100; 1: salida mono */
 
@@ -292,6 +293,7 @@ public final class LauncherActivity extends Activity {
         fullChoice = pref.getInt("completa", wide * 9 > tall * 16 ? 1 : 0);
         controlsChoice = pref.getInt("tactiles", 0);
         cameraChoice = pref.getInt("camara", 1);
+        fps60Choice = pref.getInt("fps60", 0);
         threadChoice = pref.getInt("hilo", 0);
         iso = pref.getString("iso", DEFAULT_ISO);
         volume = pref.getInt("volumen", 100);
@@ -309,6 +311,7 @@ public final class LauncherActivity extends Activity {
     private void saveChoices() {
         prefs().edit().putInt("escala", scaleChoice).putInt("completa", fullChoice)
                 .putInt("tactiles", controlsChoice).putString("iso", iso).putInt("camara", cameraChoice).putInt("hilo", threadChoice)
+                .putInt("fps60", fps60Choice)
                 .putInt("volumen", volume).putInt("mono", mono).apply();
         final SharedPreferences.Editor map = prefs().edit();
         final StringBuilder keys = new StringBuilder();
@@ -318,7 +321,7 @@ public final class LauncherActivity extends Activity {
         }
         map.apply();
         write("mando.txt", keys.toString().trim() + "\n");
-        write("graficos.txt", "escala=" + scaleChoice + " completa=" + fullChoice + " camara=" + cameraChoice + " hilo=" + threadChoice + "\n");
+        write("graficos.txt", "escala=" + scaleChoice + " completa=" + fullChoice + " camara=" + cameraChoice + " hilo=" + threadChoice + " fps60=" + fps60Choice + "\n");
         write("controles.txt", "tactiles=" + controlsChoice + "\n");
         write("iso.txt", iso + "\n");
         write("sonido.txt", "volumen=" + volume + " mono=" + mono + "\n");
@@ -490,6 +493,14 @@ public final class LauncherActivity extends Activity {
                                              "Separate thread: smoother; the commentator may go silent.")
                     : t("Cámara PS2: se ve más campo. Sin hilo aparte, el narrador se escucha.",
                         "PS2 camera: more pitch visible. Without the thread, the commentator is heard."), 746, 24, dim, false);
+            line(c, p, t("60 fps nativos (PS2)", "Native 60 fps (PS2)"), 784, 26, GREEN, true);
+            add(rect(286, 796, 540, 58), t("No (30 fps)", "No (30 fps)"), fps60Choice == 0, false,
+                    () -> { fps60Choice = 0; saveChoices(); });
+            add(rect(846, 796, 540, 58), t("Sí (60 fps)", "Yes (60 fps)"), fps60Choice == 1, false,
+                    () -> { fps60Choice = 1; saveChoices(); });
+            line(c, p, fps60Choice == 1 ? t("Mismo ritmo y respuesta de mando que en PS2; sin doble paso.",
+              "Same rate and controller response as PS2; no double-stepping.")
+                    : t("30 Hz como el juego original de PSP.", "30 Hz as the original PSP game."), 880, 22, dim, false);
         } else if (screen == Screen.CONTROLS) {
             title(c, p, t("CONTROLES", "CONTROLS"), later);
             line(c, p, t("Botones táctiles en pantalla", "On-screen touch buttons"), 258, 30, GREEN, true);
