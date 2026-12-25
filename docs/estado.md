@@ -132,7 +132,49 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   shader float16/int8, subgroup size control, etc.; todas con bits activos). Lista y ausencias en
   `docs/vulkan-capacidades.md`.
 
+## Avance 2026-12-25: comentarios MSOUND (identificación y medición)
+
+- **Contenido de los CPK de sonido**: `MSOUND.cpk` tiene 5388 entradas, todas voz
+  (RIFF WAVE ATRAC3plus mono 44,1 kHz, bloque de 192 B, `fact` de 12 B) con 5,04 h en total
+  (0,405 s mín, 2,00 s mediana, 14,99 s máx); `0SOUND.cpk` tiene 622 entradas estéreo (música,
+  ambiente y público), 0 de voz, 7,54 h en total (mediana 30,5 s). Ambos son CRI CPK v7 con solo
+  ITOC (`ItocOffset=2048`, `TocOffset=0`); los IDs de `MSOUND` van de 0 a 5387 sin huecos.
+- **Herramientas**: `tools/msound_index.py` lista el índice TSV de cualquier CPK de sonido
+  (`id offset size codec channels rate block samples first duration_s data_off data_size hash64`,
+  hash FNV-1a 64 del RIFF completo) y `tools/msound_report.py` cruza el log del juego con ese
+  índice y mide frases iniciadas, terminadas (`fin`), cortadas antes de `fin` (muestras y ms sin
+  decodificar), solapes y, si están en el log, liberaciones de canal con cola, underruns y
+  pérdidas del anillo. Detalle en `docs/comentarios_msound.md`.
+- **Instrumentación**: `runtime/common/atrac.c` registra en `log.txt` `[voz] ev=inicio|fin|libera|reset`
+  para cada clip de voz (mono 44,1 kHz/192) con hash, duración, muestras, resto, muestras
+  decodificadas, llamadas y otras voces activas; `PES11_MSOUND_LOG=0` lo apaga.
+  `runtime/common/audio.c` registra también la liberación de `Output2` con cola pendiente.
+- **Prueba host** con `clip0.at3` (ID 0, hash `0701a1e0d27aadcb`, 215925 muestras, 4,896 s):
+  decodificar 2 bloques y liberar da 1 frase cortada con 4807,6 ms sin decodificar; decodificar
+  hasta `fin` da 106 llamadas, 0 muestras restantes y el informe la resuelve a ID 0.
+- **Log antiguo del dispositivo (30 Hz)**: en partido solo `ch4` y `ch8` reciben muestras
+  (220 416 por 5 s = 44,1 kHz; picos 24–45 % y 45–60 %), con 5,5–6,5 k muestras en cola
+  (120–130 ms con el colchón de 6144) y underruns en `ch4`; `ch5`, `ch6` y `ch7` están
+  reservados con 0 muestras. En el EBOOT recompilado, `sceAudioOutput2OutputBlocking` solo se
+  llama desde el hilo `Mp3 Sound Thread` (`0x088D7934`), y `sceAudioOutputBlocking`/`PannedBlocking`
+  desde el motor de ondas (`0x08A34xxx`–`0x08A36xxx`) en `ch4`–`ch7`.
+- **Límite del host**: `runtime/desktop` no abre salida de audio (`pes11_audio_set_sink` solo se
+  usa en Android), así que en host no hay anillo, cola, `cut_tail`, underruns ni WAV de mezcla;
+  solo `[voz]` y las muestras que entrega el juego por canal. En Android `[voz]` y `[audio]`
+  quedan en `log.txt` por defecto.
+- **Captura de partido en host** (amistoso Austria–Austria, primeros ~60 s de juego, PAD de
+  `tools/partido.sh` a 60 Hz): 8 frases MSOUND iniciadas, 7 terminadas completas (`dec = muestras`,
+  `resto = 0`, 0 muestras sin decodificar) y 1 congelada por la pausa (sin `fin`); 0 solapes y
+  0 pares con decodificación simultánea. IDs por hash: 4530, 4551, 4777, 4645, 379, 3545 y 3601
+  (este último en streaming, resuelto con el hash de `fin`), más una de 9,31 s entre 2871 y 2873
+  por resolver con `ev=carga`. Cada frase se decodifica a ritmo real (125 095 muestras en 2,819 s
+  de juego), acompasada por `sceAudioOutputBlocking`; el `Release` del ATRA llega 0,03–1,35 s
+  después de `fin`, sin pérdida. El PAD de `tools/partido.sh` está en vblancos de 30 Hz: con el
+  reloj de 60 Hz se pasa por `PAD=...`.
+
 ## Pendiente
+- Medir en dispositivo (log `log.txt` de un partido): cola de `ch4`/`ch8`, underruns y cortes al
+  liberar canal; la parte de frases MSOUND ya está medida en la captura de host.
 - Probar controles más allá del primer menú; audio, vídeo y guardado.
 - Firmware sin implementar visto al ejecutar: `0x469989AD` (scePower), `sceImposeSetLanguageMode`,
   `sceUtilityLoadModule`, `sceMp3InitResource`, `__sceSasGetOutputmode`. La lista inicial completa

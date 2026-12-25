@@ -55,6 +55,13 @@ typedef struct {
     uint8_t  extra[32];
     int      extra_len;
     pes11_at3 *dec;                   /* NULL: no decoder, silence */
+    /* Traza de comentarios (MSOUND: ATRAC3plus mono 44.1 kHz, bloque 192):
+     * se registra cada frase para medir frases cortadas o solapadas. */
+    int      voice;
+    uint64_t vhash;
+    int      vfin;
+    int64_t  vdec;
+    int      vcalls;
 } atrac;
 
 static atrac g_atrac[MAX_ATRAC];
@@ -93,6 +100,45 @@ static int32_t remain_frames(const atrac *a) {
 }
 
 static int32_t decoder_delay(const atrac *a) { return a->plus ? 368 : 69; }
+
+/* Traza de voces MSOUND: FNV-1a 64 igual que tools/msound_index.py. */
+static int voice_log_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("PES11_MSOUND_LOG");
+        on = !(e && *e == '0');
+    }
+    return on;
+}
+
+static uint64_t fnv1a64(uint64_t h, const uint8_t *p, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) { h ^= p[i]; h *= 0x100000001b3ull; }
+    return h;
+}
+
+static uint64_t atrac_hash(const atrac *a) {
+    return fnv1a64(0xcbf29ce484222325ull, a->file, a->fed);
+}
+
+static int voices_active(const atrac *self) {
+    int n = 0;
+    for (int i = 0; i < MAX_ATRAC; i++) {
+        const atrac *o = &g_atrac[i];
+        if (o != self && o->used && o->voice && !o->vfin) n++;
+    }
+    return n;
+}
+
+static void voice_log(const atrac *a, const char *ev) {
+    if (!voice_log_on() || !a->voice) return;
+    const int64_t resto = (int64_t)a->first + a->end_sample - a->cur;
+    fprintf(stderr, "[voz] ev=%s t=%.3f aid=%d hash=%016llx dur=%.3f muestras=%d primer=%d "
+            "cur=%d resto=%lld dec=%lld fin=%d llam=%d activas=%d\n",
+            ev, (double)psp_time_usec() / 1e6, (int)(a - g_atrac),
+            (unsigned long long)a->vhash, (double)a->end_sample / (a->rate ? a->rate : 44100),
+            a->end_sample, a->first, a->cur, (long long)(resto > 0 ? resto : 0),
+            (long long)a->vdec, a->vfin, a->vcalls, voices_active(a));
+}
 
 /* Parse the RIFF/WAVE header: `fmt ` (codec, block size), `fact` (length in
  * samples), `smpl` (loop points), `data` (where the frames start). */
@@ -155,6 +201,7 @@ static int parse_header(atrac *a, const uint8_t *h, uint32_t len) {
     }
     a->cur = a->first;
     a->preroll = a->first / (int32_t)a->frame_samples;
+    a->voice = a->plus && a->channels == 1 && a->rate == 44100 && a->frame_bytes == 192;
     return 0;
 }
 
@@ -179,6 +226,10 @@ static void hle_SetDataAndGetID(void) {
     a->all_loaded = size >= a->file_size;
     a->fed = size < a->file_size ? size : a->file_size;
     guest_read(a->file, buf, a->fed);
+    if (a->voice) {
+        a->vhash = atrac_hash(a);
+        voice_log(a, "inicio");
+    }
     a->dec = pes11_at3_open(a->plus, a->channels, a->rate, (int)a->frame_bytes,
                            a->extra_len ? a->extra : NULL, a->extra_len);
     a->used = 1;
@@ -191,6 +242,7 @@ static void hle_ReleaseAtracID(void) {
     atrac *a = id_arg();
     if (!a) { psp_ret(ERROR_BAD_ATRACID); return; }
     ALOG("Release id %d at sample %d/%d", (int)psp_arg(0), a->cur, a->end_sample);
+    voice_log(a, "libera");
     pes11_at3_close(a->dec);
     free(a->file);
     memset(a, 0, sizeof *a);
@@ -246,6 +298,10 @@ static void hle_AddStreamData(void) {
     if (n > a->buf_size) n = a->buf_size;
     guest_read(a->file + a->fed, a->buf, n);
     a->fed += n;
+    if (a->voice) {
+        a->vhash = atrac_hash(a);
+        voice_log(a, "carga");
+    }
     ALOG("AddStreamData %u -> fed %u/%u", n, a->fed, a->file_size);
     psp_ret(0);
 }
@@ -272,6 +328,7 @@ static void hle_DecodeData(void) {
     if (frame_offset(a) + a->frame_bytes > a->fed) { ALOG("Decode: buffer empty at cur %d", a->cur); psp_ret(ERROR_BUFFER_IS_EMPTY); return; }
 
     static int16_t pcm[2048 * 2];
+    if (a->voice) a->vcalls++;
     /* One frame per call, as the firmware does it: from the current sample to the end of its frame
      * (or of the song), so the calls after the start and after a loop return fewer samples. The loop
      * is taken once the frame holding its end has played out. */
@@ -292,12 +349,14 @@ static void hle_DecodeData(void) {
         for (uint32_t i = 0; i < n * 2; i++) psp_write16(out + i * 2, (uint16_t)chunk[i]);
 
     const int finished = a->cur + (int32_t)n > last && a->loop_num == 0;
+    if (a->voice) a->vdec += n;
     a->cur += (int32_t)n;
     if (a->loop_end >= 0 && a->loop_num != 0 && a->cur > a->loop_end) {
         a->cur = a->loop_start;
         a->preroll = (a->loop_start & mask) < decoder_delay(a) ? 2 : 1;
         if (a->loop_num > 0) a->loop_num--;
     }
+    if (a->voice && finished && !a->vfin) { a->vfin = 1; voice_log(a, "fin"); }
     psp_write32(samples_ptr, n);
     psp_write32(finish_ptr, (uint32_t)finished);
     psp_write32(remain_ptr, (uint32_t)remain_frames(a));
@@ -379,6 +438,7 @@ static void hle_ResetPlayPosition(void) {
     a->cur = a->first + (int32_t)psp_arg(1);
     a->preroll = a->cur / (int32_t)a->frame_samples;
     if (a->preroll > 2) a->preroll = 2;
+    if (a->voice) { a->vfin = 0; voice_log(a, "reset"); }
     psp_ret(0);
 }
 

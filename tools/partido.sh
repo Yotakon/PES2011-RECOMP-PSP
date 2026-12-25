@@ -39,6 +39,9 @@ P
         --screenshot-at "${shots%,}" --timeout-emulated $(( ${FIN:-300} + 1 )) --timeout-wall 1180 "$ISO" > log 2>&1 || true
 else
     # Vblanks de la recompilación: X, X, START y luego una X cada 1800.
+    # Secuencia con la que se entro a un amistoso y se capturaron comentarios (docs/comentarios_msound.md):
+    # 1500:X, 2400:X, 3600:START, X cada 900, los 16 botones de CFG cada 120 desde 11400 y X/START cada 300.
+    # Con el reloj nativo de 60 Hz la secuencia de arriba (30 Hz) dura la mitad; se puede cambiar con PAD=...
     pad="1500:0x4000,2400:0x4000,3600:0x8"
     for k in $(seq 0 7); do pad="$pad,$(( 6000 + k * 1800 )):0x4000"; done
     t=20400; for b in $CFG; do pad="$pad,$t:$b"; t=$(( t + 600 )); done

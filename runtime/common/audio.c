@@ -376,8 +376,13 @@ static void hle_Output2Reserve(void) {
     psp_ret(0);
 }
 static void hle_Output2Release(void) {
-    cut_tail(&g_ch[OUTPUT2], RELEASE_FADE);
-    g_ch[OUTPUT2].reserved = 0;
+    channel *c = &g_ch[OUTPUT2];
+    const uint32_t q = atomic_load(&c->wr) - atomic_load(&c->rd);
+    if (probe_enabled() && q)
+        fprintf(stderr, "[audio] t=%.3f ch%d release with %u frames still queued (%.1f ms): fading out\n",
+                pes11_audio_clock(), OUTPUT2, q, (double)q * 1000.0 / RATE);
+    cut_tail(c, RELEASE_FADE);
+    c->reserved = 0;
     psp_ret(0);
 }
 static void hle_Output2Blocking(void) {
