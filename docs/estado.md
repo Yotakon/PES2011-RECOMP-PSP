@@ -126,6 +126,11 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   34,83 a 27,75 s (−20,4 %) y `ge_wait` de 27,49 a 20,39 s en 22000 vblancos. El tiempo total de la
   prueba headless no cambia (~199 vs 203 s; el binario de escritorio del juego va a `-O0` y el ritmo
   lo marca el hilo del juego). Falta probar en el dispositivo (Adreno 610) y en partido a escala 3.
+- Capacidades del driver consultadas con `tools/vk_caps.c`: el Adreno 650 de esta sesión declara
+  API 1.1 y 95 extensiones (descriptor indexing, extended/vertex-input dynamic state, push
+  descriptor, timeline semaphore, synchronization2, buffer device address, scalar block layout,
+  shader float16/int8, subgroup size control, etc.; todas con bits activos). Lista y ausencias en
+  `docs/vulkan-capacidades.md`.
 
 ## Pendiente
 - Probar controles más allá del primer menú; audio, vídeo y guardado.
