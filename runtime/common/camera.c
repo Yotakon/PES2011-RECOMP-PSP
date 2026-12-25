@@ -17,10 +17,8 @@
 extern void psp_orig_projection_update(void);
 static void camera_update(void);
 void (*psp_hook_projection_update)(void) = camera_update;
-static int g_ps2 = 1;
 static atomic_int g_wide = 480;
 
-void pes_camera_set_ps2(int on) { g_ps2 = on; }
 void pes_camera_set_wide(int width) {
     width = width < 480 ? 480 : width > 1024 ? 1024 : width & ~1;
     atomic_store(&g_wide, width);
@@ -43,7 +41,7 @@ static void camera_update(void) {
     const uint32_t w = psp_read32(SCREEN_W), h = psp_read32(SCREEN_H);
     const int wide = atomic_load(&g_wide);
     const int match = scene == 9 || scene == 15 || scene == 17;
-    const int ps2 = g_ps2 && match;
+    const int ps2 = match;                    /* cámara de PS2 siempre en partido y entrenamiento */
     const int widescreen = wide > 480 && match;
     if ((!ps2 && !widescreen) || w != 480 || h != 272) {
         psp_orig_projection_update();

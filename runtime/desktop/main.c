@@ -93,7 +93,7 @@ int main(int argc, char **argv) {
         psp_display_on_flip = on_flip;
     }
 #endif
-    if (getenv("PES2011_GE_THREAD")) pes11_ge_thread_start(NULL);   /* como en Android */
+    if (pes11_ge_thread_start(NULL) != 0) fprintf(stderr, "sin hilo del GE\n");   /* siempre en su hilo */
     pes2011_run();
     fprintf(stderr, "scheduler returned\n");
     psp_hle_dump_recent(stderr);
