@@ -26,6 +26,7 @@
 
 #define ERROR_BAD_ATRACID          0x80630005u
 #define ERROR_UNKNOWN_FORMAT       0x80630006u
+#define ERROR_ALL_DATA_LOADED      0x80630009u
 #define ERROR_NO_ATRACID           0x80630003u
 #define ERROR_NO_LOOP_INFORMATION  0x80630021u
 #define ERROR_SECOND_BUFFER_NOT_NEEDED 0x80630022u
@@ -39,7 +40,7 @@
 #define MAX_FILE_SIZE  (64u << 20)
 
 typedef struct {
-    int      used;
+    int      used, all_loaded;       /* all_loaded: the whole file came in the first buffer */
     uint32_t buf, buf_size;          /* the game's transfer buffer */
     uint8_t *file;                   /* host copy of the stream, by file offset */
     uint32_t file_size, fed;         /* fed = bytes of the file received so far */
@@ -84,6 +85,7 @@ static uint32_t frame_offset(const atrac *a) {
 /* Whole frames buffered ahead of the decode position; negative once nothing
  * more will ever be needed from the game. */
 static int32_t remain_frames(const atrac *a) {
+    if (a->all_loaded) return ALLDATA_IS_ON_MEMORY;
     if (a->fed >= a->file_size)
         return a->loop_end >= 0 ? ALLDATA_IS_ON_MEMORY : NONLOOP_STREAM_DATA_IS_ON_MEMORY;
     uint32_t pos = frame_offset(a);
@@ -101,6 +103,7 @@ static int parse_header(atrac *a, const uint8_t *h, uint32_t len) {
     a->end_sample = -1;
     a->loop_end = -1;
     int32_t first_offset = 0;
+    int fact_ext = 0;
     for (uint32_t i = 12; i + 8 <= len; ) {
         const uint8_t *c = h + i + 8;
         uint32_t size = le32(h + i + 4);
@@ -123,8 +126,8 @@ static int parse_header(atrac *a, const uint8_t *h, uint32_t len) {
             if (!a->plus && size >= 18 + 14) { memcpy(a->extra, c + 18, 14); a->extra_len = 14; }
         } else if (!memcmp(h + i, "fact", 4) && size >= 4) {
             a->end_sample = (int32_t)le32(c);
-            if (size >= 12)     first_offset = (int32_t)le32(c + 8);
-            else if (size >= 8) first_offset = (int32_t)le32(c + 4);
+            if (size >= 8) first_offset = (int32_t)le32(c + 4);
+            if (size >= 12) fact_ext = 1;      /* PES2011's extended fact: first + 184 samples */
         } else if (!memcmp(h + i, "smpl", 4) && size >= 36 + 24 && le32(c + 28) > 0) {
             a->loop_start = (int32_t)le32(c + 36 + 8);
             a->loop_end   = (int32_t)le32(c + 36 + 12);
@@ -137,7 +140,14 @@ static int parse_header(atrac *a, const uint8_t *h, uint32_t len) {
     if (a->end_sample < 0)
         a->end_sample = (int32_t)(data_size / a->frame_bytes * a->frame_samples);
     /* The decoder's output starts with the encoder's and its own delay: the song begins `first`
-     * samples in, and the loop points count from there too (docs/11). */
+     * samples in, and the loop points count from there too. PES2011's WAVE headers carry an
+     * extended fact chunk (12 bytes): firstSampleOffset is at +4 and the ATRAC3plus extra 0xb8
+     * samples come off before adding the decoder's delay. */
+    if (!first_offset) first_offset = a->plus ? 0x800 : 0x400;
+    if (fact_ext && a->plus) {
+        first_offset -= 0xb8;
+        if (a->loop_end >= 0) { a->loop_start -= 0xb8; a->loop_end -= 0xb8; }
+    }
     a->first = first_offset + decoder_delay(a);
     if (a->loop_end >= 0) {
         a->loop_start += decoder_delay(a);
@@ -166,6 +176,7 @@ static void hle_SetDataAndGetID(void) {
     }
     a->buf = buf;
     a->buf_size = size;
+    a->all_loaded = size >= a->file_size;
     a->fed = size < a->file_size ? size : a->file_size;
     guest_read(a->file, buf, a->fed);
     a->dec = pes6_at3_open(a->plus, a->channels, a->rate, (int)a->frame_bytes,
@@ -215,11 +226,12 @@ static void hle_GetRemainFrame(void) {
 static void hle_GetStreamDataInfo(void) {
     atrac *a = id_arg();
     if (!a) { psp_ret(ERROR_BAD_ATRACID); return; }
-    const uint32_t left = a->file_size - a->fed;
+    const uint32_t left = a->all_loaded ? 0 : a->file_size - a->fed;
+    const uint32_t writable = left < a->buf_size ? left : a->buf_size;
     psp_write32(psp_arg(1), a->buf);
-    psp_write32(psp_arg(2), left < a->buf_size ? left : a->buf_size);
-    psp_write32(psp_arg(3), a->fed);
-    ALOG("GetStreamDataInfo: write %u bytes at file offset %u (cur %d)", left < a->buf_size ? left : a->buf_size, a->fed, a->cur);
+    psp_write32(psp_arg(2), writable);
+    psp_write32(psp_arg(3), writable ? a->fed : 0);
+    ALOG("GetStreamDataInfo: write %u bytes at file offset %u (cur %d)", writable, writable ? a->fed : 0, a->cur);
     psp_ret(0);
 }
 
@@ -228,6 +240,7 @@ static void hle_GetStreamDataInfo(void) {
 static void hle_AddStreamData(void) {
     atrac *a = id_arg();
     if (!a) { psp_ret(ERROR_BAD_ATRACID); return; }
+    if (a->all_loaded) { psp_ret(ERROR_ALL_DATA_LOADED); return; }
     uint32_t n = psp_arg(1);
     if (n > a->file_size - a->fed) n = a->file_size - a->fed;
     if (n > a->buf_size) n = a->buf_size;

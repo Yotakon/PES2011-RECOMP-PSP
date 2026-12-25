@@ -1,1 +1,1 @@
-- Código: retirados hooks y APIs sin uso de gráficos, audio, ATRAC y overlays; eliminado el caché de pipelines de Vulkan sin conectar y Vulkan queda como única ruta GPU.
+- Audio: corrige la cabecera `fact` extendida de los ATRAC3plus de PES 2011 (comentarios) y el estado de archivo cargado completo, para que las frases terminen y se reproduzcan completas; pendiente de probar en el juego.
