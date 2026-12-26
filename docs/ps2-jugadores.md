@@ -172,3 +172,16 @@ están en `0_text.afs` (1185-1335) y los kits en entradas K (6427+).
 - Siguiente: exportar callgraph de EBOOT (`build/eboot_callgraph.tsv`, 9402
   funciones) y cruzar los llamadores de las APIs graficas `0x1A5xxx`/`0x1B0xxx`
   con las funciones de `game.ovl` para localizar el montaje de malla/materiales.
+
+
+## Seguimiento Ghidra en local (26/12/2026)
+
+- Decompilados `0x395EA0`, `0x1F9850`, `0x1F9C50`, `0x1B10C0`, `0x1B19F0`,
+  `0x1B1AE0`: son gestores de ranuras de textura/estado GS (`0x395EA0` recorre
+  23 ranuras `0x240` B en `0x5CCB74` y llama a `0x1B1AE0`/`0x1B10C0`; `0x1F9850`
+  inicializa los 23 slots y llama `0x1B19F0`, que recorre `pbGpffffc69c` y sube
+  cada textura con `0x1B1BA0`). No son el montaje de la malla.
+- `0x1F9850` y `0x395EA0` quedan descartados como ensamblador del cuerpo; el
+  siguiente candidato es el codigo del jugador en `game.ovl` que usa las ranuras
+  de textura y la camara PS2 (`0x1A55F0/0x1A5670` documentadas en PES6), buscando
+  referencias al slot de textura `0x5613F0` y a la estructura de huesos `0x5CCB74`.
