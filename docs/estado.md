@@ -456,6 +456,26 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   falta reproducir el bajón con esta versión para distinguir espera de GPU (`fence`), de compositor
   (`acq`/`pres`) o de otro bloqueo del hilo del GE.
 
+## Avance 2026-12-26: mejoras portables de Android (env.txt, refresco, AAudio, perfilado)
+
+- **Pantalla**: en `APP_CMD_INIT_WINDOW` se fija `ANativeWindow_setFrameRate(60, FIXED_SOURCE)` por
+  `dlsym` (API 30) para que los paneles de 90/120 Hz presenten 60 Hz parejo; `PES11_REFRESH=0` lo
+  omite. La APK queda no depurable y con `<profileable android:shell="true"/>` para ART/simpleperf.
+- **Audio**: AAudio pide la ruta mmap (`AAudioStreamBuilder_setMMapPolicy`, por `dlsym`,
+  `PES11_AUDIO_MMAP=0` la apaga) y el número de ráfagas en cola es configurable con
+  `PES11_AUDIO_BURSTS` (2 por defecto, como la latencia reducida de v0.42); al abrir se registran
+  frecuencia, ráfaga, búfer, capacidad y xruns. Sin cortes nuevos: la música sigue el flujo del
+  juego.
+- **Diagnóstico/CPU**: `env.txt` en la carpeta interna aplica líneas `CLAVE=VALOR` (`PES11_*`) al
+  arrancar; `PES11_GBOX` se lee una sola vez fuera del bucle por vértice (como el commit `e6457d6`
+  de PES 6); `PES11_VFPU_LOG=1` imprime cada 60 cuadros el conteo de operaciones VFPU por tipo con
+  `psp_vfpu_op_counts`. `[slow]` y el informe del GE ya incluyen el desglose de esperas Vulkan de
+  `a0f233a`.
+- **Prueba headless CI**: run `51897689468` (`e8bec81`, 3m7s) OK con `[highlod]`,
+  `ge_vk: pipeline cache on (0 bytes loaded)` y 3.000 vblancos en 2,108 s (`proc_cpu` 4,574 s,
+  `ge_cpu` 0,111 s, `ge_wait` 0,029 s). Falta probar en dispositivo el refresco de 60 Hz, env.txt,
+  mmap/ráfagas y el perfilado VFPU.
+
 ## Tercer log del dispositivo (v0.41 Alfa, Adreno 610, 3x original)
 
 - **Entorno**: `Adreno (TM) 610`, Vulkan 1.1 (driver 1.1), resolución 3x (1440x816) en formato
