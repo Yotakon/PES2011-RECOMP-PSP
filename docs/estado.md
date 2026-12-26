@@ -172,6 +172,31 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   después de `fin`, sin pérdida. El PAD de `tools/partido.sh` está en vblancos de 30 Hz: con el
   reloj de 60 Hz se pasa por `PAD=...`.
 
+## Avance 2026-12-25: subidas y draws unificados, menos esperas de GPU
+
+- **Subida de texturas unificada**: `vk_tex_prepare` (imagen y sets), `vk_tex_barrier_in/out` y
+  `vk_tex_copy_levels` son comunes a la subida CPU (`vk_upload_mips`, respaldo) y a la decodificación
+  GPU (`vk_upload_mips_gpu`, compute). El command buffer de subidas deja de enviarse en un submit
+  aparte: `gl_flush` cierra ambos y hace **un solo `vkQueueSubmit`** por cuadro (subidas antes que
+  draws); el fence y `vk_up_wait` solo quedan para reciclar el anillo de staging a mitad de cuadro
+  o una textura enorme.
+- **Menos esperas de GPU en el camino normal**: se quitó `vkQueueWaitIdle` al crecer el buffer de
+  vértices en el primer flush del cuadro (el fence del slot ya lo garantiza) y al reciclar el staging
+  una vez esperado su fence de subida; en el wrap del tirón se mantiene solo si hay un flush anterior
+  del mismo cuadro en vuelo. El informe del GE añade la línea `ge gpu waits: fence_frame ...,
+  fence_up ..., idle ..., submits ...` para medir cada espera.
+- **Commit y opacidad unificados**: `gl_cmd_push` y `gl_settle_opaque` son un solo camino para los
+  draws decodificados por CPU y por vertex pull (el pull pasa `vopaque` sin recorrer vértices).
+- **Pruebas**: llvmpipe, 3000 vblancos: capturas 1500/3000 idénticas píxel a píxel; 590 submits,
+  9 con subidas, 0 submits de subida solos, 0 ms de espera de fence/up. Adreno 650 sin ventana,
+  480x272, escala 1, 22000 vblancos: mismas 6.953.483 primitivas/661.751 draws, 6.400.853 por pull
+  y 326 texturas GPU; capturas 3000–21000 idénticas a la pasada anterior; informe de esperas:
+  `fence_frame 0,0 ms (3), fence_up 12,6 ms (1), idle 24,1 ms (1427), submits 4779 (47 con subidas,
+  1 de subida sola)` (los 1427 idle son wraps de staging/vértices del modo headless, que no reinicia
+  el slot como Android). Pasada única: 190,7 s, `ge_cpu` 24,58 s, `ge_wait` 21,63 s (frente a
+  202,6/27,75/20,39 s de la pasada previa; puede incluir variación del dispositivo). Falta probar
+  en el dispositivo (Adreno 610).
+
 ## Pendiente
 - Medir en dispositivo (log `log.txt` de un partido): cola de `ch4`/`ch8`, underruns y cortes al
   liberar canal; la parte de frases MSOUND ya está medida en la captura de host.

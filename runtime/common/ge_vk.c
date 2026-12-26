@@ -860,31 +860,73 @@ static void vk_drop_tex_image(gl_tex *e) {
  * The ring is ours again when the slot's fence says the frame is over. Only a texture changing size
  * (its image and descriptors are replaced) and a ring that runs out wait for the queue. */
 
-/* The frame's texture uploads go in one command buffer and one submit (before: one command buffer and
- * one submit per texture; a burst of ten on a camera turn was ten of each). */
+/* Esperas de GPU contadas para el informe (vk_caps/bench): no dependen de PES11_GL_TIMING. */
+static inline uint64_t gl_now(void);
+static uint64_t g_wait_frame_ns, g_wait_up_ns, g_wait_idle_ns;
+static uint64_t g_wait_frame_n, g_wait_up_n, g_wait_idle_n;
+static uint64_t g_frame_submits, g_frame_submits_up, g_up_standalone;
+
+static void vk_wait_fence(VkFence fence, int which) {
+    const uint64_t t = gl_now();
+    vkWaitForFences(G.dev, 1, &fence, VK_TRUE, UINT64_MAX);
+    const uint64_t d = gl_now() - t;
+    if (which == 0) { g_wait_frame_ns += d; g_wait_frame_n++; }
+    else            { g_wait_up_ns += d; g_wait_up_n++; }
+}
+static void vk_wait_idle(void) {
+    const uint64_t t = gl_now();
+    vkQueueWaitIdle(G.queue);
+    g_wait_idle_ns += gl_now() - t; g_wait_idle_n++;
+}
+
+/* The frame's texture uploads go in one command buffer. Normal path: it is closed here and submitted
+ * together with the frame's draw command buffer (one queue submit, no separate fence wait). It is
+ * only submitted alone when the staging ring has to be reused in the middle of a frame (rare). */
 static void vk_up_flush(void) {
     vk_frame *f = &G.fr[G.fidx];
     if (!f->up_open) return;
     vkEndCommandBuffer(f->upcb);
     f->up_open = 0;
-    if (f->up_pending) { vkWaitForFences(G.dev, 1, &f->ufence, VK_TRUE, UINT64_MAX); f->up_pending = 0; }
+    if (f->up_pending) { vk_wait_fence(f->ufence, 1); f->up_pending = 0; }
     vkResetFences(G.dev, 1, &f->ufence);
     VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
     si.commandBufferCount = 1; si.pCommandBuffers = &f->upcb;
-    if (vkQueueSubmit(G.queue, 1, &si, f->ufence) == VK_SUCCESS) f->up_pending = 1;
+    if (vkQueueSubmit(G.queue, 1, &si, f->ufence) == VK_SUCCESS) { f->up_pending = 1; g_up_standalone++; }
 }
 
 static void vk_up_wait(void) {
     vk_frame *f = &G.fr[G.fidx];
     if (!f->up_pending) return;
-    vkWaitForFences(G.dev, 1, &f->ufence, VK_TRUE, UINT64_MAX);
+    vk_wait_fence(f->ufence, 1);
     f->up_pending = 0;
 }
 
-static int vk_upload_mips(gl_tex *e, const uint32_t *px, int w, int h, int levels) {
+static int vk_up_begin(vk_frame *f) {
+    if (f->up_open) return 0;
+    if (f->up_pending) vk_up_wait();           /* an earlier standalone upload owns upcb */
+    VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (vkBeginCommandBuffer(f->upcb, &bi) != VK_SUCCESS) return -1;
+    f->up_open = 1;
+    return 0;
+}
+
+/* Close the upload command buffer to submit it linked with the draw command buffer. Returns 1 if
+ * there were uploads to link. */
+static int vk_up_end(vk_frame *f) {
+    if (!f->up_open) return 0;
+    vkEndCommandBuffer(f->upcb);
+    f->up_open = 0;
+    return 1;
+}
+
+/* Image + descriptor sets of a texture, shared by the CPU and the compute upload paths. */
+static int vk_tex_prepare(gl_tex *e, int w, int h, int levels, int *fresh_out) {
     vk_frame_ready();
-    vk_frame *f = &G.fr[G.fidx];
-    if (e->img_valid && (e->iw != w || e->ih != h || e->levels != levels)) { vkQueueWaitIdle(G.queue); vk_drop_tex_image(e); }
+    if (e->img_valid && (e->iw != w || e->ih != h || e->levels != levels)) {
+        vk_wait_idle();
+        vk_drop_tex_image(e);
+    }
     const int fresh = !e->img_valid;
     if (fresh) {
         if (vk_tex_image(e, w, h, levels) != 0) return -1;
@@ -907,6 +949,39 @@ static int vk_upload_mips(gl_tex *e, const uint32_t *px, int w, int h, int level
         }
         vk_write_sets(e);
     }
+    *fresh_out = fresh;
+    return 0;
+}
+
+static void vk_tex_barrier_in(VkCommandBuffer cb, gl_tex *e, int fresh) {
+    /* The old texels are not wanted (UNDEFINED); wait for the shaders that read them and for an earlier copy. */
+    vk_barrier(cb, e->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+               fresh ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT),
+               fresh ? 0 : VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+}
+
+static void vk_tex_barrier_out(VkCommandBuffer cb, gl_tex *e) {
+    vk_barrier(cb, e->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+               VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+}
+
+static void vk_tex_copy_levels(VkCommandBuffer cb, gl_tex *e, VkBuffer src, const VkDeviceSize *offs,
+                               const int *ws, const int *hs, int levels) {
+    for (int i = 0; i < levels; i++) {
+        VkBufferImageCopy bc = { 0 };
+        bc.bufferOffset = offs[i];
+        bc.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; bc.imageSubresource.layerCount = 1;
+        bc.imageSubresource.mipLevel = (uint32_t)i;
+        bc.imageExtent.width = (uint32_t)ws[i]; bc.imageExtent.height = (uint32_t)hs[i];
+        bc.imageExtent.depth = 1;
+        vkCmdCopyBufferToImage(cb, src, e->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
+    }
+}
+
+static int vk_upload_mips(gl_tex *e, const uint32_t *px, int w, int h, int levels) {
+    int fresh;
+    if (vk_tex_prepare(e, w, h, levels, &fresh) != 0) return -1;
+    vk_frame *f = &G.fr[G.fidx];
     VkDeviceSize bytes = 0;
     for (int i = 0; i < levels; i++) bytes += (VkDeviceSize)(w >> i ? w >> i : 1) * (VkDeviceSize)(h >> i ? h >> i : 1) * 4;
     VkBuffer src;
@@ -914,41 +989,28 @@ static int vk_upload_mips(gl_tex *e, const uint32_t *px, int w, int h, int level
     int oversize = bytes > VK_TSTAGE_BYTES;
     if (oversize) {                                  /* a huge texture: the slow, one-off way */
         vk_up_flush(); vk_up_wait();
-        vkQueueWaitIdle(G.queue);
         if (vk_ensure(&G.tstage, &G.tstage_mem, &G.tstage_map, &G.tstage_size, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0) return -1;
         memcpy(G.tstage_map, px, (size_t)bytes);
         src = G.tstage;
     } else {
-        if (f->toff + bytes > VK_TSTAGE_BYTES) { vk_up_flush(); vk_up_wait(); vkQueueWaitIdle(G.queue); f->toff = 0; }   /* the ring wrapped */
+        if (f->toff + bytes > VK_TSTAGE_BYTES) { vk_up_flush(); vk_up_wait(); f->toff = 0; }   /* the ring wrapped */
         off = f->toff;
         memcpy((char *)f->tmap + off, px, (size_t)bytes);
         f->toff = (off + bytes + 255) & ~(VkDeviceSize)255;
         src = f->tstage;
     }
-    if (!f->up_open) {
-        VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        if (vkBeginCommandBuffer(f->upcb, &bi) != VK_SUCCESS) return -1;
-        f->up_open = 1;
-    }
+    if (vk_up_begin(f) != 0) return -1;
     VkCommandBuffer cb = f->upcb;
-    /* The old texels are not wanted (UNDEFINED); wait for the shaders that read them and for an earlier copy. */
-    vk_barrier(cb, e->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-               fresh ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT),
-               fresh ? 0 : VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vk_tex_barrier_in(cb, e, fresh);
+    VkDeviceSize offs[8]; int ws[8], hs[8];
     VkDeviceSize at = off;
     for (int i = 0; i < levels; i++) {
-        VkBufferImageCopy bc = { 0 };
-        bc.bufferOffset = at;
-        bc.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; bc.imageSubresource.layerCount = 1;
-        bc.imageSubresource.mipLevel = (uint32_t)i;
-        bc.imageExtent.width = (uint32_t)(w >> i ? w >> i : 1); bc.imageExtent.height = (uint32_t)(h >> i ? h >> i : 1);
-        bc.imageExtent.depth = 1;
-        vkCmdCopyBufferToImage(cb, src, e->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
-        at += (VkDeviceSize)bc.imageExtent.width * bc.imageExtent.height * 4;
+        ws[i] = w >> i ? w >> i : 1; hs[i] = h >> i ? h >> i : 1;
+        offs[i] = at;
+        at += (VkDeviceSize)ws[i] * (VkDeviceSize)hs[i] * 4u;
     }
-    vk_barrier(cb, e->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-               VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vk_tex_copy_levels(cb, e, src, offs, ws, hs, levels);
+    vk_tex_barrier_out(cb, e);
     if (oversize) { vk_up_flush(); vk_up_wait(); }   /* its staging buffer is shared: read before the next */
     return 0;
 }
@@ -1011,29 +1073,12 @@ static int tex_gpu_opaque(const texture *lv, int levels) {
 static int vk_upload_mips_gpu(gl_tex *e, const texture *lv, const uint32_t *needs, int levels) {
     if (!G.tex_pipe || levels < 1 || levels > 8) return -1;
     const int w = lv[0].w, h = lv[0].h;
-    vk_frame_ready();
+    int fresh;
+    if (vk_tex_prepare(e, w, h, levels, &fresh) != 0) return -1;
     vk_frame *f = &G.fr[G.fidx];
-    if (e->img_valid && (e->iw != w || e->ih != h || e->levels != levels)) { vkQueueWaitIdle(G.queue); vk_drop_tex_image(e); }
-    const int fresh = !e->img_valid;
-    if (fresh) {
-        if (vk_tex_image(e, w, h, levels) != 0) return -1;
-        e->img_valid = 1; e->iw = w; e->ih = h; e->levels = levels;
-        if (!e->set[0]) {
-            VkDescriptorSetLayout l16[VK_DS_PER_TEX];
-            for (int k = 0; k < VK_DS_PER_TEX; k++) l16[k] = G.dsl;
-            VkDescriptorSetAllocateInfo ai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-            ai.descriptorPool = G.dpool; ai.descriptorSetCount = VK_DS_PER_TEX; ai.pSetLayouts = l16;
-            if (vkAllocateDescriptorSets(G.dev, &ai, e->set) != VK_SUCCESS) {
-                memset(e->set, 0, sizeof e->set);
-                vk_drop_tex_image(e);
-                return -1;
-            }
-            g_st_sets += VK_DS_PER_TEX;
-        }
-        vk_write_sets(e);
-    }
 
-    VkDeviceSize raw_off[8], out_off[8];
+    VkDeviceSize raw_off[8], out_off[8], offs[8];
+    int ws[8], hs[8];
     VkDeviceSize cur = 0;
     for (int i = 0; i < levels; i++) {
         cur = (cur + 15) & ~(VkDeviceSize)15;
@@ -1050,7 +1095,7 @@ static int vk_upload_mips_gpu(gl_tex *e, const texture *lv, const uint32_t *need
     }
     const VkDeviceSize total = (cur + 255) & ~(VkDeviceSize)255;
     if (total > VK_TSTAGE_BYTES) return -1;
-    if (f->toff + total > VK_TSTAGE_BYTES) { vk_up_flush(); vk_up_wait(); vkQueueWaitIdle(G.queue); f->toff = 0; }
+    if (f->toff + total > VK_TSTAGE_BYTES) { vk_up_flush(); vk_up_wait(); f->toff = 0; }
     const VkDeviceSize off = f->toff;
     char *tm = (char *)f->tmap;
     for (int i = 0; i < levels; i++) {
@@ -1059,16 +1104,9 @@ static int vk_upload_mips_gpu(gl_tex *e, const texture *lv, const uint32_t *need
     }
     memcpy(tm + off + clut_off, S.clut, sizeof S.clut);
     f->toff = (off + total + 255) & ~(VkDeviceSize)255;
-    if (!f->up_open) {
-        VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        if (vkBeginCommandBuffer(f->upcb, &bi) != VK_SUCCESS) return -1;
-        f->up_open = 1;
-    }
+    if (vk_up_begin(f) != 0) return -1;
     VkCommandBuffer cb = f->upcb;
-    vk_barrier(cb, e->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-               fresh ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT),
-               fresh ? 0 : VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vk_tex_barrier_in(cb, e, fresh);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, G.tex_pipe);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, G.tex_pl, 0, 1, &f->tex_set, 0, NULL);
     for (int i = 0; i < levels; i++) {
@@ -1088,16 +1126,11 @@ static int vk_upload_mips_gpu(gl_tex *e, const texture *lv, const uint32_t *need
                              1, &mb, 0, NULL, 0, NULL);
     }
     for (int i = 0; i < levels; i++) {
-        VkBufferImageCopy bc = { 0 };
-        bc.bufferOffset = off + out_off[i];
-        bc.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; bc.imageSubresource.layerCount = 1;
-        bc.imageSubresource.mipLevel = (uint32_t)i;
-        bc.imageExtent.width = (uint32_t)lv[i].w; bc.imageExtent.height = (uint32_t)lv[i].h;
-        bc.imageExtent.depth = 1;
-        vkCmdCopyBufferToImage(cb, f->tstage, e->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
+        ws[i] = lv[i].w; hs[i] = lv[i].h;
+        offs[i] = off + out_off[i];
     }
-    vk_barrier(cb, e->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-               VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vk_tex_copy_levels(cb, e, f->tstage, offs, ws, hs, levels);
+    vk_tex_barrier_out(cb, e);
     return 0;
 }
 
@@ -1490,9 +1523,10 @@ static void vk_frame_ready(void) {
     vk_frame *f = &G.fr[G.fidx];
     if (f->ready) return;
     const uint64_t _w = g_gl_timing > 0 ? gl_now() : 0;
-    vkWaitForFences(G.dev, 1, &f->fence, VK_TRUE, UINT64_MAX);
+    vk_wait_fence(f->fence, 0);
     if (_w) g_gl_ns[5] += gl_now() - _w;          /* waiting for the GPU: the frame is GPU-bound */
     if (f->up_open) vk_up_flush();
+    vk_up_wait();                                 /* prior standalone upload (if any) is complete */
     vkResetCommandPool(G.dev, f->pool, 0);
     f->up_open = 0;
     f->dcb_n = 0;
@@ -2182,13 +2216,18 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
  * game's state says: an alpha test that 255 passes and "source alpha, one minus source alpha"
  * blending change nothing, and cost the GPU its early depth rejection and a read of the target.
  * Nearly all of a match frame is drawn with both on (docs/32 §10). */
-GE_STAGE static void gl_settle_opaque(gl_state *st, const gl_vert *v, uint32_t count) {
+GE_STAGE static void gl_settle_opaque(gl_state *st, const gl_vert *v, uint32_t count, int vopaque) {
     if (!(g_glx & GLX_OPAQUE) || st->clear || (!st->blend && !st->atest)) return;
     const int alpha_of_tex = st->tex && st->tex_alpha && st->tex_func != 1;
     if (alpha_of_tex && !g_tex_opaque) return;
-    if (!(st->tex && st->tex_alpha && st->tex_func == 3))        /* "replace" ignores the vertices' alpha */
-        for (uint32_t i = 0; i < count; i++)
-            if ((v[i].col >> 24) != 0xFF) return;
+    if (!(st->tex && st->tex_alpha && st->tex_func == 3)) {       /* "replace" ignores the vertices' alpha */
+        if (v) {
+            for (uint32_t i = 0; i < count; i++)
+                if ((v[i].col >> 24) != 0xFF) return;
+        } else if (!vopaque) {
+            return;
+        }
+    }
     if (st->atest) {
         const int a = 255 & st->atest_mask, r = st->atest_ref & st->atest_mask, f = st->atest_func;
         const int pass = f == 1 || (f == 2 && a == r) || (f == 3 && a != r) || (f == 4 && a < r) ||
@@ -2202,23 +2241,17 @@ GE_STAGE static void gl_settle_opaque(gl_state *st, const gl_vert *v, uint32_t c
     }
 }
 
-/* The same for a GPU vertex-pull draw, whose vertex colours were not decoded on the CPU: `vopaque`
- * says whether every vertex colour of the draw has alpha 255 (checked over the raw range). */
-GE_STAGE static void gl_settle_opaque_raw(gl_state *st, int vopaque) {
-    if (!(g_glx & GLX_OPAQUE) || st->clear || (!st->blend && !st->atest)) return;
-    const int alpha_of_tex = st->tex && st->tex_alpha && st->tex_func != 1;
-    if (alpha_of_tex && !g_tex_opaque) return;
-    if (!(st->tex && st->tex_alpha && st->tex_func == 3) && !vopaque) return;
-    if (st->atest) {
-        const int a = 255 & st->atest_mask, r = st->atest_ref & st->atest_mask, f = st->atest_func;
-        const int pass = f == 1 || (f == 2 && a == r) || (f == 3 && a != r) || (f == 4 && a < r) ||
-                         (f == 5 && a <= r) || (f == 6 && a > r) || (f == 7 && a >= r);
-        if (pass) st->atest = st->atest_func = st->atest_ref = st->atest_mask = 0;
-    }
-    if (st->blend && st->blend_a == 2 && st->blend_b == 3 && st->blend_eq == 0) {
-        st->blend = st->blend_a = st->blend_b = 0;
-        st->fix = 0;
-        st->keep_alpha = 1;
+/* One place where a draw command enters the flush queue: same state as the previous command simply
+ * grows it (CPU-decoded vertices and GPU vertex-pull draws share this). */
+GE_STAGE static void gl_cmd_push(const gl_state *st, uint32_t first, uint32_t count, uint32_t raw_base) {
+    if (g_ncmds && memcmp(st, &g_cmds[g_ncmds - 1].st, sizeof *st) == 0) {
+        g_cmds[g_ncmds - 1].count += count;
+    } else {
+        g_cmds[g_ncmds].st = *st;
+        g_cmds[g_ncmds].first = first;
+        g_cmds[g_ncmds].count = count;
+        g_cmds[g_ncmds].raw_base = raw_base;
+        g_ncmds++;
     }
 }
 
@@ -2267,7 +2300,7 @@ static void gl_flush(void) {
         if (bytes > f->vsize) {
             VkDeviceSize need = 1;
             while (need < bytes * 2) need <<= 1;
-            vkQueueWaitIdle(G.queue);
+            if (f->voff > 0) vk_wait_idle();      /* an earlier flush of this frame still reads the old buffer */
             vk_free_buffer(&f->vbuf, &f->vmem);
             if (vk_make_buffer(need, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &f->vbuf, &f->vmem, &f->vmap) != 0) return;
@@ -2276,7 +2309,7 @@ static void gl_flush(void) {
             g_vgrow++;
             fprintf(stderr, "ge_vk: vertex buffer %llu MB (%d grows)\n", (unsigned long long)(need >> 20), g_vgrow);
         } else {
-            vkQueueWaitIdle(G.queue);
+            vk_wait_idle();                       /* mid-frame wrap: earlier flush of this frame is in flight */
             g_vwrap++;
         }
         f->voff = 0;
@@ -2292,7 +2325,7 @@ static void gl_flush(void) {
     /* The skinned blocks of this flush go into the frame's region; the draw binds its own. */
     const VkDeviceSize xbytes = (VkDeviceSize)g_xf_nblocks * VK_XF_BLOCK;
     if (g_xf_used + xbytes > VK_XF_RING) {       /* the ring is full: wait for the GPU, start over */
-        vkQueueWaitIdle(G.queue);
+        vk_wait_idle();
         g_xf_used = VK_XF_BLOCK;
         g_xf_wraps++;
         if (G.xfmap) memset(G.xfmap, 0, VK_XF_BLOCK);
@@ -2334,9 +2367,15 @@ static void gl_flush(void) {
     for (uint32_t i = 0; i < g_ncmds; i++) { rs.idx = (int)i; gl_run(cb, &rs, &g_cmds[i]); }
     vk_end_pass(cb, &rs);
     vkEndCommandBuffer(cb);
-    vk_up_flush();                   /* the textures this frame needed, one submit, before the draws */
+    /* The frame's texture uploads go in the same queue submit, before the draw command buffer:
+     * one submit and no separate upload fence wait on the normal path. */
+    const int had_up = vk_up_end(f);
+    VkCommandBuffer cbs[2];
+    uint32_t ncb = 0;
+    if (had_up) cbs[ncb++] = f->upcb;
+    cbs[ncb++] = cb;
     VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
-    si.commandBufferCount = 1; si.pCommandBuffers = &cb;
+    si.commandBufferCount = ncb; si.pCommandBuffers = cbs;
     {   /* una linea por envio, para ver en el log que pasaba justo antes de un cierre */
         static int trace = -1;
         static unsigned n_trace;
@@ -2351,6 +2390,8 @@ static void gl_flush(void) {
     {
         const VkResult sr = vkQueueSubmit(G.queue, 1, &si, VK_NULL_HANDLE);
         if (sr != VK_SUCCESS) fprintf(stderr, "ge_vk: vkQueueSubmit devolvio %d\n", (int)sr);
+        g_frame_submits++;
+        if (had_up) g_frame_submits_up++;
     }
     GL_T(4);                         /* record + submit */
     g_gl_flushes++;
@@ -2554,7 +2595,7 @@ GE_STAGE static int gl_draw_pull(const draw_ctx *c, uint32_t type, uint32_t coun
     const int vopaque = pull_range_opaque(f, sh->ambient, vp, ostride, (uint32_t)raw_range);
 
     st.pull = 1; st.gx = mode; st.bone = bi;
-    gl_settle_opaque_raw(&st, vopaque);
+    gl_settle_opaque(&st, NULL, 0, vopaque);
     const int merge = g_ncmds && memcmp(&st, &g_cmds[g_ncmds - 1].st, sizeof st) == 0;
     const uint32_t cmd_base = merge ? g_cmds[g_ncmds - 1].raw_base : raw_start;
     const uint32_t idx_start = g_nidx;
@@ -2567,15 +2608,7 @@ GE_STAGE static int gl_draw_pull(const draw_ctx *c, uint32_t type, uint32_t coun
         g_idx[idx_start + i] = rel - cmd_base;
     }
     g_nidx += ncorners;
-    if (merge) {
-        g_cmds[g_ncmds - 1].count += ncorners;
-    } else {
-        g_cmds[g_ncmds].st = st;
-        g_cmds[g_ncmds].first = idx_start;
-        g_cmds[g_ncmds].count = ncorners;
-        g_cmds[g_ncmds].raw_base = cmd_base;
-        g_ncmds++;
-    }
+    gl_cmd_push(&st, idx_start, ncorners, cmd_base);
     G.pull_prims++; G.pull_idx += ncorners; G.pull_raw += raw_bytes;
     G.prims++;
     return 1;
@@ -2620,17 +2653,8 @@ GE_STAGE static void gl_draw(const draw_ctx *c, uint32_t type, uint32_t n) {
     }
 #undef PUT
     if (count) {
-        gl_settle_opaque(&st, out, count);
-        /* Same state as the previous command: it simply grows. */
-        if (g_ncmds && memcmp(&st, &g_cmds[g_ncmds - 1].st, sizeof st) == 0) {
-            g_cmds[g_ncmds - 1].count += count;
-        } else {
-            g_cmds[g_ncmds].st = st;
-            g_cmds[g_ncmds].first = g_nverts;
-            g_cmds[g_ncmds].count = count;
-            g_cmds[g_ncmds].raw_base = 0;
-            g_ncmds++;
-        }
+        gl_settle_opaque(&st, out, count, 0);
+        gl_cmd_push(&st, g_nverts, count, 0);
         g_nverts += count;
     }
     G.prims++;
@@ -3084,5 +3108,13 @@ static void gl_report(FILE *f) {
                     (unsigned long long)G.pull_prims, (unsigned long long)G.pull_idx, (unsigned long long)G.pull_raw);
         if (G.tex_gpu_uploads)
             fprintf(f, "ge gpu tex: %llu uploads decoded on GPU\n", (unsigned long long)G.tex_gpu_uploads);
+        if (g_frame_submits || g_up_standalone)
+            fprintf(f, "ge gpu waits: fence_frame %.1f ms (%llu), fence_up %.1f ms (%llu), idle %.1f ms (%llu), "
+                    "submits %llu (%llu con subidas, %llu de subida solas)\n",
+                    (double)g_wait_frame_ns / 1e6, (unsigned long long)g_wait_frame_n,
+                    (double)g_wait_up_ns / 1e6, (unsigned long long)g_wait_up_n,
+                    (double)g_wait_idle_ns / 1e6, (unsigned long long)g_wait_idle_n,
+                    (unsigned long long)g_frame_submits, (unsigned long long)g_frame_submits_up,
+                    (unsigned long long)g_up_standalone);
     }
 }
