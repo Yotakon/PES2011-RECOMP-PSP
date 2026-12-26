@@ -47,10 +47,13 @@ Medido en el `0TEXT.cpk` base (`assets/source/cpk/0TEXT.cpk`):
 - Orden de los flujos: `nflags` banderas, `nemblems` escudos y `ntemplates` (12)
   plantillas. Total 566: 142+209+12 = 363; 570: 142+207+12 = 361.
 - `569`/`573` (solo plantillas) no traen las 3 paletas: contienen 12 flujos de valores
-  1/2 (máscaras de estilo); el extractor los omite.
+  1/2 que son las **máscaras de estilo de bandera** (cuadros, franjas, cruz, aspa,
+  rombo, ajedrezado, etc.); el extractor las exporta como PNG en gris 0/255 en
+  `32_masks/` y `64_masks/`.
 - Herramienta: `tools/escudos_0text.py info 0TEXT.cpk` y
   `tools/escudos_0text.py extract 0TEXT.cpk DIR [--id 566 --id 570 | --todos]`.
   Exportado a `assets/textures/escudos/{32,64}_{flags,emblems,templates}/NNN.png`
-  (566: 363 PNG; 570: 361 PNG; 724 en total con `--id 566 --id 570`).
+  (566: 363 PNG; 570: 361 PNG; 724 con 566+570; 748 con `--todos` incluidas las 24
+  máscaras).
 - Comprobado a ojo: 32 banderas/escudos y 64 banderas/escudos salen nítidos; los
   escudos usan la paleta 1.

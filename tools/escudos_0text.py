@@ -11,8 +11,9 @@ Formato medido: cabecera; +0x24 = lado (32/64); +0x30 = n banderas; +0x38 = n es
 +0x40 = n plantillas (12). Los datos son flujos zlib consecutivos que descomprimen a
 lado*lado bytes de indices de 8 bits; al final de la entrada hay 3 paletas RGBA de
 256 colores (1024 B cada una): paleta 0 banderas, paleta 1 escudos, paleta 2 plantillas
-(patrones de estilo de bandera en gris). Los indices van en orden lineal (el primer
-byte es el pixel (0,0)).
+(patrones de estilo de bandera en gris). 569/573 son 12 mascaras binarias de estilo
+(1/2) sin paleta y se exportan como PNG en gris (0/255). Los indices van en orden
+lineal (el primer byte es el pixel (0,0)).
 
 Uso:
   escudos_0text.py info 0TEXT.cpk
@@ -94,6 +95,11 @@ def save_png(path, rgba, side):
     Image.frombytes("RGBA", (side, side), rgba).save(path)
 
 
+def save_png_l(d, name, gray, side):
+    from PIL import Image
+    Image.frombytes("L", (side, side), gray).save(os.path.join(d, name))
+
+
 def info(cpk_path):
     for rid in IDS:
         b = load_entry(cpk_path, rid)
@@ -116,8 +122,17 @@ def extract_one(b, rid, outdir):
     except ValueError:
         if h["nflags"] or h["nemblems"]:
             raise
-        # 569/573: solo plantillas sin paleta propia (mascaras de 1/2); se omiten.
-        return h, 0
+        # 569/573: 12 mascaras de estilo de bandera sin paleta (indices 1/2).
+        streams = find_streams(b, side * side)
+        if len(streams) != h["ntemplates"]:
+            raise ValueError("%d: %d flujos de mascara, se esperaban %d" % (
+                rid, len(streams), h["ntemplates"]))
+        d = os.path.join(outdir, "%d_masks" % side)
+        os.makedirs(d, exist_ok=True)
+        for i, (_p, idx) in enumerate(streams):
+            px = bytes(0 if v == 1 else 255 for v in idx)
+            save_png_l(d, "%03d.png" % i, px, side)
+        return h, len(streams)
     streams = find_streams(b, side * side)
     want = h["nflags"] + h["nemblems"] + h["ntemplates"]
     if len(streams) != want:
