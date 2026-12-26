@@ -25,6 +25,6 @@ Mejorar, depurar y avanzar la recompilación estática de Pro Evolution Soccer 2
 2. **Una línea por apartado** (Menú, Audio, Gráficos, Controles, Datos, Actualizaciones, Juego, Diagnóstico). Varios cambios sobre lo mismo se funden en una sola frase.
    - **Nombra la mecánica o el sistema ajustado, no el caso concreto.** Varios arreglos a la cara de un jugador de PES 21 → "Ajuste en la carga de modelos de PES 21", no "Se ajustó la cara de Ronaldinho".
    - Toda versión publicada lleva su nota de cambios.
-3. **Notas automáticas por versión:** `apk.yml` publica como notas de la release los mensajes de los commits incluidos desde la etiqueta de la versión anterior (solo los cambios de esa versión); `NOTAS.md` solo es respaldo si no hay etiqueta anterior. Los commits deben resumir el cambio en su asunto.
+3. **Antes de compilar**, reescribe `NOTAS.md` (no acumules versiones anteriores): `apk.yml` lo publica como notas de la release.
 4. **Un commit por entrega:** une los commits locales sin subir en uno, con el mismo criterio.
 5. No presentes como comprobado lo que no se haya probado.

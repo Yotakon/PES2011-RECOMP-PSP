@@ -312,7 +312,31 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   `[dibujo]` baja a 4,8+10,8 ms frente a 6,1+14,0 ms. Falta probar en el Adreno 610 y confirmar los
   fps del dispositivo con el APK nuevo.
 
+## Tercer log del dispositivo (v0.41 Alfa, Adreno 610, 3x original)
+
+- **Entorno**: `Adreno (TM) 610`, Vulkan 1.1 (driver 1.1), resolución 3x (1440x816) en formato
+  original (cuadro 480), hilos de juego y GE fijados a los núcleos grandes 4–7 de 8; 100 s de log.
+- **Audios/voces**: MSOUND 8 inicios, 8 fines (`resto=0`, `dec=muestras`), 2 recargas intermedias
+  y 8 liberaciones, sin frases cortadas; 36 underruns (ch8 17, ch4 10, ch5 8, ch6 1), 3–4 por
+  bloque de 15 s; el limitador llega a 108 % pero `over full scale 0`.
+- **Rendimiento por bloques de 15 s** (`juego`, `GE`, `espera al GE`, presentación):
+  47,7 fps (4,6 / 2,8 / 3,0 ms, 3,5 ms); 48,8 (8,4 / 2,5 / 1,3, 2,3); 29,3 (10,3 / 16,1 / 14,2,
+  11,7); 47,8 (9,8 / 11,6 / 5,0, 4,6); **57,1** (11,7 / 9,2 / 0,2, 3,0); **41,2** (15,2 / 12,1 /
+  1,9, 3,7). El mejor bloque de partido llega a 57,1 fps y el siguiente cae a 41,2: sigue sin
+  sostener 60; el coste es CPU de juego+GE, no esperas de GPU.
+- **GE/Vulkan al final**: 6.607.777 primitivas en 704.695 draws, 6.293.330 por vertex pull,
+  108.860.145 índices (todos UINT16, 0 UINT32), 526 texturas decodificadas en GPU, 28 pipelines;
+  buffers de vértices 36 MB (creció a 16 MB por slot una vez), texturas 39 MB, bloques 1 MB.
+  Esperas acumuladas en 4.107 presentaciones: `fence_frame` 76,2 ms, `fence_up` 21,7 ms (2),
+  `idle` 56,7 ms (47), 4.050 submits (106 con subidas, 2 de subida solas) → ~0,02 ms/cuadro:
+  Vulkan ya no es el cuello. Las 2 subidas sueltas confirman que el enlace de subidas+draws es el
+  camino normal.
+
 ## Pendiente
+- Último dispositivo (v0.41 Alfa, Adreno 610, 3x original): 57,1 fps máximo en partido y 41,2 en el
+  bloque final con juego 15,2 ms + GE 12,1 ms; esperas Vulkan ~0,02 ms/cuadro; 36 underruns de
+  audio; MSOUND 8/8 completas. Falta reducir el coste CPU de juego y GE y los underruns; el log
+  antiguo (v0.39) queda en las secciones anteriores.
 - Reproducido en dispositivo (v0.39, Adreno 610 a 3x): 27–51 fps en partido y 34 underruns de
   audio (350 ms). El coste por cuadro (GE 10–16 ms, juego 9–13 ms) impide sostener 60 fps; falta
   reducirlo. Las frases MSOUND ya están medidas en host, PPSSPPHeadless y dispositivo (completas,
