@@ -55,17 +55,17 @@ public final class LauncherActivity extends Activity {
         { 36, 252 }, { 436, 252 }, { 36, 402 }, { 436, 402 },
         { 36, 552 }, { 436, 552 }, { 36, 702 }, { 436, 702 },
     };
-    private static final int START = 0, SETTINGS = 1, CONTROLS = 2, GRAPHICS = 3, DATA = 5, INFO = 6, EXIT = 7, UPDATER = 8;            /* 8: botón de actualización, abajo a la derecha */
+    private static final int START = 0, SETTINGS = 1, CONTROLS = 2, GRAPHICS = 3, ONLINE = 4, DATA = 5, INFO = 6, EXIT = 7, UPDATER = 8;            /* 8: botón de actualización, abajo a la derecha */
     private static final String[] NAME_ES = { "Iniciar juego", "Audio", "Controles", "Gráficos",
                                               "Online", "Datos", "Información", "Salir" };
     private static final String[] NAME_EN = { "Start game", "Audio", "Controls", "Graphics",
                                               "Online", "Data", "Information", "Exit" };
 
     private static final String[] DESC_ES = { "Juega PES 2011", "Volumen, estéreo o mono", "Mando y botones táctiles",
-            "Resolución y formato", "Multijugador solo entre usuarios de este Recomp (próximamente)", "ISO y partidas",
+            "Resolución y formato", "Multijugador LAN solo entre usuarios de este Recomp (Ad hoc y Leyendas)", "ISO y partidas",
             "Versión y créditos", "Cerrar la app" };
     private static final String[] DESC_EN = { "Play PES 2011", "Volume, stereo or mono", "Gamepad and touch buttons",
-            "Resolution and aspect ratio", "Multiplayer only between this Recomp's users (coming soon)", "ISO and saves",
+            "Resolution and aspect ratio", "LAN multiplayer only between this Recomp's users (Ad hoc and Legends)", "ISO and saves",
             "Version and credits", "Close the app" };
 
     private final UiSound sound = new UiSound();   /* mover, aceptar y atrás, los del juego */
@@ -78,7 +78,7 @@ public final class LauncherActivity extends Activity {
             "https://api.github.com/repos/Yotakon/PES2011-RECOMP-PSP/releases?per_page=30";
     private static final float[] UPDATE = { -356, 852, -26, 916 };
     private boolean checking;
-    private enum Screen { MENU, UPDATE, SOUND, INFO, GRAPHICS, CONTROLS, DATA, FILES, MAPPING }
+    private enum Screen { MENU, UPDATE, SOUND, INFO, GRAPHICS, CONTROLS, ONLINE, DATA, FILES, MAPPING }
     private Screen screen = Screen.MENU;
     private int armed = -1;                       /* casilla ya tocada: el segundo toque entra */
     private float dw = W;                         /* ancho lógico de la pantalla */
@@ -536,6 +536,25 @@ public final class LauncherActivity extends Activity {
                         "As the original game, with black bars on spare screen."), 566, 24, dim, false);
             line(c, p, t("Cámara PS2 y gráficos en hilo aparte: siempre activos.",
                          "PS2 camera and separate graphics thread: always on."), 626, 24, dim, false);
+        } else if (screen == Screen.ONLINE) {
+            title(c, p, "ONLINE (LAN)", t("Solo entre usuarios de este Recomp, en la misma red local.", "Only between users of this Recomp, on the same local network."));
+            line(c, p, t("Cómo jugar", "How to play"), 238, 30, GREEN, true);
+            line(c, p, t("En el juego: Partido \u2192 Ad hoc. Leyendas usa el mismo Ad hoc (requiere jugador Ser una Leyenda).",
+                         "In the game: Match \u2192 Ad hoc. Legends uses the same Ad hoc (needs a Become a Legend player)."), 286, 26, white, false);
+            line(c, p, t("Uno crea la sala (Crear sala) y el otro la busca (Buscar salón de juego).",
+                         "One creates the room (Create room) and the other searches (Search for room)."), 326, 26, white, false);
+            line(c, p, t("Sin internet ni servidores externos: mismo protocolo P11N1 y misma versión de la app.",
+                         "No internet or external servers: same P11N1 protocol and same app version."), 366, 26, white, false);
+            line(c, p, t("Amistoso, torneos, equipos originales y Leyendas; competiciones según el modo.",
+                         "Friendly, tournaments, original teams and Legends; competitions depending on the mode."), 406, 26, white, false);
+            line(c, p, t("En Android: pueden jugar 2 o más instancias en la misma WiFi; con partidas guardadas y mando.",
+                         "On Android: 2 or more instances can play on the same Wi-Fi; with saved data and a gamepad."), 446, 26, white, false);
+            line(c, p, t("Nota: el primer partido puede tardar unos segundos en sincronizar (cuenta atrás).",
+                         "Note: the first match may take a few seconds to synchronise (countdown)."), 486, 24, dim, false);
+            add(rect(286, 776, 300, 74), t("INICIAR JUEGO", "START GAME"), false, false, () -> {
+                if (ready()) startActivity(new Intent(this, android.app.NativeActivity.class));
+                else open(Screen.DATA);
+            });
         } else if (screen == Screen.CONTROLS) {
             title(c, p, t("CONTROLES", "CONTROLS"), later);
             line(c, p, t("Botones táctiles en pantalla", "On-screen touch buttons"), 258, 30, GREEN, true);
@@ -862,6 +881,8 @@ public final class LauncherActivity extends Activity {
             open(Screen.GRAPHICS);
         } else if (item == CONTROLS) {
             open(Screen.CONTROLS);
+        } else if (item == ONLINE) {
+            open(Screen.ONLINE);
         } else if (item == DATA) {
             isoNote = "";
             open(Screen.DATA);

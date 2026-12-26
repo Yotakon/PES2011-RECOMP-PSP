@@ -14,6 +14,7 @@
 #include "mode60.h"
 #include "highlod.h"
 #include "ps2pad.h"
+#include "net.h"
 
 /* Pruebas sin ventana. PES2011_PAD="vblank:botones,..." pulsa durante 8 vblanks cada entrada;
    PES2011_SHOTS=N guarda run/shot-<vblank>.ppm cada N vblanks.
@@ -63,8 +64,46 @@ static void on_flip(void) {
     }
 #endif
 }
+static unsigned long long g_ctl_until;
+static int g_ctl_on = -1;
+/* PES11_CTL=1 (o ruta): control en vivo por archivo para pruebas de escritorio. Se deja una
+ * orden por línea en la ruta (p. ej. run/ctl) y el host la consume:
+ *   press 0x4000        pulsa esos botones durante 8 vblancos
+ *   shot  nombre.png    captura el cuadro actual en run/nombre.png (PPM; extensión libre)
+ *   quit                termina el host
+ * El archivo se borra al consumirlo; escribir antes en .tmp y renombrar evita leer a medias. */
+static void ctl_poll(unsigned long long v) {
+    if (g_ctl_on < 0) { const char *e = getenv("PES11_CTL"); g_ctl_on = e && *e && *e != '0' ? 1 : 0; }
+    if (!g_ctl_on) return;
+    const char *p = getenv("PES11_CTL");
+    char path[256];
+    if (p && *p && *p != '1') snprintf(path, sizeof path, "%s", p);
+    else snprintf(path, sizeof path, "run/ctl");
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[256];
+    if (!fgets(line, sizeof line, f)) { fclose(f); return; }
+    fclose(f);
+    remove(path);
+    char *nl = strchr(line, '\n'); if (nl) *nl = 0;
+    if (!strncmp(line, "press ", 6)) {
+        psp_ctrl_set((uint32_t)strtoul(line + 6, NULL, 0), 128, 128);
+        g_ctl_until = v + 8;
+        fprintf(stderr, "[ctl] press %s\n", line + 6);
+    } else if (!strncmp(line, "shot ", 5)) {
+        char out[300];
+        snprintf(out, sizeof out, "run/%s.ppm", line + 5);
+        pes11_ge_capture(out, psp_display_framebuffer(), psp_display_stride(), psp_display_format());
+        fprintf(stderr, "[ctl] shot %s\n", out);
+    } else if (!strncmp(line, "quit", 4)) {
+        fprintf(stderr, "[ctl] quit\n");
+        fflush(stderr);
+        _exit(0);
+    }
+}
 static void on_vblank(void) {
     pes11_ge_pump();
+    pes11_net_tick();
     static const char *pad; static int every = -1; static unsigned long long next, until, held;
     if (every < 0) {
         pad = getenv("PES2011_PAD");
@@ -72,6 +111,8 @@ static void on_vblank(void) {
         every = e ? atoi(e) : 0;
     }
     const unsigned long long v = psp_display_vblanks();
+    ctl_poll(v);
+    if (g_ctl_until && v >= g_ctl_until) { psp_ctrl_set(0, 128, 128); g_ctl_until = 0; }
     if (pad && *pad && !next) {
         char *q;
         next = strtoull(pad, &q, 0);

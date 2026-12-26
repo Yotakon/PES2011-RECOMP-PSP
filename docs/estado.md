@@ -728,3 +728,24 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - **Ghidra local tras CI (2026-12-26):** decompilados 0x395EA0/0x1F9850/0x1B19F0/0x1B1AE0: gestores de ranuras de textura/GS, no montaje de malla; siguiente busqueda en game.ovl por xrefs a 0x5613F0/0x5CCB74. Detalle en docs/ps2-jugadores.md.
 
 - **EBOOT local (2026-12-26):** `0x1F9FA0` = escena/partido (camara 0x1A5400/0x1A56E0 + callbacks game.ovl 0xA09430/0xA1D990/0xBA82A0/0xBD5F40/0xBF2500); `0x1F9C50` usa las ranuras de textura 0x1F9850. Candidatos a montaje en game.ovl. Detalle en docs/ps2-jugadores.md.
+
+## 2026-12-26: online LAN propio (Ad hoc) verificado en partido
+
+- **HLE de red propio** (`runtime/common/net.c|h`, protocolo UDP `P11N1`, sin servidor externo):
+  `sceNet`, `sceWlanDrv`, `sceNetAdhocctl`, PDP, `sceNetAdhocMatching` y stubs de Inet/Apctl/PTP;
+  descubrimiento por difusión/difusión dirigida y `PES11_NET_PEERS`, grupos `LOBBY`→`GAME%03X`,
+  matching con `optlen` 1172 exacto y `GetMembers` con la propia consola primero y lista enlazada.
+  `pes11_net_tick()` en cada vblank entrega los callbacks de red sin depender de otra API.
+- **Flujo completo entre dos instancias** (host de escritorio, Vulkan/lavapipe, `PES11_NET_PORT`
+  27620/27621): Partido → Ad hoc → Crear sala/Buscar salón → organizador → sala 2/4 → Siguiente
+  partido → Configuración personal → equipo/uniforme → Config. generales → `GAME9C7` + PDP 3658 →
+  partido en juego sincronizado (Austria 0-0 North London, reloj y posiciones coincidentes).
+  Detalle y secuencia de paquetes en `docs/online.md`.
+- **Leyendas**: menú y submenús verificados; sus modos exigen un jugador del modo Ser una Leyenda
+  asociado en la tarjeta, así que el partido de Leyendas queda pendiente con un guardado BAL. Los
+  pasos `MOD_ADHOC_STEP_LEGENDS_*` del EBOOT comparten el mismo modo Ad hoc `LOBBY`/`GAME...`/PDP.
+- **Lanzador**: la casilla Online abre un panel con instrucciones LAN y botón Iniciar juego;
+  `LauncherActivity.java` compilado con `javac` contra android-34. `PES11_CTL` añade control en
+  vivo al host de escritorio para pruebas (pulsaciones y capturas).
+- **Pendiente**: probar con la APK firmada en dos dispositivos de la misma WiFi; `sceNetAdhocPtp*`
+  / `sceNetInet*` no se usaron en este flujo.

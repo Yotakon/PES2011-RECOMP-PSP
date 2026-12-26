@@ -31,6 +31,7 @@
 #include "highlod.h"
 #include "ps2pad.h"
 #include "mpeg.h"
+#include "net.h"
 #include "no_iso.h"
 #include "osk.h"
 #include "savemenu.h"
@@ -755,6 +756,7 @@ static void on_flip(void) {
  * vblank, con varios hilos esperando, deja al juego sin tiempo en una GPU lenta. */
 static void on_vblank(void) {
     atomic_store(&g_game_cpu, current_cpu());
+    pes11_net_tick();
     pes11_ge_pump();
     audio_watch();
     wait_window();

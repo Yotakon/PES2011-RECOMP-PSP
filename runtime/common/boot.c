@@ -14,6 +14,7 @@
 #include "ge.h"
 #include "mpeg.h"
 #include "osk.h"
+#include "net.h"
 
 #define ENTRY 0x08A37EF8u   /* allegrexrecomp info */
 #define GP    0x08B099E0u
@@ -47,6 +48,7 @@ int pes2011_boot(const unsigned char *elf, size_t size, const char *root) {
     pes11_atrac_init();               /* música ATRAC3plus */
     pes11_mpeg_init();
     pes11_osk_init();                 /* sustituye al teclado automático del toolkit */
+    pes11_net_init();                 /* red ad hoc propia en LAN (P11N1) */
     pes11_overlays_init();
     pes11_ge_init();
     psp_io_set_root(root);

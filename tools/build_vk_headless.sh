@@ -136,7 +136,7 @@ fi
 
 # 3. Runtime (siempre se compila; son ficheros pequeños) y enlace.
 RTOBJ="$OBJ"
-for f in ge boot mpeg h264 osk at3 audio atrac camera mode60 ps2pad highlod; do
+for f in ge boot mpeg h264 osk at3 audio atrac camera mode60 ps2pad highlod net; do
     o="$RTOBJ/rt_$f.o"
     if [ ! -f "$o" ] || [ "$ROOT/runtime/common/$f.c" -nt "$o" ] || [ "$ROOT/runtime/common/$f.h" -nt "$o" ] 2>/dev/null; then
         run "$CC" -c -O2 $INC "$ROOT/runtime/common/$f.c" -o "$o"

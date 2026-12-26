@@ -1,6 +1,3 @@
-- Rendimiento: se lee `PES11_GBOX` una sola vez fuera del bucle por vértice y la APK queda no depurable con `profileable` explícito.
-- Audio: AAudio usa la ruta mmap cuando el dispositivo la ofrece (`PES11_AUDIO_MMAP=0` la desactiva) y ráfagas configurables con `PES11_AUDIO_BURSTS` (2 por defecto), registrando capacidad y xruns al abrir la salida.
-- Diagnóstico: `env.txt` en la carpeta interna aplica variables `PES11_*` al arrancar; `PES11_VFPU_LOG=1` imprime cada 60 cuadros las operaciones VFPU por tipo; `[slow]` e informe del GE incluyen el desglose de esperas Vulkan del hilo GE (flush, pic, fence, acquire, present, submit).
-- Actualizaciones: se retira la mecánica de escalado de desplazamientos de predicción ajena a PES 2011; la recompilación emite los desplazamientos originales del juego.
-- Controles: mapa de entrada de PS2 2011 para L2 de estrategia/nivel, R1 para correr y avanzar el balón (sin convertirlo en R2), 8 puertos con estado y presiones independientes 0..255, stick derecho sin mezclar ejes, botones digitales y solo R2/L2 analógicos de forma nativa; la cruceta y los gatillos por eje ya no dependen de `mando.txt`.
-- Interfaz: la ventana de mapeo del mando se amplía para mostrar todos los botones sin recorte y la categoría MODS pasa a Online.
+- Online: multijugador LAN solo entre instancias de este Recomp (protocolo propio P11N1 sobre UDP, sin servidor externo) en Partido → Ad hoc (y el mismo transporte en los modos de Leyendas, pendiente de probar con guardado BAL); incluye crear/buscar sala, lista de participantes, configuración personal, equipo/uniforme, configuración general y partido 2P sincronizado.
+- Interfaz: la casilla Online abre un panel con instrucciones LAN y botón Iniciar juego; descripción de la casilla actualizada en ES/EN.
+- Diagnóstico: `PES11_NET_LOG=1` registra la actividad de red; `PES11_NET_PORT` y `PES11_NET_PEERS` permiten pruebas locales y el host de escritorio admite control en vivo con `PES11_CTL`.
