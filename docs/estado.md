@@ -416,6 +416,24 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   indexadas. Falta probar en el Adreno 610 y medir con el APK; el pull de sprites `type 6` sigue
   en la ruta CPU.
 
+## Avance 2026-12-26: fuera la espera activa automática del planificador (temperatura)
+
+- **Revisión de PES 6**: en `PES6-RECOMP-PSP`, `runtime/android/main.c` dejó la espera activa
+  (`psp_threadman_set_idle_spin`) solo para `PES6_SPIN=1`; el comentario del propio código dice que
+  «la espera activa entre cuadros calienta más el teléfono de lo que ayuda». Antes entraba sola en
+  partidos a 60 Hz o por respaldo; `docs/32-optimizacion.md` §13 lo cuantifica: el busy-wait dejaba
+  un núcleo a plena frecuencia todo el partido (46 °C con CPU al 22 %, mismo calor con OpenGL,
+  Vulkan o sin High LOD), y `docs/43-vulkan.md` ya había quitado la espera al vsync con present
+  `MAILBOX` (en PES 2011 el present por defecto también es `MAILBOX`/`IMMEDIATE`, `PES11_VK_PRESENT=fifo`
+  vuelve a FIFO). Quedaba en PES 2011 la activación automática de la espera activa.
+- **Cambio en PES 2011** (`runtime/android/main.c`, `hint_frame`): se elimina `g_spin_auto` y su
+  disparo tras tres ventanas de 5 s por debajo de 57 fps; `spin = in_match() && spin_env == 1`, de
+  modo que la espera activa solo se enciende con `PES11_SPIN=1` (y se apaga en el resto, incluido
+  por defecto). ADPF (`APerformanceHint`) sigue informando el trabajo por cuadro y el modo `MAILBOX`
+  no cambia; `docs/estado.md` no tenía aún medición de temperatura del dispositivo tras este cambio.
+- Falta comprobar en el Adreno 610/650 con el APK: temperatura y `[fps]` sin `PES11_SPIN` frente a
+  `PES11_SPIN=1`, y confirmar que no reaparecen underruns de audio al desaparecer el núcleo ocupado.
+
 ## Tercer log del dispositivo (v0.41 Alfa, Adreno 610, 3x original)
 
 - **Entorno**: `Adreno (TM) 610`, Vulkan 1.1 (driver 1.1), resolución 3x (1440x816) en formato

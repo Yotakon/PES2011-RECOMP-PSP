@@ -276,8 +276,9 @@ static int in_match(void) {
 
 /* ADPF (Android 13+): informar al sistema del trabajo por cuadro contra su objetivo de 60 Hz.
  * Sin esto, Android sube/baja frecuencias según los toques y un partido sin tocar cae de fps.
- * Se busca con dlsym porque la APK es para Android 11+. Respaldo opcional de espera activa
- * (PES11_SPIN=1 la fuerza, =0 la prohíbe; si no, tras tres ventanas de 5 s bajo 57 fps). */
+ * Se busca con dlsym porque la APK es para Android 11+. La espera activa del planificador solo
+ * se activa a petición explícita (PES11_SPIN=1): como en PES 6, la automática calentaba el
+ * dispositivo (un núcleo a plena frecuencia todo el partido) sin mejorar los fps. */
 typedef struct APerformanceHintManager APerformanceHintManager;
 typedef struct APerformanceHintSession APerformanceHintSession;
 static struct {
@@ -288,7 +289,7 @@ static struct {
     int tried;
 } g_hint;
 static _Atomic int32_t g_ge_tid;
-static int g_spin, g_spin_auto;
+static int g_spin;
 
 static void note_ge_tid(void) { atomic_store(&g_ge_tid, (int32_t)syscall(SYS_gettid)); }
 
@@ -325,25 +326,9 @@ static void hint_frame(void) {
     int64_t took = at ? (int64_t)(now - at) : 0;
     at = now;
     if (took > 4 * want) took = 0;              /* carga o pausa, no el trabajo de un cuadro */
-    static uint64_t win0;
-    static unsigned win_frames, late;
-    if (!win0) win0 = now;
-    win_frames++;
-    if (now - win0 >= 5000000000ull) {           /* ventana de 5 s */
-        const double fps = (double)win_frames * 1e9 / (double)(now - win0);
-        if (!in_match()) { g_spin_auto = 0; late = 0; }
-        else if (fps < 57.0) {
-            if (!g_spin_auto && ++late >= 3) {
-                g_spin_auto = 1;
-                fprintf(stderr, "[hint] the match stayed at %.1f fps: cores kept busy until it ends\n", fps);
-            }
-        } else late = 0;
-        win0 = now;
-        win_frames = 0;
-    }
     static int spin_env = -2;
     if (spin_env == -2) { const char *e = getenv("PES11_SPIN"); spin_env = e && *e ? atoi(e) : -1; }
-    const int spin = in_match() && (spin_env == 1 || (spin_env != 0 && g_spin_auto));
+    const int spin = in_match() && spin_env == 1;
     if (spin != g_spin) {
         g_spin = spin;
         psp_threadman_set_idle_spin(spin);
