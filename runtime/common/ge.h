@@ -50,6 +50,10 @@ int pes11_ge_read_rgba(uint32_t *out, uint32_t addr, uint32_t stride, int format
  * width (both even, 480..1024). */
 int  pes11_ge_gl_enable(int scale);
 const char *pes11_ge_gpu_name(void);
+/* Caché de pipelines por hash de shaders+versión; se lee en el hilo principal al arrancar. */
+void pes11_vk_set_cache(const char *path);
+void pes11_vk_load_stats(uint64_t out[4]);   /* texturas subidas/ms, pipelines creados/ms */
+void pes11_vk_vb_stats(unsigned *wraps, unsigned *grows);
 void pes11_ge_gl_configure(int scale, int smooth_textures, int smooth_present);
 void pes11_ge_gl_set_wide_max(int max);
 void pes11_ge_gl_set_wide(int w);

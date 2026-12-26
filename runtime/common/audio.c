@@ -100,7 +100,7 @@ static int64_t host_usec_now(void) {
     return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
 
-static void pes11_audio_boost(int seconds) {
+void pes11_audio_boost(int seconds) {
     if (seconds > 0) atomic_store(&g_boost_until_us, host_usec_now() + (int64_t)seconds * 1000000);
 }
 

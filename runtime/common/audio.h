@@ -13,5 +13,7 @@ void pes11_audio_init(void);
 void pes11_audio_set_sink(int active);
 void pes11_audio_flush(void);
 unsigned pes11_audio_underruns(void);
+/* Keep a deeper cushion for a few seconds after a load, a slow frame or a hitch. */
+void pes11_audio_boost(int seconds);
 void pes11_audio_pull(int16_t *out, int frames);
 #endif

@@ -76,6 +76,7 @@ static PFN_vkCreateGraphicsPipelines pf_vkCreateGraphicsPipelines;
 static PFN_vkCreateImage pf_vkCreateImage;
 static PFN_vkCreateImageView pf_vkCreateImageView;
 static PFN_vkCreateInstance pf_vkCreateInstance;
+static PFN_vkCreatePipelineCache pf_vkCreatePipelineCache;
 static PFN_vkCreatePipelineLayout pf_vkCreatePipelineLayout;
 static PFN_vkCreateRenderPass pf_vkCreateRenderPass;
 static PFN_vkCreateSampler pf_vkCreateSampler;
@@ -161,6 +162,7 @@ static PFN_vkWaitForFences pf_vkWaitForFences;
 #define vkCreateImage pf_vkCreateImage
 #define vkCreateImageView pf_vkCreateImageView
 #define vkCreateInstance pf_vkCreateInstance
+#define vkCreatePipelineCache pf_vkCreatePipelineCache
 #define vkCreatePipelineLayout pf_vkCreatePipelineLayout
 #define vkCreateRenderPass pf_vkCreateRenderPass
 #define vkCreateSampler pf_vkCreateSampler
@@ -258,6 +260,7 @@ static void vk_resolve(VkInstance inst) {
     pf_vkCreateGraphicsPipelines = (PFN_vkCreateGraphicsPipelines)pf_gipa(inst, "vkCreateGraphicsPipelines");
     pf_vkCreateImage = (PFN_vkCreateImage)pf_gipa(inst, "vkCreateImage");
     pf_vkCreateImageView = (PFN_vkCreateImageView)pf_gipa(inst, "vkCreateImageView");
+    pf_vkCreatePipelineCache = (PFN_vkCreatePipelineCache)pf_gipa(inst, "vkCreatePipelineCache");
     pf_vkCreatePipelineLayout = (PFN_vkCreatePipelineLayout)pf_gipa(inst, "vkCreatePipelineLayout");
     pf_vkCreateRenderPass = (PFN_vkCreateRenderPass)pf_gipa(inst, "vkCreateRenderPass");
     pf_vkCreateSampler = (PFN_vkCreateSampler)pf_gipa(inst, "vkCreateSampler");
@@ -312,6 +315,21 @@ enum {
 static int g_glx = GLX_CLEAR | GLX_OPAQUE | GLX_FAST_MOD;
 /* Vertex ring: a mid-frame wrap waits the GPU (a hitch); growing it does not. Counted for the log. */
 static unsigned g_vwrap, g_vgrow;
+/* PES11_VK_LOAD: lo que cuesta subir texturas y crear pipelines, para el log de tirones. */
+static _Atomic uint64_t g_load[4];           /* texturas, usec, pipelines, usec */
+static uint64_t vk_usec(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+static void vk_load_add(int what, uint64_t since) {
+    atomic_fetch_add(&g_load[what], 1);
+    atomic_fetch_add(&g_load[what + 1], vk_usec() - since);
+}
+void pes11_vk_load_stats(uint64_t out[4]) {
+    for (int i = 0; i < 4; i++) out[i] = atomic_load(&g_load[i]);
+}
+void pes11_vk_vb_stats(unsigned *wraps, unsigned *grows) { *wraps = g_vwrap; *grows = g_vgrow; }
 #define GL_MAX_TARGETS  8
 #define GL_TEX_CACHE    1024
 /* Descriptor sets: 24 per texture (clamp u/v, linear; no mips, mips, mips with linear minification), and the pool must also hold the
@@ -444,6 +462,7 @@ static struct {
     VkDescriptorSetLayout tex_dsl;
     VkPipelineLayout tex_pl;
     VkPipeline tex_pipe;
+    VkPipelineCache pcache;          /* compiled shaders kept in this run and the previous .keys */
     VkSampler sampler[VK_DS_PER_TEX];
     VkPipeline *pipe;
     vk_key *pkey;
@@ -1253,6 +1272,58 @@ void pes11_vk_set_window(void *w) {
 
 /* ---- pipelines -------------------------------------------------------------------------------- */
 
+/* La caché de compilados y la lista de estados que el jugador ya necesitó. El archivo se lee en el
+ * hilo principal al arrancar (pes11_vk_set_cache); el hilo de warm-up compila en segundo plano los
+ * estados conocidos para que un pipeline nuevo no pare un cuadro durante el partido. */
+static char g_pc_path[720];
+static uint8_t *g_pc_preload;
+static size_t g_pc_preload_len;
+void pes11_vk_set_cache(const char *path) {
+    free(g_pc_preload); g_pc_preload = NULL; g_pc_preload_len = 0;
+    if (!path || !*path) { g_pc_path[0] = 0; return; }
+    uint32_t h = 2166136261u;
+    const uint32_t *w[6] = { ge_vert_spv, ge_frag_spv, ov_vert_spv, ov_frag_spv, ge_pull_vert_spv, ge_tex_comp_spv };
+    const size_t n[6] = { sizeof ge_vert_spv, sizeof ge_frag_spv, sizeof ov_vert_spv, sizeof ov_frag_spv,
+                          sizeof ge_pull_vert_spv, sizeof ge_tex_comp_spv };
+    for (int k = 0; k < 6; k++) {
+        const uint8_t *b = (const uint8_t *)w[k];
+        for (size_t i = 0; i < n[k]; i++) { h ^= b[i]; h *= 16777619u; }
+    }
+    h ^= 0x50313101u; h *= 16777619u;              /* versión del formato de vk_key */
+    snprintf(g_pc_path, sizeof g_pc_path, "%s.%08x", path, h);
+    FILE *f = fopen(g_pc_path, "rb");
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        const long sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz > 0 && sz < (64 << 20)) {
+            g_pc_preload = (uint8_t *)malloc((size_t)sz);
+            if (g_pc_preload && fread(g_pc_preload, 1, (size_t)sz, f) == (size_t)sz) g_pc_preload_len = (size_t)sz;
+            else { free(g_pc_preload); g_pc_preload = NULL; }
+        }
+        fclose(f);
+    }
+}
+
+static int g_pcache_tried;
+static void vk_cache_open(void) {
+    if (G.pcache || g_pcache_tried) return;
+    g_pcache_tried = 1;
+    void *data = g_pc_preload;
+    const size_t n = g_pc_preload_len;
+    g_pc_preload = NULL; g_pc_preload_len = 0;
+    if (pf_vkCreatePipelineCache) {
+        VkPipelineCacheCreateInfo ci = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
+        ci.initialDataSize = n; ci.pInitialData = data;
+        if (vkCreatePipelineCache(G.dev, &ci, NULL, &G.pcache) != VK_SUCCESS) {
+            ci.initialDataSize = 0; ci.pInitialData = NULL;
+            if (vkCreatePipelineCache(G.dev, &ci, NULL, &G.pcache) != VK_SUCCESS) G.pcache = VK_NULL_HANDLE;
+        }
+    }
+    free(data);
+    fprintf(stderr, "ge_vk: pipeline cache %s (%zu bytes loaded)\n", G.pcache ? "on" : "unavailable", n);
+}
+
 static unsigned g_pgen;                                        /* bumps when the table is emptied */
 static pthread_mutex_t g_pmx = PTHREAD_MUTEX_INITIALIZER;     /* guards G.pipe / G.pkey / G.npipes */
 
@@ -1291,6 +1362,7 @@ static int vk_pipe_find(const vk_key *k) {
 
 /* Compile one pipeline (no table, no lock). The shader cache is thread safe in Vulkan. */
 static VkPipeline vk_pipeline_make(const vk_key *k) {
+    vk_cache_open();
     VkBool32 spec[2] = { (k->variant & PROG_ATEST) != 0, (k->variant & PROG_FAST) != 0 };
     VkSpecializationMapEntry me[2] = { { 0, 0, 4 }, { 1, 4, 4 } };
     VkSpecializationInfo sp = { 2, me, sizeof spec, spec };
@@ -1341,10 +1413,12 @@ static VkPipeline vk_pipeline_make(const vk_key *k) {
     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms; pi.pDepthStencilState = &ds; pi.pColorBlendState = &cb;
     pi.pDynamicState = &dy; pi.layout = G.pl; pi.renderPass = G.rp;
     VkPipeline p;
-    if (vkCreateGraphicsPipelines(G.dev, VK_NULL_HANDLE, 1, &pi, NULL, &p) != VK_SUCCESS) {
+    const uint64_t t0 = vk_usec();
+    if (vkCreateGraphicsPipelines(G.dev, G.pcache, 1, &pi, NULL, &p) != VK_SUCCESS) {
         fprintf(stderr, "ge_vk: pipeline creation failed\n");
         return VK_NULL_HANDLE;
     }
+    vk_load_add(2, t0);
     return p;
 }
 
@@ -1373,11 +1447,85 @@ static VkPipeline vk_pipe_add(const vk_key *k, VkPipeline p) {
     return p;
 }
 
+/* La lista .keys se escribe fuera del hilo GE (en este teléfono hasta un write pequeño ahí se nota). */
+static _Atomic int g_keys_want, g_keys_busy;
+static void *vk_keys_thread(void *arg) {
+    (void)arg;
+    for (;;) {
+        atomic_store_explicit(&g_keys_want, 0, memory_order_relaxed);
+        vk_key *keys = NULL;
+        int n = 0;
+        pthread_mutex_lock(&g_pmx);
+        n = G.npipes;
+        if (n > 0 && (keys = (vk_key *)malloc(sizeof *keys * (size_t)n)) != NULL)
+            memcpy(keys, G.pkey, sizeof *keys * (size_t)n);
+        else n = 0;
+        pthread_mutex_unlock(&g_pmx);
+        if (g_pc_path[0]) {
+            char path[760], tmp[770];
+            snprintf(path, sizeof path, "%s.keys", g_pc_path);
+            snprintf(tmp, sizeof tmp, "%s.tmp", path);
+            FILE *f = fopen(tmp, "wb");
+            if (f) {
+                const int ok = !n || fwrite(keys, sizeof *keys, (size_t)n, f) == (size_t)n;
+                if (fclose(f) == 0 && ok) rename(tmp, path); else remove(tmp);
+            }
+        }
+        free(keys);
+        if (!atomic_load_explicit(&g_keys_want, memory_order_acquire)) {
+            atomic_store_explicit(&g_keys_busy, 0, memory_order_release);
+            if (!atomic_load_explicit(&g_keys_want, memory_order_acquire)) break;
+            if (atomic_exchange_explicit(&g_keys_busy, 1, memory_order_acq_rel)) break;
+        }
+    }
+    return NULL;
+}
+static void vk_keys_request(void) {
+    if (!g_pc_path[0]) return;
+    atomic_store_explicit(&g_keys_want, 1, memory_order_release);
+    if (atomic_exchange_explicit(&g_keys_busy, 1, memory_order_acq_rel)) return;
+    pthread_t t;
+    if (pthread_create(&t, NULL, vk_keys_thread, NULL) == 0) pthread_detach(t);
+    else atomic_store_explicit(&g_keys_busy, 0, memory_order_release);
+}
+
+/* Estados que el jugador necesitó en sesiones anteriores: se compilan en segundo plano al arrancar
+ * para que la primera aparición de cada uno no pare un cuadro. */
+static void *vk_warm_thread(void *arg) {
+    (void)arg;
+    char path[760];
+    snprintf(path, sizeof path, "%s.keys", g_pc_path);
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    vk_key k;
+    int n = 0;
+    while (n < VK_MAX_PIPES / 2 && fread(&k, sizeof k, 1, f) == 1) {
+        pthread_mutex_lock(&g_pmx);
+        const int have = vk_pipe_find(&k) >= 0;
+        pthread_mutex_unlock(&g_pmx);
+        if (have) continue;
+        VkPipeline p = vk_pipeline_make(&k);
+        if (p) { vk_pipe_add(&k, p); n++; }
+    }
+    fclose(f);
+    fprintf(stderr, "ge_vk: %d pipelines compiled in the background\n", n);
+    return NULL;
+}
+static void vk_warm_start(void) {
+    static int started;
+    if (started || !g_pc_path[0]) return;
+    started = 1;
+    pthread_t t;
+    if (pthread_create(&t, NULL, vk_warm_thread, NULL) == 0) pthread_detach(t);
+}
+
 static VkPipeline vk_pipeline(const vk_key *k) {
     static vk_key last_k;
     static VkPipeline last_p;
     static unsigned last_gen;
     if (last_p && last_gen == g_pgen && memcmp(&last_k, k, sizeof *k) == 0) return last_p;       /* the same state as the draw before */
+    vk_cache_open();
+    vk_warm_start();
     pthread_mutex_lock(&g_pmx);
     const int i = vk_pipe_find(k);
     VkPipeline have = i >= 0 ? G.pipe[i] : VK_NULL_HANDLE;
@@ -1386,6 +1534,7 @@ static VkPipeline vk_pipeline(const vk_key *k) {
     VkPipeline p = vk_pipeline_make(k);
     if (!p) return VK_NULL_HANDLE;
     p = vk_pipe_add(k, p);
+    vk_keys_request();
     last_k = *k; last_p = p; last_gen = g_pgen;
     return p;
 }
@@ -1393,6 +1542,7 @@ static VkPipeline vk_pipeline(const vk_key *k) {
 /* The touch controls' render pass (onto a swapchain image that was just blitted to), framebuffers and
  * pipeline: made with every swapchain, which can change format. */
 static int vk_make_overlay(void) {
+    vk_cache_open();
     VkAttachmentDescription at = { 0 };
     at.format = G.sc_fmt; at.samples = VK_SAMPLE_COUNT_1_BIT;
     at.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; at.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -1458,10 +1608,10 @@ static int vk_make_overlay(void) {
     pi.stageCount = 2; pi.pStages = st; pi.pVertexInputState = &vi; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms; pi.pColorBlendState = &cb; pi.pDynamicState = &dy;
     pi.layout = G.ov_pl; pi.renderPass = G.ov_rp;
-    VKOK(vkCreateGraphicsPipelines(G.dev, VK_NULL_HANDLE, 1, &pi, NULL, &G.ov_pipe));
+    VKOK(vkCreateGraphicsPipelines(G.dev, G.pcache, 1, &pi, NULL, &G.ov_pipe));
     ba.blendEnable = VK_FALSE;                           /* the same, writing nothing but alpha (vk_opaque) */
     ba.colorWriteMask = VK_COLOR_COMPONENT_A_BIT;
-    VKOK(vkCreateGraphicsPipelines(G.dev, VK_NULL_HANDLE, 1, &pi, NULL, &G.ov_alpha_pipe));
+    VKOK(vkCreateGraphicsPipelines(G.dev, G.pcache, 1, &pi, NULL, &G.ov_alpha_pipe));
     return 0;
 }
 
@@ -1732,10 +1882,12 @@ int pes11_ge_gl_enable(int scale) {
         VkPipelineShaderStageCreateInfo cst = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
         cst.stage = VK_SHADER_STAGE_COMPUTE_BIT; cst.module = G.tex_cs; cst.pName = "main";
         cpi.stage = cst; cpi.layout = G.tex_pl;
-        if (vkCreateComputePipelines(G.dev, VK_NULL_HANDLE, 1, &cpi, NULL, &G.tex_pipe) != VK_SUCCESS) {
+        vk_cache_open();
+        const uint64_t ct0 = vk_usec();
+        if (vkCreateComputePipelines(G.dev, G.pcache, 1, &cpi, NULL, &G.tex_pipe) != VK_SUCCESS) {
             G.tex_pipe = VK_NULL_HANDLE;
             fprintf(stderr, "ge_vk: texture decode compute pipeline failed; decoding on the CPU\n");
-        }
+        } else vk_load_add(2, ct0);
     }
     vk_make_samplers();
     {   /* the lettering's: linear, clamped, whatever the player's choice for the game's textures */
@@ -1971,6 +2123,7 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
         return gl_tex_remember(e, addr, ch, dh, t, levels);
     }
     if (!e) e = victim;
+    const uint64_t tload = vk_usec();
 
     /* GPU decode: raw surface + palette to the compute shader, RGBA8 straight into the image. */
     static int gpu_tex_env = -1;
@@ -1999,6 +2152,7 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
             e->used_at = G.tick;
             e->opaque = g_tex_opaque = tex_gpu_opaque(lv, levels);
             G.tex_uploads++; G.tex_gpu_uploads++;
+            vk_load_add(0, tload);
             return gl_tex_remember(e, addr, ch, dh, t, levels);
         }
     }
@@ -2031,6 +2185,7 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
         e->opaque = g_tex_opaque = (all >> 24) == 0xFF;
     }
     G.tex_uploads++;
+    vk_load_add(0, tload);
     return gl_tex_remember(e, addr, ch, dh, t, levels);
 }
 

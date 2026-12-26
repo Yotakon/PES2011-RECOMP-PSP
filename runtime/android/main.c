@@ -418,16 +418,21 @@ static void present(void) {
     pes11_ge_post(show_job, (uint64_t)fb | (uint64_t)stride << 32, (uint64_t)format);
 }
 
+static void frame_pacing_reset(void);
+
 static void wait_window(void) {
+    int waited = 0;
     pthread_mutex_lock(&g_lock);
     apply_window();
     while (!g_cur) {                                  /* en segundo plano: pausa */
+        waited = 1;
         pthread_cond_wait(&g_cond, &g_lock);
         apply_window();
     }
     g_w = ANativeWindow_getWidth(g_cur);
     g_h = ANativeWindow_getHeight(g_cur);
     pthread_mutex_unlock(&g_lock);
+    if (waited) { frame_pacing_reset(); fflush(stderr); }
 }
 
 /* ---- salida de sonido (AAudio), como en la base upstream ------------------ */
@@ -518,6 +523,130 @@ static atomic_int g_game_cpu = -1;        /* último núcleo en el que corrió e
 static clockid_t g_game_clock;
 static int g_have_game_clock;
 
+/* Diagnóstico de cadencia: PES6 mide aquí el peor cuadro y los tirones >50 ms, y el watchdog de 5 s
+ * dice cuánto costaron las texturas/pipelines y el anillo de vértices. Un tirón se registra con las
+ * fases del cuadro y un límite de 12 líneas por ventana para no realimentar con el log. */
+static int g_worst_ms, g_hitches, g_slow_ms = 40;
+static int g_have_flip;
+static uint64_t g_last_flip_ns, g_prev_game_ns, g_prev_ge_cpu, g_prev_ge_wait;
+static unsigned g_slow_shown, g_slow_dropped;
+static uint64_t g_pace_win_ns, g_pace_flips0, g_pace_ge_cpu0, g_pace_ge_wait0, g_pace_load0[4];
+static unsigned g_pace_wrap0, g_pace_grow0, g_pace_cuts0;
+
+static double rss_mb(void) {
+    FILE *f = fopen("/proc/self/statm", "r");
+    unsigned long size = 0, resident = 0;
+    if (!f) return 0.0;
+    const int n = fscanf(f, "%lu %lu", &size, &resident);
+    fclose(f);
+    (void)size;
+    return n == 2 ? (double)resident * 4096.0 / (1024.0 * 1024.0) : 0.0;
+}
+
+static void frame_pacing_reset(void) {
+    g_have_flip = 0;
+    g_pace_win_ns = 0;
+    g_last_flip_ns = 0;
+    g_worst_ms = g_hitches = 0;
+    g_slow_shown = g_slow_dropped = 0;
+}
+
+static void scene_audio_watch(void) {
+    static uint32_t last_sc = 0xFFFFFFFFu;
+    static int last_match;
+    const uint32_t sc = psp_read32(0x08B0A9FCu);
+    if (sc == last_sc) return;
+    last_sc = sc;
+    const int m = sc == 9 || sc == 15 || sc == 17;
+    if (m && !last_match) pes11_audio_boost(5);
+    last_match = m;
+}
+
+static void frame_pacing(void) {
+    static int slow_env = -1;
+    if (slow_env < 0) {
+        const char *v = getenv("PES11_SLOW_MS");
+        g_slow_ms = v && *v ? atoi(v) : 40;
+        slow_env = 0;
+    }
+    const uint64_t now = clock_ns(CLOCK_MONOTONIC);
+    struct timespec gc = { 0, 0 };
+    uint64_t game_ns = 0;
+    if (g_have_game_clock && clock_gettime(g_game_clock, &gc) == 0)
+        game_ns = (uint64_t)gc.tv_sec * 1000000000ull + (uint64_t)gc.tv_nsec;
+    uint64_t ge_cpu = 0, ge_wait = 0;
+    pes11_ge_thread_stats(&ge_cpu, &ge_wait);
+    if (g_have_flip) {
+        const uint64_t wall = now - g_last_flip_ns;
+        const int ms = (int)(wall / 1000000ull);
+        if (ms > g_worst_ms) g_worst_ms = ms;
+        if (ms > 50) g_hitches++;
+        if (ms >= g_slow_ms) {
+            pes11_audio_boost(ms > 50 ? 3 : 2);
+            if (g_slow_shown < 12) {
+                g_slow_shown++;
+                fprintf(stderr, "[slow] %.1f ms: juego %.1f, espera GE %.1f, GE %.1f (escena %u)\n",
+                        (double)wall / 1e6,
+                        (double)(game_ns - g_prev_game_ns) / 1e6,
+                        (double)(ge_wait - g_prev_ge_wait) / 1e6,
+                        (double)(ge_cpu - g_prev_ge_cpu) / 1e6,
+                        psp_read32(0x08B0A9FCu));
+            } else g_slow_dropped++;
+        }
+    }
+    g_last_flip_ns = now; g_prev_game_ns = game_ns; g_prev_ge_cpu = ge_cpu; g_prev_ge_wait = ge_wait;
+    g_have_flip = 1;
+    if (!g_pace_win_ns) {
+        g_pace_win_ns = now;
+        g_pace_flips0 = psp_display_flips();
+        g_pace_ge_cpu0 = ge_cpu; g_pace_ge_wait0 = ge_wait;
+        g_pace_cuts0 = pes11_audio_underruns();
+#ifdef PES11_USE_VK
+        pes11_vk_vb_stats(&g_pace_wrap0, &g_pace_grow0);
+        pes11_vk_load_stats(g_pace_load0);
+#endif
+        return;
+    }
+    if (now - g_pace_win_ns < 5000000000ull) return;
+    const double dt = (double)(now - g_pace_win_ns) / 1e9;
+    const uint64_t flips = psp_display_flips();
+    unsigned wrap = 0, grow = 0;
+    uint64_t load[4] = { 0, 0, 0, 0 };
+#ifdef PES11_USE_VK
+    pes11_vk_vb_stats(&wrap, &grow);
+    pes11_vk_load_stats(load);
+#endif
+    const unsigned cuts = pes11_audio_underruns();
+    fprintf(stderr, "[fps] %.1f (escena %u) peor %d ms, %d >50 ms; GE %.0f%%, espera GE %.1f ms/cuadro; rss %.0f MB\n",
+            (double)(flips - g_pace_flips0) / dt, psp_read32(0x08B0A9FCu), g_worst_ms, g_hitches,
+            (double)(ge_cpu - g_pace_ge_cpu0) / (dt * 1e7),
+            flips != g_pace_flips0 ? (double)(ge_wait - g_pace_ge_wait0) / 1e6 / (double)(flips - g_pace_flips0) : 0.0,
+            rss_mb());
+    if (load[0] != g_pace_load0[0] || load[2] != g_pace_load0[2]) {
+        fprintf(stderr, "[load] %llu texturas %.0f ms, %llu pipelines %.0f ms\n",
+                (unsigned long long)(load[0] - g_pace_load0[0]), (double)(load[1] - g_pace_load0[1]) / 1000.0,
+                (unsigned long long)(load[2] - g_pace_load0[2]), (double)(load[3] - g_pace_load0[3]) / 1000.0);
+        memcpy(g_pace_load0, load, sizeof g_pace_load0);
+    }
+    if (wrap != g_pace_wrap0 || grow != g_pace_grow0) {
+        fprintf(stderr, "[vb] anillo de vértices: %u vueltas, %u crecimientos\n", wrap - g_pace_wrap0, grow - g_pace_grow0);
+        g_pace_wrap0 = wrap; g_pace_grow0 = grow;
+    }
+    if (cuts != g_pace_cuts0) {
+        fprintf(stderr, "[audio] cortes: %u en 5 s, %u en total\n", cuts - g_pace_cuts0, cuts);
+        g_pace_cuts0 = cuts;
+    }
+    if (g_slow_dropped) {
+        fprintf(stderr, "[slow] %u más omitidos\n", g_slow_dropped);
+        g_slow_dropped = 0;
+    }
+    g_worst_ms = g_hitches = 0;
+    g_slow_shown = 0;
+    g_pace_win_ns = now;
+    g_pace_flips0 = flips;
+    g_pace_ge_cpu0 = ge_cpu; g_pace_ge_wait0 = ge_wait;
+}
+
 /* Núcleo actual del hilo (syscall getcpu; bionic no declara sched_getcpu sin _GNU_SOURCE). */
 static int current_cpu(void) {
     unsigned cpu = 0;
@@ -526,6 +655,8 @@ static int current_cpu(void) {
 
 static void on_flip(void) {
     atomic_store(&g_game_cpu, current_cpu());
+    scene_audio_watch();
+    frame_pacing();
     {
         static int hint = -1;
         if (hint < 0) { const char *h = getenv("PES11_HINT"); hint = !(h && *h == '0'); }
@@ -1075,6 +1206,15 @@ static void start(struct android_app *app) {
     setenv("PES11_DISC_ISO", g_iso, 1);
     setenv("PES11_AUDIO_LOG", "1", 1);             /* cada corte de sonido queda en log.txt, con su momento */
     if (!access(ROOT "/volcar_video", F_OK)) setenv("PES11_MPEG_DUMP", ROOT, 1);   /* prueba del CI */
+#ifdef PES11_USE_VK
+    if (app->activity->internalDataPath) {
+        char cache_dir[512], cache_file[560];
+        snprintf(cache_dir, sizeof cache_dir, "%s/cache", app->activity->internalDataPath);
+        mkdir(cache_dir, 0755);
+        snprintf(cache_file, sizeof cache_file, "%s/pipeline_cache.bin", cache_dir);
+        pes11_vk_set_cache(cache_file);
+    }
+#endif
     pthread_attr_t at;
     pthread_t th;
     pthread_attr_init(&at);
