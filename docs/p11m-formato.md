@@ -115,6 +115,15 @@ Límites del validador: `p11m.py validate|info` comprueba cabeceras, tamaños, p
 de dos de texturas, cadena de mips exacta, índices dentro de rango, secciones
 coherentes, materiales/texturas referenciados y floats finitos.
 
+### `ANIM v2` (pistas PS2 nativas, 2026-12-26)
+
+`ANIM` versión 2: `u32 nclips`; cada clip `data_off` = `P11M_ANIM2`: `<32s 4I>` (nombre,
+flags, nframes, prefix_len, data_len) + `data_len` bytes de la pista original (prefijo +
+fotogramas de 164 B + cola + relleno), relleno a 4. Flags: 1 = cola estándar
+(`nframes`/`prefix_len` válidos), 2 = vacía, 4 = bytes originales sin cola estándar
+(`RAW`). No transforma los datos: el runtime interpreta la convención PS2 (raíz
+`q0·FLIP(0,0,1,0)`, posición raíz `(x,-y,z)`, cuaterniones int16/32767).
+
 ### `vertex_format=1` (skin, 2026-12-26)
 
 Layout `<3f4h2f4B4B4H` (44 B): `pos` f32x3 en pose de bind (mundo), `normal` i16x4

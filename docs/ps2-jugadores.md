@@ -60,27 +60,26 @@ python3 tools/anim_ps2_a_p11m.py ~/ps2work/0_text.afs --todos assets/players_ps2
 
 ## Animaciones PS2 (`assets/players_ps2/animations/`)
 
-- Pista: prefijo + N fotogramas de 164 B + cola con tiempos (paso 1/30 o 1/15 s).
-  Fotograma: 4 int16 raíz + 3 float32 posición raíz + 18 cuaterniones int16.
-- Conversión: raíz estándar `q0 * FLIP(0,0,1,0)` (giro de 180° en z) y posición de
-  raíz `(x,-y,z)`; huesos 1..18 con su cuaternión local. Clips con 19 canales R
-  (path=1) y 1 canal T en hueso 0 (path=0), `interp=0` (lineal/slerp), tiempos de la
-  cola, `duration = N·paso`, fps 30 o 15.
-- **212 entradas convertidas y validadas** (`120,2 MB`): 2972 pistas, 2860 válidas,
-  310 283 fotogramas/claves. Incluye las 186 parejas conocidas y además **728–753**
-  (25 entradas, no documentadas antes) y **1174, 1175, 1178** (bancos grandes: 204,
-  198 y 401 pistas válidas). 1339 no tiene pistas de este formato.
-- Pistas omitidas (anotadas en `META`): vacías por offset 0 (1174: 22, 1175: 1,
-  1178: 43, 384: 1, 403: 2) y sin cola válida (497/501/511/514 pista 9; 742 8 pistas;
-  752 7; 1175 pista 104; 1178 23). Se omiten, no se inventan.
-- Verificación matemática con la entrada 124 frente a la fórmula directa de PS2
-  (cuaterniones + FLIP, posición `(x,-y,z)`, offsets de bind): error máximo de
-  rotación 8,7e-8 y de posición 3,5e-5.
+- **No se convierten ni transforman:** son las pistas originales de PES 2011 PS2 hechas
+  para el esqueleto de 19 huesos de estos modelos. El bloque `ANIM v2` del `.p11m`
+  guarda por pista índice, nombre, flags, nº de fotogramas, longitud del prefijo y los
+  **bytes originales completos** (prefijo + fotogramas de 164 B + cola + relleno), sin
+  FLIP en la raíz, sin negar la y, sin normalizar cuaterniones y sin re-muestrear.
+- El runtime nativo aplicará la convención PS2 original al usar el clip: fotograma de
+  164 B (4 int16 raíz + 3 float32 posición raíz + 18 cuaterniones int16), raíz con
+  `q0·FLIP(0,0,1,0)`, posición `(x,−y,z)`, cuaterniones `/32767`, paso de la cola
+  1/30 o 1/15 s.
+- **212 entradas empaquetadas y validadas** (`53,6 MB`): **2972 pistas preservadas**
+  (2860 con cola estándar, 42 sin cola estándar conservadas como `RAW`, 70 vacías con
+  offset 0; **310 283 fotogramas**). Incluye las 186 parejas conocidas, **728–753**
+  y **1174, 1175, 1178`. Comprobado byte a byte que las pistas empaquetadas coinciden
+  con las de `0_text.afs` en 124, 497, 742, 1174 y 1178.
+- Bloques del `.p11m`: `SKEL` (19 huesos de la entrada 1187), `ANIM v2` y `META`.
 
 ## Pendiente
 
 - Texturas de kit/piel y estado de material PS2; LOD bajo de cuerpos (bloque 1).
 - Caras, pelo, manos y otros modelos PS2 (el segundo modelo de la cara sigue sin
   decodificar).
-- 1176/1177/1179/1180 (formatos sin pistas 164 B válidas) y pistas sin cola.
+- 1176/1177/1179/1180 (sin pistas de este formato) y decodificar las 42 pistas RAW.
 - El motor 3D aún no lee `vertex_format=1`, `SKEL` ni `ANIM` (sí `p11m.py` y assets).

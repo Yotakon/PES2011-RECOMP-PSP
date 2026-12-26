@@ -13,7 +13,9 @@ Bloques implementados:
   2 MATL   materiales (shader, mezcla, alpha test, cull, textura, flags crudos, origen)
   3 TEX    texturas RGBA8 con cadena completa de mips
   8 BOUNDS caja envolvente global
-  9 META   texto UTF-8 clave=valor
+  4 SKEL   huesos (TRS local + inv_bind)
+  6 ANIM   v1: clips genericos por canales; v2: pistas originales PS2 tal cual
+  7 LOD, 8 BOUNDS, 9 META
 
 Uso como biblioteca (lo usa tools/estadio_a_p11m.py) o como CLI:
   p11m.py validate ARCHIVO.p11m
@@ -403,6 +405,53 @@ def parse_anim(data):
     return out
 
 
+# ------------------------------------------------------------------ ANIM v2 (PS2 nativo)
+
+ANIM2_CLIP_FMT = "<32s4I"
+ANIM2_CLIP_SIZE = struct.calcsize(ANIM2_CLIP_FMT)
+ANIM2_FLAG_VALID = 1     # pista con cola estandar (nframes/prefix_len validos)
+ANIM2_FLAG_EMPTY = 2     # pista vacia (offset 0 en la tabla PS2)
+ANIM2_FLAG_RAW = 4       # bytes originales sin cola estandar; se conservan tal cual
+
+
+def build_anim_native(clips):
+    """ANIM v2: pistas originales de PES 2011 PS2 tal cual, sin transformar.
+
+    clips: [(name, flags, nframes, prefix_len, raw_bytes)] donde raw_bytes es la
+    pista PS2 completa (prefijo + fotogramas de 164 B + cola + relleno).
+    """
+    out = bytearray(struct.pack("<I", len(clips)))
+    for name, flags, nframes, prefix_len, raw in clips:
+        nb = name.encode("utf-8")[:31]
+        out += struct.pack(ANIM2_CLIP_FMT, nb, flags, nframes, prefix_len, len(raw))
+        out += raw
+        out += b"\0" * ((-len(raw)) & 3)
+    return bytes(out)
+
+
+def parse_anim_native(data):
+    if len(data) < 4:
+        raise ValueError("ANIM v2 demasiado corto")
+    n = struct.unpack_from("<I", data, 0)[0]
+    p = 4
+    out = []
+    for i in range(n):
+        if p + ANIM2_CLIP_SIZE > len(data):
+            raise ValueError("ANIM v2: clip %d truncado" % i)
+        name, flags, nframes, prefix_len, dlen = struct.unpack_from(ANIM2_CLIP_FMT, data, p)
+        p += ANIM2_CLIP_SIZE
+        if p + dlen > len(data):
+            raise ValueError("ANIM v2: datos del clip %d fuera" % i)
+        raw = data[p:p + dlen]
+        p += dlen + ((-dlen) & 3)
+        out.append({"name": name.split(b"\0", 1)[0].decode("utf-8", "replace"),
+                    "flags": flags, "nframes": nframes, "prefix_len": prefix_len,
+                    "data": raw})
+    if p != len(data):
+        raise ValueError("ANIM v2: bytes extra")
+    return out
+
+
 # ------------------------------------------------------------------ LOD (7)
 
 def build_lod(lods):
@@ -577,25 +626,44 @@ def validate(model):
                     errs.append("MORPH %d: peso no finito" % mi)
         except Exception as e:
             errs.append("MORPH: %s" % e)
-    if T_ANIM in blocks:
+    anim_blks = blocks.get(T_ANIM, [])
+    if anim_blks:
         try:
-            anims = parse_anim(block_of(model, T_ANIM))
-            res["animations"] = len(anims)
-            for ai, an in enumerate(anims):
-                if not math.isfinite(an["duration"]) or an["duration"] < 0:
-                    errs.append("ANIM %d: duracion invalida" % ai)
-                for bone, path, interp, times, vals in an["chans"]:
-                    if bone >= max(nbones, 1):
-                        errs.append("ANIM %d: hueso %d >= %d" % (ai, bone, nbones))
-                    if path > 2 or interp > 1:
-                        errs.append("ANIM %d: path/interp invalido" % ai)
-                    if len(vals) != 4 * len(times):
-                        errs.append("ANIM %d: valores/tiempos incoherentes" % ai)
-                    if any(not math.isfinite(t) for t in times) or any(
-                            times[k] > times[k + 1] for k in range(len(times) - 1)):
-                        errs.append("ANIM %d: tiempos no crecientes" % ai)
-                    if any(not math.isfinite(x) for x in vals):
-                        errs.append("ANIM %d: valores no finitos" % ai)
+            ver = anim_blks[0]["version"]
+            if ver == 1:
+                anims = parse_anim(block_of(model, T_ANIM, 1))
+                res["animations"] = len(anims)
+                res["anim_version"] = 1
+                for ai, an in enumerate(anims):
+                    if not math.isfinite(an["duration"]) or an["duration"] < 0:
+                        errs.append("ANIM %d: duracion invalida" % ai)
+                    for bone, path, interp, times, vals in an["chans"]:
+                        if bone >= max(nbones, 1):
+                            errs.append("ANIM %d: hueso %d >= %d" % (ai, bone, nbones))
+                        if path > 2 or interp > 1:
+                            errs.append("ANIM %d: path/interp invalido" % ai)
+                        if len(vals) != 4 * len(times):
+                            errs.append("ANIM %d: valores/tiempos incoherentes" % ai)
+                        if any(not math.isfinite(t) for t in times) or any(
+                                times[k] > times[k + 1] for k in range(len(times) - 1)):
+                            errs.append("ANIM %d: tiempos no crecientes" % ai)
+                        if any(not math.isfinite(x) for x in vals):
+                            errs.append("ANIM %d: valores no finitos" % ai)
+            elif ver == 2:
+                clips = parse_anim_native(block_of(model, T_ANIM, 2))
+                res["animations"] = len(clips)
+                res["anim_version"] = 2
+                nfr = 0
+                for ai, c in enumerate(clips):
+                    if c["flags"] & ANIM2_FLAG_VALID:
+                        if c["nframes"] <= 0 or c["prefix_len"] + 164 * c["nframes"] > len(c["data"]):
+                            errs.append("ANIM v2 %d: nframes/prefix_len fuera de datos" % ai)
+                        nfr += c["nframes"]
+                    if not (c["flags"] & (ANIM2_FLAG_VALID | ANIM2_FLAG_EMPTY | ANIM2_FLAG_RAW)):
+                        errs.append("ANIM v2 %d: flags invalidos" % ai)
+                res["anim_frames"] = nfr
+            else:
+                errs.append("ANIM: version %d no soportada" % ver)
         except Exception as e:
             errs.append("ANIM: %s" % e)
     if T_LOD in blocks:

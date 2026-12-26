@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convierte las animaciones de cuerpo de PES 2011 PS2 (`0_text.afs`) a `.p11m` (SKEL+ANIM).
+"""Empaqueta las animaciones de cuerpo de PES 2011 PS2 (`0_text.afs`) en `.p11m` (ANIM v2).
 
 Uso:
   anim_ps2_a_p11m.py 0_text.afs ENTRADA SALIDA.p11m
@@ -7,30 +7,25 @@ Uso:
   anim_ps2_a_p11m.py 0_text.afs --todos DIR [--resumen]
   anim_ps2_a_p11m.py --help
 
-Formato medido (PES-PSP/kitserver11/docs/animaciones_ps2.md y conv_anim_ps2_psp.py):
-  - Entrada AFS: cabecera 32 B (tipo, tamano comprimido, tamano descomprimido) +
-    zlib o crudo; cuerpo = contenedor {n, 8, offsets[n]} de 2 bloques.
-  - Bloque 0: cabecera 0x20 + u32 n_sub en +0x20 + n_sub+1 offsets u32 en +0x24
-    relativos a +0x20 (offs[0]=8, tabla de pistas). Pista k: prefijo + N fotogramas
-    de 164 B + cola. En prefijo-12 hay u32 = 164*N + 0x1C. Cola: u32 N + N-1 pares
-    (tiempo f32, offset u32) con paso 1/30 s o 1/15 s + par centinela (0, offset).
-  - Fotograma (164 B): 19 cuaterniones unitarios int16 (x,y,z,w; /32767) con 3
-    float32 de posicion de raiz intercalados tras el cuaternario 0:
-    bytes 0..8 raiz, 8..20 posicion raiz (x, y, z; la y va negada), 20..164 los
-    18 cuaterniones restantes (huesos 1..18).
-  - Cuaterniones: son la rotacion local de cada hueso; la raiz lleva un giro extra
-    de 180 grados en z (FLIP = diag(-1,-1,1), docs/animaciones_visor.md): la rotacion
-    estandar de la raiz es q0 * (0,0,1,0). La traslacion de la raiz pasa a
-    (x, -y, z) en unidades del modelo (mismas que el cuerpo PS2; /32 para metros).
-  - Salida `.p11m` tipo animacion: SKEL (los 19 huesos de la entrada 1187, identicos
-    en los 73 cuerpos) + ANIM (un clip por pista valida; canales 0..18 path R con
-    los cuaterniones locales estandar y hueso 0 path T con la posicion de raiz).
-    Bloques META con entrada, pistas, fps y omitidas. No lleva GEOM/MATL/TEX.
-  - Pistas sin cola valida (p. ej. pista 9 de 497/501/511/514, parte de 742) se
-    omiten y se anotan en META.
+NO convierte ni transforma las animaciones: son las pistas originales de PES 2011 PS2
+hechas para el esqueleto de 19 huesos de sus modelos. El bloque `ANIM v2` del `.p11m`
+guarda por pista el nombre, flags, nº de fotogramas, longitud del prefijo y los bytes
+ORIGINALES completos de la pista (prefijo + fotogramas de 164 B + cola + relleno), sin
+aplicar FLIP a la raiz, sin negar la y, sin normalizar cuaterniones y sin re-muestrear.
+El runtime nativo interpreta la convencion PS2 original (raiz q0*FLIP(0,0,1,0),
+posicion de raiz (x, -y, z), cuaterniones int16 /32767) al aplicar el clip.
+
+Formato de la pista PS2 (PES-PSP/kitserver11/docs/animaciones_ps2.md):
+  - Entrada AFS: cabecera 32 B + zlib/crudo; cuerpo contenedor {n,8,offsets[n]} de 2
+    bloques. Bloque 0: cabecera 0x20, n_sub en +0x20, n_sub+1 offsets u32 en +0x24
+    relativos a +0x20 (offset 0 = pista vacia; offs[0]=8).
+  - Pista: prefijo (prefijo-12 = 164*N + 0x1C) + N fotogramas de 164 B + cola:
+    u32 N + N-1 pares (tiempo f32, desplazamiento u32), paso 1/30 o 1/15 s, + centinela.
+  - Fotograma: 4 int16 raiz + 3 float32 posicion raiz + 18 cuaterniones int16 (4 cada
+    uno). Las pistas sin cola estandar se conservan tambien (flags RAW) sin tocar.
+  - SKEL: los 19 huesos de la entrada 1187 (identicos en los 73 cuerpos PS2).
 """
 import argparse
-import math
 import os
 import struct
 import sys
@@ -39,10 +34,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import p11m as P  # noqa: E402
 from estadio_ps2_a_p11m import Afs, entry_payload  # noqa: E402
-from jugador_ps2_a_p11m import read_blocks, load_skeleton, quat_mul, quat_normalize  # noqa: E402
+from jugador_ps2_a_p11m import read_blocks, load_skeleton  # noqa: E402
 
 FR = 164
-QFLIP = (0.0, 0.0, 1.0, 0.0)
 BODY_SKELETON = 1187
 
 
@@ -59,6 +53,7 @@ def split_blocks_body(body):
 
 
 def parse_tracks(b0):
+    """Lista de pistas con sus bytes originales; b'' para pistas vacias (offset 0)."""
     if len(b0) < 0x28:
         return None
     n = struct.unpack_from("<I", b0, 0x20)[0]
@@ -67,7 +62,6 @@ def parse_tracks(b0):
     offs = list(struct.unpack_from("<%dI" % (n + 1), b0, 0x24))
     if offs[0] != 8:
         return None
-    # Un offset 0 = pista vacia; el fin de una pista es el siguiente offset no nulo.
     tr = []
     for k in range(1, n + 1):
         if offs[k] == 0:
@@ -83,7 +77,7 @@ def parse_tracks(b0):
 
 
 def find_tail(sb):
-    """(base, nframes, paso) de la cola PS2 valida (paso 1/30 o 1/15)."""
+    """(base, nframes, paso) si la pista tiene cola estandar PS2 (1/30 o 1/15 s)."""
     if len(sb) < 4:
         return None
     for paso in (1.0 / 30.0, 1.0 / 15.0):
@@ -110,101 +104,63 @@ def find_tail(sb):
     return None
 
 
-def decode_track(sb):
-    """Pista -> (tiempos, frames[list of (root_pos3, 19 quats)) o error."""
-    r = find_tail(sb)
-    if not r:
-        return None, "notail"
-    base, cnt, paso = r
-    if base + FR * cnt > len(sb):
-        return None, "frames fuera"
-    p = base + FR * cnt + 4      # tras el u32 de cuenta
-    times = [0.0]
-    for i in range(cnt - 1):
-        t = struct.unpack_from("<f", sb, p + 8 * i)[0]
-        times.append(float(t))
-    frames = []
-    for i in range(cnt):
-        fr = sb[base + FR * i:base + FR * (i + 1)]
-        rq = struct.unpack_from("<4h", fr, 0)
-        rp = struct.unpack_from("<3f", fr, 8)
-        qs = []
-        rawq = [rq] + [struct.unpack_from("<4h", fr, 20 + 8 * k) for k in range(18)]
-        for q in rawq:
-            if not all(-32768 <= x <= 32767 for x in q):
-                return None, "cuaternion fuera"
-            v = tuple(x / 32767.0 for x in q)
-            if sum(x * x for x in v) < 1e-8:
-                return None, "cuaternion nulo"
-            qs.append(quat_normalize(v))
-        # raiz: rotacion estandar = q0 * FLIP
-        qs[0] = quat_normalize(quat_mul(qs[0], QFLIP))
-        pos = (float(rp[0]), float(-rp[1]), float(rp[2]))
-        if not all(math.isfinite(x) for x in pos):
-            return None, "posicion no finita"
-        frames.append((pos, qs))
-    return (times, frames, paso, cnt), None
-
-
 def skeleton_from_body(afs, body_id):
     bs, _ = read_blocks(afs, body_id)
-    sk = load_skeleton(bs[0])
-    return sk
+    return load_skeleton(bs[0])
 
 
 def convert_tracks(tracks, rid, skel_bytes):
     clips = []
-    omitted = []
+    valid = raw = empty = 0
+    keys = 0
+    fps = set()
     for k, sb in enumerate(tracks):
+        name = "ps2_%d_t%03d" % (rid, k)
         if not sb:
-            omitted.append("t%d:vacia" % k)
-            continue
-        dec, err = decode_track(sb)
-        if dec is None:
-            omitted.append("t%d:%s" % (k, err))
-            continue
-        times, frames, paso, cnt = dec
-        fps = int(round(1.0 / paso))
-        times = [i * paso for i in range(cnt)] if all(
-            abs(times[i] - i * paso) < 1e-4 for i in range(cnt)) else times
-        chans = []
-        # raiz traslacion
-        chans.append((0, 0, 0, list(times),
-                      [c for f in frames for c in (f[0][0], f[0][1], f[0][2], 1.0)]))
-        # 19 rotaciones locales
-        for b in range(19):
-            chans.append((b, 1, 0, list(times),
-                          [c for f in frames for c in f[1][b]]))
-        duracion = cnt * paso
-        clips.append(("ps2_%d_t%d" % (rid, k), duracion, float(fps), chans))
-    blocks = [
-        (P.T_SKEL, 1, skel_bytes),
-        (P.T_ANIM, 1, P.build_anim(clips)),
-    ]
+            flags, nframes, prefix = P.ANIM2_FLAG_EMPTY, 0, 0
+            empty += 1
+        else:
+            r = find_tail(sb)
+            if r:
+                base, cnt, paso = r
+                flags, nframes, prefix = P.ANIM2_FLAG_VALID, cnt, base
+                valid += 1
+                keys += cnt
+                fps.add(int(round(1.0 / paso)))
+            else:
+                flags, nframes, prefix = P.ANIM2_FLAG_RAW, 0, 0
+                raw += 1
+        clips.append((name, flags, nframes, prefix, sb))
+    block = P.build_anim_native(clips)
     kv = [
         ("formato", "P11M 1"),
         ("tipo", "animacion"),
         ("subtipo", "jugador_cuerpo_19_huesos"),
         ("origen", "PES2011 PS2 0_text.afs (2011PS2)"),
         ("entrada", rid),
+        ("anim_block", "v2 (pistas originales PS2 sin transformar)"),
         ("esqueleto", "19 huesos de la entrada %d (identico en los 73 cuerpos)" % BODY_SKELETON),
         ("pistas", len(tracks)),
-        ("pistas_validas", len(clips)),
-        ("pistas_omitidas", ",".join(omitted) or "ninguna"),
-        ("fotogramas_totales", sum(len(c[3][0][3]) for c in clips)),
-        ("fps", ",".join(sorted(set(str(int(round(c[2]))) for c in clips))) or "-"),
-        ("conversion_raiz", "cuaternion q0*FLIP(0,0,1,0); posicion raiz (x,-y,z)"),
-        ("canales", "path 0=T hueso 0; path 1=R huesos 0..18; interp 0 lineal/slerp"),
+        ("pistas_validas", valid),
+        ("pistas_sin_cola", raw),
+        ("pistas_vacias", empty),
+        ("fotogramas_totales", keys),
+        ("fps", ",".join(str(x) for x in sorted(fps)) or "-"),
+        ("convencion", "PS2 original: fotograma 164 B, raiz q0*FLIP(0,0,1,0), posicion raiz (x,-y,z), quats int16/32767; el runtime lo aplica nativamente"),
+        ("datos", "prefijo + fotogramas + cola + relleno exactos por pista (sin recortar ni re-muestrear)"),
     ]
-    blocks.append((P.T_META, 1, P.build_meta(kv)))
-    raw = P.pack_p11m(blocks, flags=P.FLAG_ANIM)
-    return raw, dict(id=rid, tracks=len(tracks), valid=len(clips),
-                     omitted=omitted, keys=sum(len(c[3][0][3]) for c in clips),
-                     tam=len(raw), fps=sorted(set(int(round(c[2])) for c in clips)))
+    blocks = [
+        (P.T_SKEL, 1, skel_bytes),
+        (P.T_ANIM, 2, block),
+        (P.T_META, 1, P.build_meta(kv)),
+    ]
+    raw_file = P.pack_p11m(blocks, flags=P.FLAG_ANIM)
+    return raw_file, dict(id=rid, tracks=len(tracks), valid=valid, raw=raw,
+                          empty=empty, keys=keys, tam=len(raw_file), fps=sorted(fps))
 
 
 def scan_animaciones(afs):
-    """Devuelve {id: (bloques, pistas)} para entradas con bloque0 de pistas."""
+    """{id: pistas} para entradas con bloque 0 de pistas y al menos una cola valida."""
     out = {}
     for i in range(afs.n):
         if afs.ent[i][1] < 100:
@@ -219,7 +175,6 @@ def scan_animaciones(afs):
         tr = parse_tracks(bs[0])
         if not tr:
             continue
-        # al menos una pista con cola valida
         if any(find_tail(sb) for sb in tr if sb):
             out[i] = tr
     return out
@@ -263,10 +218,9 @@ def main():
                 tot += info["tam"]
                 nconv += 1
                 if a.resumen:
-                    print("%d: %d/%d pistas %d claves %d B fps=%s omit=%s" % (
-                        rid, info["valid"], info["tracks"], info["keys"], info["tam"],
-                        ",".join(map(str, info["fps"])),
-                        ",".join(info["omitted"]) or "-"))
+                    print("%d: %d/%d validas, %d sin cola, %d vacias, %d claves, %d B fps=%s" % (
+                        rid, info["valid"], info["tracks"], info["raw"], info["empty"],
+                        info["keys"], info["tam"], ",".join(map(str, info["fps"]))))
             except Exception as e:
                 errores += 1
                 print("ERROR %d: %s" % (rid, e), file=sys.stderr)
@@ -276,8 +230,7 @@ def main():
     if not a.id or not a.salida:
         ap.error("hacen falta ID y SALIDA (o --lista / --todos DIR)")
     rid = int(a.id)
-    ent = afs.raw(rid)
-    bs = split_blocks_body(entry_payload(ent))
+    bs = split_blocks_body(entry_payload(afs.raw(rid)))
     if not bs:
         raise SystemExit("entrada %d sin bloques" % rid)
     tr = parse_tracks(bs[0])
@@ -290,9 +243,9 @@ def main():
     if errs:
         print("INVALIDO: " + "; ".join(errs), file=sys.stderr)
         return 1
-    print("ID %d -> %s: %d/%d pistas validas, %d claves, %d B, omitidas=%s" % (
-        rid, a.salida, info["valid"], info["tracks"], info["keys"], info["tam"],
-        ",".join(info["omitted"]) or "ninguna"))
+    print("ID %d -> %s: %d/%d pistas validas, %d sin cola, %d vacias, %d claves, %d B" % (
+        rid, a.salida, info["valid"], info["tracks"], info["raw"], info["empty"],
+        info["keys"], info["tam"]))
     return 0
 
 
