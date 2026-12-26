@@ -57,15 +57,15 @@ public final class LauncherActivity extends Activity {
     };
     private static final int START = 0, SETTINGS = 1, CONTROLS = 2, GRAPHICS = 3, DATA = 5, INFO = 6, EXIT = 7, UPDATER = 8;            /* 8: botón de actualización, abajo a la derecha */
     private static final String[] NAME_ES = { "Iniciar juego", "Audio", "Controles", "Gráficos",
-                                              "Mods", "Datos", "Información", "Salir" };
+                                              "Online", "Datos", "Información", "Salir" };
     private static final String[] NAME_EN = { "Start game", "Audio", "Controls", "Graphics",
-                                              "Mods", "Data", "Information", "Exit" };
+                                              "Online", "Data", "Information", "Exit" };
 
     private static final String[] DESC_ES = { "Juega PES 2011", "Volumen, estéreo o mono", "Mando y botones táctiles",
-            "Resolución y formato", "Parches y uniformes (todavía no disponible)", "ISO y partidas",
+            "Resolución y formato", "Multijugador solo entre usuarios de este Recomp (próximamente)", "ISO y partidas",
             "Versión y créditos", "Cerrar la app" };
     private static final String[] DESC_EN = { "Play PES 2011", "Volume, stereo or mono", "Gamepad and touch buttons",
-            "Resolution and aspect ratio", "Patches and kits (not available yet)", "ISO and saves",
+            "Resolution and aspect ratio", "Multiplayer only between this Recomp's users (coming soon)", "ISO and saves",
             "Version and credits", "Close the app" };
 
     private final UiSound sound = new UiSound();   /* mover, aceptar y atrás, los del juego */

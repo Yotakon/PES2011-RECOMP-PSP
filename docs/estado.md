@@ -686,6 +686,9 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   `0x800`. Método: llamada directa a `0x08FA5830` con la instantánea preparada y la tabla de
   jugador en cero. El PAD del host usa `psp_ctrl_set` (PSP R `0x200` -> PS2 R1 `0x800`), el mismo
   camino que el mando táctil/físico de Android (`PAD_R1=0x800`).
+- **Menú**: la casilla `MODS` de `LauncherActivity.java` pasa a **Online** (ES/EN); su descripción
+  indica multijugador solo entre usuarios de este Recomp (próximamente) y todavía no abre panel.
+  Objetivo y plan inicial del online propio en `docs/online.md`.
 - **Ventana de mapeo**: `LauncherActivity.java` dibuja el panel de `MAPPING` en `x=140..1540`
   (las demás pantallas conservan `236..1436`) para contener la rejilla 4×4 de botones
   (`x=178..1504`, columnas de 318 px); comprobado con `javac` contra `android-34`. El APK se
