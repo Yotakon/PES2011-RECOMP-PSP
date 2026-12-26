@@ -72,6 +72,23 @@ Captura de 301 s emulados (amistoso Austria–Austria, PAD de `partido.sh` origi
 - `out.wav`: 301,03 s, 44,1 kHz, estéreo, 16 bits; es la mezcla completa (no se usó para separar
   voces).
 
+## Dispositivo (port v0.39)
+
+`log.txt` de un partido en el Retroid (Adreno 610, 2278x1080, cuadro 480 a 3x, 105 s),
+analizado con `msound_report.py --index build/msound_index.tsv`:
+
+- **MSOUND**: 3 frases en partido (IDs 4530, 1755 y 4081); 3/3 con `fin` y todas las muestras
+  decodificadas, 0 cortadas y 0 solapes. El flujo de comentarios no pierde ninguna.
+- **Bajones de fps**: 45,9 / 29,8 / 45,5 / 31,7 / 51,0 / 27,6 fps por bloques de 15 s (en partido
+  31,7 → 51,0 → 27,6). CPU por cuadro en los bloques lentos: juego 13,4 ms con GE 2,9 ms; juego
+  8,7 ms con GE 15,9 ms (14,9 ms de espera); juego 10,2/GE 10,8; juego 11,8/GE 10,9. El
+  presupuesto de 60 Hz es 16,7 ms.
+- **Audio**: 34 underruns reales = 350 ms sin muestras: ch8 20 (212 ms), ch4 8 (98 ms), ch5 4
+  (27 ms), ch6 2 (13 ms); en partido 6 (ch5 4, ch8 2). El colchón adaptativo ya estaba en 6144
+  (139 ms) y aun así se vacía: en los tramos de ~30 fps el juego entrega ~40,7 k muestras/s en
+  vez de 44,1 k. El `release with 9504 frames (215,5 ms)` de ch8 es el corte de la música al
+  pasar del menú a la película, no un bajón.
+
 ## Medición en partido (recomp, host)
 
 Captura de host (`build/partido_msound`, 900 s de alarma, PAD que entra a un

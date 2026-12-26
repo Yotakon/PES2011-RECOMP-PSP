@@ -179,6 +179,18 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   las frases se decodifican enteras y una tras otra; las pistas estéreo de `0SOUND` son las que
   se cortan al cambiar de música/escena. Sin `--realtime` los hilos de audio de PPSSPP se
   desacoplan del reloj y el registro no sirve para medir cortes.
+- **Registro del dispositivo (port v0.39, Adreno 610, 2278x1080, escala 3x, 105 s)** con
+  `tools/msound_report.py`: 3 frases MSOUND en partido (IDs 4530, 1755 y 4081), 3/3 completas
+  (`fin`, todas las muestras) y 0 solapes. Rendimiento por bloques de 15 s: 45,9 / 29,8 / 45,5 /
+  31,7 / 51,0 / 27,6 fps (en partido 31,7 → 51,0 → 27,6); CPU juego/GE/espera GE: 13,4/2,9/0,1,
+  8,7/15,9/14,9, 10,2/10,8/3,9 y 11,8/10,9/2,1 ms en los bloques lentos. Audio: 34 underruns
+  reales, 350 ms de muestras sin rellenar (ch8 20 = 212 ms, ch4 8 = 98 ms, ch5 4 = 27 ms, ch6 2 =
+  13 ms), con el colchón ya en 6144 (139 ms); en partido 6 (ch5 4, ch8 2). Los tramos a ~30 fps
+  coinciden con los underruns: el juego entrega ~40,7 k muestras/s (< 44,1 k) y el anillo se vacía.
+  El `release with` de ch8 (9504 frames = 215,5 ms) es el corte de la música al pasar a la película.
+  Los bajones no vienen del camino MSOUND (3/3 frases intactas) sino del coste por cuadro (GE 10–16
+  ms y juego 9–13 ms frente a 16,7 ms de presupuesto a 60 Hz) y del audio que deja de producirse a
+  ritmo al caer los fps; subir más el colchón aumentaría la latencia.
 
 ## Avance 2026-12-25: subidas y draws unificados, menos esperas de GPU
 
@@ -206,8 +218,10 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   en el dispositivo (Adreno 610).
 
 ## Pendiente
-- Medir en dispositivo (log `log.txt` de un partido): cola de `ch4`/`ch8`, underruns y cortes al
-  liberar canal; la parte de frases MSOUND ya está medida en la captura de host.
+- Reproducido en dispositivo (v0.39, Adreno 610 a 3x): 27–51 fps en partido y 34 underruns de
+  audio (350 ms). El coste por cuadro (GE 10–16 ms, juego 9–13 ms) impide sostener 60 fps; falta
+  reducirlo. Las frases MSOUND ya están medidas en host, PPSSPPHeadless y dispositivo (completas,
+  sin solapes).
 - Probar controles más allá del primer menú; audio, vídeo y guardado.
 - Firmware sin implementar visto al ejecutar: `0x469989AD` (scePower), `sceImposeSetLanguageMode`,
   `sceUtilityLoadModule`, `sceMp3InitResource`, `__sceSasGetOutputmode`. La lista inicial completa

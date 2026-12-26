@@ -26,6 +26,8 @@ RE_VOZ = re.compile(r"\[voz\] ev=(\w+) t=([0-9.]+) aid=(\d+) hash=([0-9a-f]+)"
                     r" dec=(-?\d+) fin=(\d+) llam=(\d+) activas=(\d+)")
 RE_REL = re.compile(r"\[audio\] t=([0-9.]+) ch(\d+) release with (\d+) frames still queued \(([0-9.]+) ms\)")
 RE_UND = re.compile(r"\[audio\] t=([0-9.]+) underrun ch(\d+): (\d+) of (\d+) frames queued")
+RE_REND = re.compile(r"\[rendimiento\] ([0-9.]+) fps del juego, ([0-9.]+) imágenes/s, ([0-9.]+) ms por imagen")
+RE_CPU = re.compile(r"\[cpu\] por fotograma: juego ([0-9.]+) ms, GE ([0-9.]+) ms[^,]*, espera al GE ([0-9.]+) ms")
 RE_CAN = re.compile(r"\[canal\] t=([0-9.]+) ch(\d+): juego (\d+) muestras \(pico (\d+)%\), "
                     r"salida (\d+), en cola (\d+), perdidas (\d+), reservado (\d+)")
 RE_PEAK = re.compile(r"\[audio\] t=([0-9.]+) peak (\d+)% of full scale, least queued (\d+) frames "
@@ -72,9 +74,11 @@ def main():
     open_by_aid = {}
     releases = defaultdict(lambda: {"n": 0, "ms": 0.0, "max_ms": 0.0})
     underruns = defaultdict(int)
+    und_frames = defaultdict(int)
     lost = defaultdict(int)
     last_underruns = 0
     least_q = None
+    rend, cpu = [], []
     for ln in open(a.log, errors="replace"):
         m = RE_VOZ.search(ln)
         if m:
@@ -121,7 +125,17 @@ def main():
             continue
         m = RE_UND.search(ln)
         if m:
-            underruns[int(m.group(2))] += 1
+            ch = int(m.group(2))
+            underruns[ch] += 1
+            und_frames[ch] += max(0, int(m.group(4)) - int(m.group(3)))
+            continue
+        m = RE_REND.search(ln)
+        if m:
+            rend.append((float(m.group(1)), float(m.group(3))))
+            continue
+        m = RE_CPU.search(ln)
+        if m:
+            cpu.append((float(m.group(1)), float(m.group(2)), float(m.group(3))))
             continue
         m = RE_CAN.search(ln)
         if m:
@@ -189,9 +203,19 @@ def main():
             d = releases[ch]
             print("  ch%d: %d veces, max %.1f ms, total %.1f ms" % (ch, d["n"], d["max_ms"], d["ms"]))
     if underruns or any(lost.values()) or least_q is not None:
-        print("Audio: underruns por canal %s (total %d), pérdidas de anillo %s, menor cola %s"
-              % (dict(underruns), last_underruns, dict(lost),
-                 ("%.0f ms" % (least_q * 1000.0 / 44100.0)) if least_q is not None else "-"))
+        ms = {ch: n * 1000.0 / 44100.0 for ch, n in und_frames.items()}
+        print("Audio: underruns por canal %s (total %d) = %s ms sin datos; pérdidas de anillo %s; "
+              "menor cola %s; contador del log %d"
+              % (dict(underruns), sum(underruns.values()),
+                 {ch: round(ms[ch], 1) for ch in sorted(ms)}, dict(lost),
+                 ("%.0f ms" % (least_q * 1000.0 / 44100.0)) if least_q is not None else "-",
+                 last_underruns))
+    if rend:
+        print("Rendimiento por bloques de 15 s: fps " + " ".join("%.1f" % f for f, _ in rend))
+        print("  ms/imagen " + " ".join("%.1f" % d for _, d in rend))
+    if cpu:
+        print("CPU por cuadro (juego/GE/espera GE ms): " + " ".join(
+            "%.1f/%.1f/%.1f" % c for c in cpu))
     print()
     print("Por clip: hash\tid\tn\tfin\tcortadas\tsolapes\tperdidas_ms")
     for h, d in sorted(per.items(), key=lambda kv: (-kv[1]["cortadas"], -kv[1]["n"], kv[0])):
