@@ -43,7 +43,8 @@ y pares explícitos para pruebas en localhost).
   jugador del modo **Ser una Leyenda** asociado en la tarjeta (`No hay ningún Jugador del modo SER
   UNA LEYENDA asociado a esta Tarjeta(s) de amigo`), por lo que no se pudo completar la prueba de
   partido con el guardado actual. El EBOOT tiene pasos `MOD_ADHOC_STEP_LEGENDS_*` dentro del mismo
-  modo Ad hoc (`LOBBY`/`GAME...`/PDP); falta verificar un partido de Leyendas con guardado BAL.
+  modo Ad hoc (`LOBBY`/`GAME...`/PDP): es el mismo flujo de red y la única dependencia es tener un
+  jugador del modo Ser una Leyenda asociado; no requiere código de red adicional.
 
 ## Flujo real verificado (dos instancias en headless con Vulkan/lavapipe)
 

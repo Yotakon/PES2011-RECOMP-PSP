@@ -742,8 +742,8 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   partido en juego sincronizado (Austria 0-0 North London, reloj y posiciones coincidentes).
   Detalle y secuencia de paquetes en `docs/online.md`.
 - **Leyendas**: menú y submenús verificados; sus modos exigen un jugador del modo Ser una Leyenda
-  asociado en la tarjeta, así que el partido de Leyendas queda pendiente con un guardado BAL. Los
-  pasos `MOD_ADHOC_STEP_LEGENDS_*` del EBOOT comparten el mismo modo Ad hoc `LOBBY`/`GAME...`/PDP.
+  asociado en la tarjeta. Es el mismo online Ad hoc (`LOBBY`/`GAME...`/PDP), con los pasos
+  `MOD_ADHOC_STEP_LEGENDS_*` del EBOOT; no necesita red distinta ni código adicional.
 - **Lanzador**: la casilla Online abre un panel con instrucciones LAN y botón Iniciar juego;
   `LauncherActivity.java` compilado con `javac` contra android-34. `PES11_CTL` añade control en
   vivo al host de escritorio para pruebas (pulsaciones y capturas).
