@@ -12,7 +12,7 @@ Comprueba:
   - Cada cuerpo: GEOM vfmt 1 valido, SKEL de 19 huesos y todos los joints < 19.
 
 Uso:
-  verificar_ps2_jugador.py [--bodies DIR] [--anims DIR] [--help]
+  verificar_ps2_jugador.py [--bodies DIR] [--anims DIR] [--faces DIR] [--hair DIR]
 """
 import argparse
 import math
@@ -72,6 +72,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bodies", default=os.path.join(ROOT, "assets/players_ps2/bodies"))
     ap.add_argument("--anims", default=os.path.join(ROOT, "assets/players_ps2/animations"))
+    ap.add_argument("--faces", default=os.path.join(ROOT, "assets/players_ps2/faces"))
+    ap.add_argument("--hair", default=os.path.join(ROOT, "assets/players_ps2/hair"))
     a = ap.parse_args()
 
     bodies = sorted(f for f in os.listdir(a.bodies) if f.endswith(".p11m"))
@@ -158,12 +160,30 @@ def main():
                     break
     print("animaciones=%d pistas=%d validas=%d sin_cola=%d vacias=%d fotogramas=%d" % (
         na, ntracks, nvalid, nraw, nempty, nframes))
+    for nombre, dirp in (("caras", a.faces), ("pelos", a.hair)):
+        if not dirp or not os.path.isdir(dirp):
+            continue
+        files = sorted(f for f in os.listdir(dirp) if f.endswith(".p11m"))
+        if not files:
+            continue
+        ok = 0
+        for f in files:
+            m = P.read_p11m(os.path.join(dirp, f))
+            e, r = P.validate(m)
+            if e:
+                errs.append("%s %s: %s" % (nombre, f, "; ".join(e)))
+            elif r.get("vertex_format") != 2 or r.get("ntextures") != 1:
+                errs.append("%s %s: vfmt=%s tex=%s" % (
+                    nombre, f, r.get("vertex_format"), r.get("ntextures")))
+            else:
+                ok += 1
+        print("%s=%d validos=%d" % (nombre, len(files), ok))
     if errs:
         print("ERRORES: %d" % len(errs))
         for x in errs[:30]:
             print("  " + x)
         return 1
-    print("OK: modelo completo y todas las animaciones comparten el SKEL y aplican sin errores")
+    print("OK: cuerpos/animaciones/caras/pelos validados sin errores")
     return 0
 
 

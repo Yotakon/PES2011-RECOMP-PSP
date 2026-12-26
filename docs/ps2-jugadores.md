@@ -326,3 +326,45 @@ python3 tools/jugador_ps2_a_p11m.py ~/ps2work/0_text.afs 1187 --obj 1187.obj
   1187 con kit 6685 + piel 6 + botin: 3 texturas, 1 388 220 B, `verificado=True` y
   `p11m validate` VALIDO. La asignacion fina de visibilidad/material/UV de overlays
   (previa contra GS) y las caras/pelo/balon como `.p11m` siguen pendientes.
+
+## Caras y pelos PS2 a `.p11m` (26/12/2026)
+
+Herramienta nueva `tools/cara_pelo_ps2_a_p11m.py` (mismo proceso que estadios y
+cuerpos: `--vif/--vif-detalle/--vif-hex`, `--obj`, escritura con relectura y
+`verificar_p11m()` contra la reconstruccion).
+
+```sh
+python3 tools/cara_pelo_ps2_a_p11m.py ~/ps2work/0_text.afs --lista --tipo cara
+python3 tools/cara_pelo_ps2_a_p11m.py ~/ps2work/0_text.afs 1501 cara_1501.p11m
+python3 tools/cara_pelo_ps2_a_p11m.py ~/ps2work/0_text.afs 3568 pelo_3568.p11m
+python3 tools/cara_pelo_ps2_a_p11m.py ~/ps2work/0_text.afs --todos assets/players_ps2
+python3 tools/cara_pelo_ps2_a_p11m.py ~/ps2work/0_text.afs 1501 --obj 1501.obj
+```
+
+- **Caras:** `1501-3100` (1600) y `8699-8779` (81; mismo formato de malla y textura
+  pero sin bloque de LOD bajo). En `1501-3100` el bloque 0 es el modelo principal
+  (1 hueso, 5 nodos, 6-7 trozos), el bloque 1 es el **LOD bajo** (158 v / 241 t
+  tras omitir 32 degenerados, misma caja) y el bloque 2 la textura. `--lod 1`
+  convierte el LOD bajo; en los `.p11m` principales se anota en META.
+  Ejemplo 1501: 353 v, 337 t (48 degenerados omitidos), 6 secciones, 5 materiales.
+- **Pelos:** `3568-5167` (1600), bloque 0 modelo (1 hueso, 2 nodos, 1-22 trozos;
+  3568: 263 v, 356 t, 43 degenerados), bloque 1 textura 128x128, bloque 2 mip
+  64x64. Los `5169-6247` sin textura embebida no se convierten en este hito.
+- **Texturas:** 8 bits CSM1 128x128 (`0x80` cabecera + `0x400` paleta + `0x4000`
+  indices). El mip 64x64 es real: en caras son 4096 B al final del bloque 2; en
+  pelos es el bloque 2 (4224 B reutilizando la paleta del bloque 1, o 5248 B con
+  paleta propia cuando `fmt & 0x400`, p. ej. 6213). Los mips 32x32..1x1 se generan
+  desde el mip real de 64x64; alfa minimo 255 en los ejemplos (blend 0).
+- **Geometria:** V3-16 pos `/32`, V3-16 normal `/32767` negada (PS2 apunta hacia
+  dentro: 337/351 en 1501, 64/64 en 5169, 312/312 en 6213), V2-16 UV `/4096`,
+  indices con ADC y paridad GS. Salida `GEOM vfmt 2` (estatico con normales y color
+  blanco; estos modelos no traen V4-8/V1-16), `MATL` por nodo/categoria con la
+  textura embebida, `TEX` completa, `BOUNDS` y `META`. Coordenadas locales de
+  cabeza; el montaje en el hueso `0x10` (escala/offset) queda pendiente.
+- **Assets:** 1681 caras (163,8 MB; 593 717 v, 566 497 t, 11 627 secciones,
+  8 405 materiales) y 1600 pelos (152,5 MB; 462 522 v, 531 870 t, 14 904
+  secciones, 4 274 materiales) en `assets/players_ps2/faces/` y `hair/`.
+  `verificar_ps2_jugador.py` ampliado comprueba caras y pelos: 1681/1681 y
+  1600/1600 validos (`GEOM vfmt 2`, 1 textura) junto a 73/73 cuerpos y 212/212
+  animaciones. Muestras 1501 y 3568 cargan y renderizan en lavapipe (5 y 2 draw
+  calls).

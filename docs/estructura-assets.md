@@ -11,6 +11,11 @@ assets/
     hair/                pelo .p11m (<ID>.p11m)
     bodies/              cuerpos .p11m (<ID>.p11m)
     kits/               equipaciones .p11m
+  players_ps2/
+    bodies/              cuerpos PS2 .p11m (73)
+    animations/          animaciones PS2 .p11m (212)
+    faces/               caras PS2 .p11m (1681: 1501-3100 + 8699-8779)
+    hair/                pelos PS2 .p11m (1600: 3568-5167)
   textures/              texturas sueltas compartidas (PNG/RGBA)
   balls/                 balones .p11m
   audio/                 audio convertido
