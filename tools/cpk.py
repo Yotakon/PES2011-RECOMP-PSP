@@ -8,7 +8,10 @@ FileOffset/ExtractSize. Los FileOffset son relativos a min(ContentOffset, TocOff
 Las entradas de texto se extraen tal cual (sin CRILAYLA).
 
   cpk.py list FICHERO.cpk [--grep TEXTO]
-  cpk.py extract FICHERO.cpk DIR_SALIDA [--grep TEXTO] [--name NOMBRE]
+  cpk.py extract FICHERO.cpk DIR_SALIDA [--grep TEXTO] [--name NOMBRE|ID]
+
+Soporta CPK con TOC (nombres) y CPK con ITOC (solo ID, como 0TEXT.cpk): en estos las
+entradas se llaman ID00000.bin, ID00001.bin... (--name 1218 tambien vale por ID).
 
 overlays_cpk.py reutiliza _chiper, crilayla y parse_utf para los ITOC de OVER.cpk.
 """
@@ -145,11 +148,37 @@ def parse_utf(data, off):
     return rows
 
 
+def _itoc_rows(d, hdr):
+    """Filas de un CPK con ITOC (sin TOC con nombres): solo ID y FileSize."""
+    itoc = hdr["ItocOffset"] + 0x10
+    table = d[itoc:itoc + hdr["ItocSize"]]
+    if table[:4] != b"@UTF":
+        table = _chiper(table)
+    outer = parse_utf(table, 0)[0]
+    data_area = 8 + struct.unpack_from(">L", table, 16)[0]
+    raw = []
+    for k in ("DataL", "DataH"):
+        raw += parse_utf(table, data_area + outer[k][0])
+    if len(raw) != hdr["Files"]:
+        raise SystemExit("ITOC: %d filas, se esperaban %d" % (len(raw), hdr["Files"]))
+    rows = []
+    off = hdr["ContentOffset"]
+    for r in sorted(raw, key=lambda r: r["ID"]):
+        rid, size = int(r["ID"]), int(r["FileSize"])
+        rows.append({"ID": rid, "FileName": "ID%05d.bin" % rid,
+                     "DirName": "", "FileOffset": off, "FileSize": size,
+                     "ExtractSize": size})
+        off += (size + hdr["Align"] - 1) // hdr["Align"] * hdr["Align"]
+    return rows
+
+
 def read_cpk(path):
     d = open(path, "rb").read()
     if d[:4] != b"CPK ":
         raise SystemExit("no es CPK: %r" % d[:4])
     hdr = parse_utf(d, 0x10)[0]
+    if hdr.get("TocOffset", 0) == 0 and hdr.get("ItocOffset", 0) > 0:
+        return d, hdr, _itoc_rows(d, hdr), 0
     toc = parse_utf(d, hdr["TocOffset"] + 0x10)
     add = min(hdr["ContentOffset"], hdr["TocOffset"])
     return d, hdr, toc, add
@@ -176,7 +205,8 @@ def main():
         path = os.path.join(r.get("DirName", ""), r.get("FileName", "")).replace("\\", "/")
         if grep and grep not in path.lower():
             continue
-        if a.name and r.get("FileName", "") not in a.name and path not in a.name:
+        if a.name and r.get("FileName", "") not in a.name and path not in a.name \
+                and str(r.get("ID", "")) not in a.name and ("ID%05d.bin" % int(r.get("ID", -1))) not in a.name:
             continue
         off = add + int(r["FileOffset"])
         sz = int(r["FileSize"])

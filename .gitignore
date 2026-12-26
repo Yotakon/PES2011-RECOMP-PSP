@@ -4,6 +4,7 @@
 *.elf
 *.BIN
 *.cpk
+/assets/
 /build/
 *.o
 *.log

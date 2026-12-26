@@ -4,6 +4,8 @@ Recompilación estática de Pro Evolution Soccer 2011 (PSP, ULUS10553) a código
 
 **Estado: el objetivo es Android con Vulkan (en preparación). En escritorio (Linux) llega a la selección de idioma. Todavía no es jugable.**
 
+**Objetivo final (2026-12-26): motor nativo propio en orden GPU -> CPU -> audio. Fase 0 (inventario del juego base) en [`docs/fase0-base.md`](docs/fase0-base.md); formato de modelos propio en [`docs/p11m-formato.md`](docs/p11m-formato.md).**
+
 ```sh
 tools/build.sh ULUS10553_EBOOT.BIN ULUS10553.iso OVER.cpk
 ```

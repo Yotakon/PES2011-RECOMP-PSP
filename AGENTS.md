@@ -3,6 +3,13 @@
 ## Objetivo
 Mejorar, depurar y avanzar la recompilación estática de Pro Evolution Soccer 2011 (PSP / MIPS Allegrex) manteniendo el código limpio, compilable y sin regresiones en lo ya funcional.
 
+## Objetivo final: motor nativo propio (2026-12-26)
+Sustituir el motor por uno propio en este orden: **1) GPU**, con motor gráfico y assets propios (modelos `.p11m`, texturas, empaquetado `.p11p`); **2) CPU**, con lógica nativa propia (IA, física, animación, bucle de juego); **3) audio**, con motor de audio propio.
+
+- El motor solo lee `.p11m`/`.p11p`; los datos de PES 2011 PSP, PS2, PES 2011/2013 PC y PES 2021 se convierten offline a nuestro formato. Primero se trabaja con el juego base (`0TEXT.cpk`).
+- Alcance gráfico: partido y menús nativos; mallas de mayor poligonía solo para jugadores (caras/cuerpos convertidos; texturas de jugador hasta 512x512); estadios PS2 equivalentes con texturas originales; sombras, lluvia/nieve, pasto simple interactivo con pies/balón y calidad escalable por GPU (Adreno 610 como caso mínimo, 650 como objetivo de margen).
+- Plan por fases y especificación en `docs/fase0-base.md` y `docs/p11m-formato.md`.
+
 ## Reglas generales
 - Todos los procesos se realizarán sin aproximaciones, sin heurísticas ni invenciones.
 - Responder siempre de forma concisa y directo al grano: máximo 3 viñetas cortas cuando aplique, sin introducciones, saludos innecesarios ni conclusiones; priorizar datos o pasos concretos sin relleno.

@@ -1,0 +1,85 @@
+# Formato `.p11m` y empaquetado `.p11p` (motor propio de PES 2011)
+
+Especificación inicial de Fase 0 (2026-12-26). Se puede ampliar con bloques nuevos sin
+romper los existentes: el motor solo interpreta lo que conoce y salta el resto por tamaño.
+
+## Principio
+
+El conversor hace **todo** el trabajo pesado fuera del juego: el runtime no decodifica
+formatos de PES 2011/2013/2021, no descomprime texturas, no reordena índices, no calcula
+LODs ni mipmaps ni fusiona datos. Cada `.p11m` contiene vértices en el layout exacto de
+los shaders del motor, índices finales, materiales resueltos y texturas listas para subir.
+El motor solo lee, valida y sube a GPU.
+
+## Cabecera (16 bytes, little-endian)
+
+```
++0x00  char     magic[4]      "P11M"
++0x04  u32      version       1
++0x08  u32      flags         bits: 1 = tiene LODs, 2 = tiene skin, 4 = tiene morphs,
+                                   8 = tiene animación, 16 = texturas comprimidas GPU
++0x0C  u32      nblocks
+```
+
+Cada bloque va seguido, alineado a 4 bytes, con esta cabecera de 12 bytes:
+
+```
++0x00  u32      tipo
++0x04  u32      tamaño       bytes de datos (sin contar la cabecera ni el relleno)
++0x08  u32      versión      versión del bloque (0 = inicial)
+```
+
+Un lector que no conoce un tipo salta `tamaño` (más el relleno a 4). Los tipos y campos
+son little-endian; todos los offsets internos son relativos al inicio de los datos del
+bloque.
+
+## Bloques
+
+| Tipo | Nombre | Contenido |
+|---:|---|---|
+| 1 | `GEOM` | Secciones por material: rango de índices, topología (triángulos, tira o abanico ya listos como lista de triángulos o con índice de reinicio), LODs; vértices con layout explícito (posición f32x3 + normal i16x4 normalizado + UV f32x2 + tangente i16x4 opcional + huesos/índices/pesos si hay skin) e índices u16 o u32 |
+| 2 | `MATL` | Materiales: id de pipeline/shader, estado de mezcla, cull, prueba de alpha, profundidad, color base, parámetros de luz/niebla/roughness; índice de textura por slot; nombre |
+| 3 | `TEX` | Imágenes listas para Vulkan: ancho, alto, formato (RGBA8 o comprimido GPU: ASTC/ETC2/BC según plataforma), número de mips, datos tal cual por nivel |
+| 4 | `SKEL` | Huesos: nombre, padre, TRS local de reposo, matriz inversa de bind; máximo previsto 64 huesos por modelo |
+| 5 | `MORPH` | Blendshapes: nombre, peso inicial, deltas dispersos de posición/normal/UV |
+| 6 | `ANIM` | Clips: nombre, duración, fps, canales por hueso (traslación/rotación cuaternión/escala), fotogramas ya muestreados o con interpolación lineal/slerp |
+| 7 | `LOD` | Tabla de niveles: rango de distancia y rango de índices de `GEOM` por LOD |
+| 8 | `BOUNDS` | Caja envolvente y esfera por LOD (para culling y selección de LOD) |
+| 9 | `META` | Nombre, origen (ID de PES 2011 PSP, o fuente PS2/PC/PES 2021), autor, hash del origen, notas |
+| 10 | `SHADER` | Permutación/parámetros del shader propio y hashes de compatibilidad de pipeline |
+
+Reglas de `GEOM`/`SKEL`: los índices de hueso y los pesos se validan en el conversor
+(pesos normalizados, máximo de influencias por vértice 4 si se usa skinning). Los LODs se
+generan o seleccionan en el conversor; el runtime solo elige uno. `TEX` guarda los mips
+completos; el runtime no genera mips.
+
+## Empaquetado `.p11p`
+
+Un pack es un contenedor de assets ya en formato de motor:
+
+```
++0x00  char  magic[4]   "P11P"
++0x04  u32   version    1
++0x08  u32   nentries
++0x0C  u32   plataforma 0 = común/RGBA8, 1 = Android (ASTC/ETC2), 2 = escritorio
++0x10  u32   tabla_off
++0x14  u32   datos_off
+```
+
+La tabla de entradas contiene `{u32 id; u32 tipo; u32 offset; u32 size; u32 hash}` y
+`offset` apunta a los datos de un `.p11m` o a un bloque de recurso (texturas compartidas,
+audio, etc.). Los bloques se alinean a 16 bytes. El pack no comprime por encima del
+formato de cada recurso: el dispositivo lo lee directamente (o lo copia a memoria/GPU) sin
+transformar nada. Si una plataforma necesita otro formato de textura, el empaquetador
+genera la variante correspondiente.
+
+## Compatibilidad y validación
+
+- `version` de cabecera cambia solo si cambia la estructura global; bloques nuevos no la
+  cambian.
+- El conversor (`tools/p11m_*.py`) valida: offsets y tamaños dentro de límites, índices
+  dentro del rango de vértices, huesos existentes, pesos normalizados, texturas con mip
+  chain completa, ausencia de NaN y coherencia de LODs.
+- La especificación nace de `P6M v1` de PES 6 (mismos conceptos: secciones, materiales,
+  texturas embebidas, morphs, esqueleto, skin, animaciones), pero orientada a precocinar
+  el runtime y añadir LODs, bounds y shaders propios.

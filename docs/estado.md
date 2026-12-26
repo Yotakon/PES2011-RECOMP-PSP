@@ -608,3 +608,10 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   propios y puerto 2 sin pulsar, compatibilidad `psp_ctrl_set`); el binario headless arranca 8 s
   sin errores y enlaza `psp_orig_ps2_snapshot` y los dos hooks. Queda pendiente la prueba en
   partido/dispositivo y localizar la predicción del balón a 60 Hz de PS2 2011.
+
+## 2026-12-26: objetivo motor nativo propio y Fase 0 (juego base)
+
+- **Objetivo fijado (en `AGENTS.md`):** sustituir el motor por uno propio en orden **GPU → CPU → audio**. Fase GPU: motor gráfico y assets propios (`.p11m`/`.p11p`), partido/menús nativos, mallas de jugador de mayor poligonía convertidas desde PES 2011/2013 PC y PES 2021 (caras/cuerpos), texturas de jugador hasta 512x512, estadios PS2 con texturas originales, sombras, lluvia/nieve y pasto simple interactivo con pies/balón; calidad escalable (Adreno 610 mínimo, 650 con margen). Después CPU nativa (IA/física/animación) y por último audio propio.
+- **Fase 0 (base):** inventariado `0TEXT.cpk` de `ULUS10553.iso` (232 660 802 B; SHA-256 `39432e…ce6cef`): **9110 entradas**, 223 350 200 B almacenados, 265 528 076 B desempaquetados medidos; 7756 zlib, 404 crudos, 940 contenedores anidados sin identificar, 10 cortos. Resumen y rangos en `docs/fase0-base.md`; datos y TSV en `assets/` (ignorado por git).
+- **Herramientas:** `tools/cpk.py` ahora lee CPK con ITOC (solo ID, como `0TEXT.cpk`) y extrae por ID; nueva `tools/inventario_0text.py` (inventario + `--tsv`/`--resumen`) probada con `0TEXT.cpk`. Especificación inicial de `.p11m`/`.p11p` en `docs/p11m-formato.md`.
+- **Siguiente (Fase 1):** conversor de modelos/texturas base (cuerpo 1218/1220, cara 1534, pelo 3601, piel 6416, estadio 8885) a `.p11m` y validador; resolver los 940 contenedores anidados y nodo→hueso de dedos/animación raíz.
