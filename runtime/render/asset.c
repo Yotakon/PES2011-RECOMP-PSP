@@ -36,13 +36,10 @@ static float rdf32(const uint8_t *p) {
 
 void p11m_model_free(p11m_model *m) {
     if (!m) return;
-    free(m->pos); free(m->nrm); free(m->uv); free(m->rgba); free(m->joints); free(m->weights);
+    free(m->pos); free(m->nrm); free(m->uv); free(m->rgba);
     free(m->idx); free(m->sec); free(m->mats);
     for (uint32_t i = 0; i < m->ntex; i++) free(m->tex[i].data);
     free(m->tex);
-    free(m->morph);
-    free(m->bones);
-    free(m->anims);
     memset(m, 0, sizeof *m);
 }
 
@@ -122,9 +119,11 @@ static int load_raw(uint8_t *raw, size_t flen, const char *path, p11m_model *M,
         M->sec[i].mat = rd32(s + 0);
         M->sec[i].first_index = rd32(s + 4);
         M->sec[i].index_count = rd32(s + 8);
-        M->sec[i].node = rd32(s + 24);
-        M->sec[i].cat = 0;
-        M->sec[i].flags = rd32(s + 28);
+        M->sec[i].first_vertex = rd32(s + 12);
+        M->sec[i].vertex_count = rd32(s + 16);
+        M->sec[i].topo = rd32(s + 20);
+        M->sec[i].slot = rd32(s + 24);
+        M->sec[i].chunk = rd32(s + 28);
     }
 
     /* ---- TEX ---- */
@@ -177,18 +176,17 @@ static int load_raw(uint8_t *raw, size_t flen, const char *path, p11m_model *M,
         p11m_mat *d = &M->mats[i];
         memcpy(d->name, s, 32);
         d->name[31] = 0;
-        uint32_t shader = rd32(s + 32), blend = rd32(s + 36), atest_ref = rd32(s + 40);
+        d->shader = rd32(s + 32);
+        d->blend = rd32(s + 36);
+        d->atest_ref = rd32(s + 40);
+        d->cull = rd32(s + 44);
         uint32_t tex_index = rd32(s + 48);
-        uint32_t flags = rd32(s + 52);
-        (void)shader; (void)flags;
         d->tex = (tex_index < ntex) ? (int)tex_index : -1;
-        d->blend = (blend == 1u) ? 1 : 0;
-        d->blend_a = 2; d->blend_b = 3; d->blend_eq = 0;   /* SRC_ALPHA / ONE_MINUS_SRC_ALPHA / ADD */
-        d->atest = 0;
-        d->atest_ref = (uint8_t)(atest_ref > 255u ? 255u : atest_ref);
+        d->flags = rd32(s + 52);
+        d->src_tex_id = rd32(s + 56);
+        d->src_slot = rd32(s + 60);
+        d->src_chunk = rd32(s + 64);
         for (int k = 0; k < 4; k++) d->base_color[k] = rdf32(s + 68 + (uint32_t)k * 4u);
-        d->uv_scale[0] = d->uv_scale[1] = 1.0f;
-        d->uv_offset[0] = d->uv_offset[1] = 0.0f;
     }
     for (uint32_t i = 0; i < nsec; i++)
         if (M->sec[i].mat >= nmat) { free(raw); p11m_model_free(M); return fail(err, errlen, "%s: seccion con material %u >= %u", path, M->sec[i].mat, nmat); }

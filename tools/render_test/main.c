@@ -3,10 +3,9 @@
  * Carga un p11m o una entrada p11m de un p11p, lo encuadra automáticamente, lo dibuja con
  * el motor Vulkan propio (sin GE ni ventana) y escribe un PPM.
  *
- *   render_test <modelo.p6m|pack.p6pak> <salida.ppm> [--entry ID] [--width N] [--height N]
+ *   render_test <modelo.p11m|pack.p11p> <salida.ppm> [--entry ID] [--width N] [--height N]
  *               [--yaw GRADOS] [--pitch GRADOS] [--fov GRADOS] [--dist FACTOR] [--light 0..1]
- *               [--morph INDICE:PESO ...] [--anim INDICE:TIEMPO] [--quad]
- *               [--frames N] [--no-readback]
+ *               [--quad] [--frames N] [--no-readback]
  */
 #include "render.h"
 
@@ -29,7 +28,7 @@ static void mat4_view(float m[16], const float center[3], float yaw_deg, float p
     const float yaw = yaw_deg * 3.14159265358979323846f / 180.0f;
     const float pitch = pitch_deg * 3.14159265358979323846f / 180.0f;
     const float cy = cosf(yaw), sy = sinf(yaw), cp = cosf(pitch), sp = sinf(pitch);
-    /* Mismas convenciones que p6m_view: cámara mirando a -Z, Y arriba. */
+    /* Cámara de prueba: mira a -Z, Y arriba (no es la cámara de PES 2011). */
     const float r0[3] = { cy, 0.0f, sy };
     const float r1[3] = { sp * sy, cp, -sp * cy };
     const float r2[3] = { cp * sy, -sp, -cp * cy };
@@ -58,7 +57,7 @@ static void mat4_proj_vk(float m[16], float fov_deg, float aspect, float near, f
 
 static void usage(FILE *f) {
     fprintf(f,
-            "uso: render_test <modelo.p6m|pack.p6pak> <salida.ppm> [opciones]\n"
+            "uso: render_test <modelo.p11m|pack.p11p> <salida.ppm> [opciones]\n"
             "  --entry ID      id de entrada p11p (por defecto, la primera malla type=2)\n"
             "  --width N       ancho del target (640)\n"
             "  --height N      alto del target (480)\n"
@@ -67,8 +66,6 @@ static void usage(FILE *f) {
             "  --fov GRADOS    campo de vision (55)\n"
             "  --dist FACTOR   distancia / tamano del modelo (2.4)\n"
             "  --light 0..1    fuerza de la luz direccional (0 por defecto; color horneado)\n"
-            "  --morph I:P     fija el peso del morph I (repelible)\n"
-            "  --anim I:T      evalua la animacion I en T segundos (una vez)\n"
             "  --quad          dibuja dos quads 2D encima (prueba de la capa 2D)\n"
             "  --frames N      repite el cuadro N veces y mide ms/cuadro (1)\n"
             "  --no-readback   no copia pixeles a CPU (prueba de rendimiento; no guarda PPM)\n"
@@ -82,9 +79,7 @@ int main(int argc, char **argv) {
     long entry = -1;
     int width = 640, height = 480, frames = 1;
     float yaw = 35.0f, pitch = -20.0f, fov = 55.0f, dist = 2.4f, light = 0.0f;
-    struct { uint32_t idx; float weight; } morphs[32];
-    int nmorphs = 0, add_quads = 0, no_readback = 0, anim_idx = -1;
-    float anim_time = 0.0f;
+    int add_quads = 0, no_readback = 0;
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "--entry") && i + 1 < argc) entry = strtol(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--width") && i + 1 < argc) width = atoi(argv[++i]);
@@ -97,20 +92,6 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--quad")) add_quads = 1;
         else if (!strcmp(argv[i], "--no-readback")) no_readback = 1;
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--anim") && i + 1 < argc) {
-            int idx = 0; float tm = 0.0f;
-            if (sscanf(argv[++i], "%d:%f", &idx, &tm) != 2) {
-                fprintf(stderr, "render_test: --anim espera INDICE:TIEMPO\n"); return 2;
-            }
-            anim_idx = idx; anim_time = tm;
-        }
-        else if (!strcmp(argv[i], "--morph") && i + 1 < argc && nmorphs < 32) {
-            unsigned idx = 0; float w = 0.0f;
-            if (sscanf(argv[++i], "%u:%f", &idx, &w) != 2) {
-                fprintf(stderr, "render_test: --morph espera INDICE:PESO\n"); return 2;
-            }
-            morphs[nmorphs].idx = idx; morphs[nmorphs].weight = w; nmorphs++;
-        }
         else { fprintf(stderr, "render_test: opcion desconocida '%s'\n", argv[i]); usage(stderr); return 2; }
     }
     if (dist < 0.2f) dist = 0.2f;
@@ -123,17 +104,6 @@ int main(int argc, char **argv) {
     if (no_readback) render_engine_set_readback(e, 0);
     render_mesh *m = render_mesh_load(e, asset, entry, err, sizeof err);
     if (!m) { fprintf(stderr, "render_test: %s\n", err); render_engine_destroy(e); return 1; }
-    for (int i = 0; i < nmorphs; i++) {
-        if (render_mesh_set_morph(m, morphs[i].idx, morphs[i].weight) != 0) {
-            fprintf(stderr, "render_test: morph %u no existe\n", morphs[i].idx);
-            render_mesh_destroy(e, m); render_engine_destroy(e); return 1;
-        }
-    }
-    if (anim_idx >= 0 && render_mesh_set_animation(m, (uint32_t)anim_idx, anim_time) != 0) {
-        fprintf(stderr, "render_test: animacion %d no existe\n", anim_idx);
-        render_mesh_destroy(e, m); render_engine_destroy(e); return 1;
-    }
-
     float lo[3], hi[3], center[3];
     render_mesh_bounds(m, lo, hi);
     float rad = 0.0f;

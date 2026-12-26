@@ -67,9 +67,9 @@ _Static_assert(sizeof(render_pc) == 128, "push constants del motor: 128 B");
 
 typedef struct {
     float pos[3], nrm[3], uv[2];
-    uint8_t rgba[4], joints[4], weights[4], pad[4];
+    uint8_t rgba[4];
 } render_vertex;
-_Static_assert(sizeof(render_vertex) == 48, "vertice p11m: 48 B");
+_Static_assert(sizeof(render_vertex) == 36, "vertice p11m: 36 B");
 
 struct render_texture {
     VkImage img;
@@ -81,8 +81,9 @@ struct render_texture {
 typedef struct { float x, y, u, v, r, g, b, a; } quad_vertex;
 
 typedef struct {
-    float base_color[4], uv_scale[2], uv_offset[2];
-    uint8_t atest, atest_ref, blend, blend_a, blend_b, blend_eq;
+    float base_color[4];
+    uint32_t atest_ref;
+    uint8_t blend;
     VkDescriptorSet set;
     VkPipeline pipe;
 } render_material;
@@ -91,45 +92,11 @@ typedef struct {
     uint32_t first, count, mat;
 } render_section;
 
-typedef struct {
-    uint32_t count, flags;
-    float weight;
-    uint32_t *vidx;
-    float *dv, *dnv, *duv;
-} render_morph;
-
-typedef struct {
-    uint32_t parent;
-    char name[32];
-    float t[3], r[4], s[3], inv_bind[16];
-    uint8_t rig_kind, rig_t1;      /* 1 = t1_NN (rig vivo), 2 = t2_NN (local en rig_local) */
-    float rig_local[16];           /* local t2 con traslacion /2048 (espacio del rig vivo) */
-} render_bone;
-
-typedef struct {
-    uint32_t bone, path, nkeys;
-    float *times, *vals;
-} render_chan;
-
-typedef struct {
-    float duration, fps;
-    uint32_t nch;
-    render_chan *ch;
-} render_anim;
-
 struct render_mesh {
-    VkBuffer vbuf, ibuf, bbuf;
-    VkDeviceMemory vmem, imem, bmem;
-    void *bmap;
-    render_vertex *base;
+    VkBuffer vbuf, ibuf;
+    VkDeviceMemory vmem, imem;
     void *vmap;
-    render_morph *morph;
-    uint32_t nmorph;
-    render_bone *bones;
-    render_anim *anims;
-    uint32_t nanims;
-    uint32_t nv, nindices, nbones;
-    int rig_ok;                     /* huesos t1_00..18 + t2_NN con padre valido */
+    uint32_t nv, nindices;
     render_texture *tex;
     uint32_t ntex;
     render_material *mat;
@@ -425,24 +392,6 @@ static void destroy_engine_resources(render_engine *e) {
     free(e);
 }
 
-static VkBlendFactor blend_factor_sel(int sel, int is_src) {
-    switch (sel) {
-    case 0: return is_src ? VK_BLEND_FACTOR_DST_COLOR : VK_BLEND_FACTOR_SRC_COLOR;
-    case 1: return is_src ? VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR : VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
-    case 2: case 6: return VK_BLEND_FACTOR_SRC_ALPHA;
-    case 3: case 7: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    case 4: case 8: return VK_BLEND_FACTOR_DST_ALPHA;
-    case 5: case 9: return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
-    default: return VK_BLEND_FACTOR_CONSTANT_COLOR;
-    }
-}
-
-static VkBlendOp blend_eq_op(int eq) {
-    static const VkBlendOp EQ[6] = { VK_BLEND_OP_ADD, VK_BLEND_OP_SUBTRACT, VK_BLEND_OP_REVERSE_SUBTRACT,
-                                     VK_BLEND_OP_MIN, VK_BLEND_OP_MAX, VK_BLEND_OP_ADD };
-    return EQ[eq < 0 ? 0 : eq > 5 ? 5 : eq];
-}
-
 static int make_pipeline(render_engine *e, int blend, VkBlendFactor src, VkBlendFactor dst, VkBlendOp eq,
                          VkPipeline *out, char *err, size_t errlen) {
     VkResult r = VK_SUCCESS;
@@ -468,16 +417,14 @@ static int make_pipeline(render_engine *e, int blend, VkBlendFactor src, VkBlend
           .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = e->fs, .pName = "main" } };
     VkVertexInputBindingDescription bd = { .binding = 0, .stride = sizeof(render_vertex),
                                            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX };
-    VkVertexInputAttributeDescription ad[6] = {
+    VkVertexInputAttributeDescription ad[4] = {
         { .location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 0 },
         { .location = 1, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 12 },
         { .location = 2, .binding = 0, .format = VK_FORMAT_R32G32_SFLOAT, .offset = 24 },
-        { .location = 3, .binding = 0, .format = VK_FORMAT_R8G8B8A8_UNORM, .offset = 32 },
-        { .location = 4, .binding = 0, .format = VK_FORMAT_R8G8B8A8_UINT, .offset = 36 },
-        { .location = 5, .binding = 0, .format = VK_FORMAT_R8G8B8A8_UNORM, .offset = 40 } };
+        { .location = 3, .binding = 0, .format = VK_FORMAT_R8G8B8A8_UNORM, .offset = 32 } };
     VkPipelineVertexInputStateCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
                                                 .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &bd,
-                                                .vertexAttributeDescriptionCount = 6, .pVertexAttributeDescriptions = ad };
+                                                .vertexAttributeDescriptionCount = 4, .pVertexAttributeDescriptions = ad };
     VkPipelineInputAssemblyStateCreateInfo ia = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
                                                   .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
     VkPipelineViewportStateCreateInfo vp = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
@@ -518,14 +465,11 @@ static int make_pipeline(render_engine *e, int blend, VkBlendFactor src, VkBlend
 
 static int get_mesh_pipeline(render_engine *e, const p11m_mat *m, VkPipeline *out,
                              char *err, size_t errlen) {
+    /* Supuesto pendiente de verificar contra PES 2011: blend != 0 = alfa normal. */
     int blend = m->blend ? 1 : 0;
-    VkBlendFactor src = VK_BLEND_FACTOR_ONE, dst = VK_BLEND_FACTOR_ZERO;
+    VkBlendFactor src = blend ? VK_BLEND_FACTOR_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+    VkBlendFactor dst = blend ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ZERO;
     VkBlendOp eq = VK_BLEND_OP_ADD;
-    if (blend) {
-        src = blend_factor_sel(m->blend_a, 1);
-        dst = blend_factor_sel(m->blend_b, 0);
-        eq = blend_eq_op(m->blend_eq);
-    }
     for (int i = 0; i < e->nmpipes; i++)
         if (e->mpipes[i].blend == blend && e->mpipes[i].src == (int)src &&
             e->mpipes[i].dst == (int)dst && e->mpipes[i].eq == (int)eq) {
@@ -854,13 +798,11 @@ static render_engine *engine_create(int width, int height, void *window, char *e
         render_engine_destroy(e); return NULL;
     }
 
-    VkDescriptorSetLayoutBinding lbs[2] = {
-        { .binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-          .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT },
-        { .binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-          .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT } };
+    VkDescriptorSetLayoutBinding lbs = {
+        .binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT };
     VkDescriptorSetLayoutCreateInfo dli = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-                                            .bindingCount = 2, .pBindings = lbs };
+                                            .bindingCount = 1, .pBindings = &lbs };
     r = p_vkCreateDescriptorSetLayout(e->dev, &dli, NULL, &e->dsl);
     if (r != VK_SUCCESS) { render_engine_destroy(e); fail(err, errlen, "vkCreateDescriptorSetLayout (%d)", (int)r); return NULL; }
     VkPushConstantRange pcr = { .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -870,11 +812,9 @@ static render_engine *engine_create(int width, int height, void *window, char *e
                                        .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
     r = p_vkCreatePipelineLayout(e->dev, &pli, NULL, &e->pl);
     if (r != VK_SUCCESS) { render_engine_destroy(e); fail(err, errlen, "vkCreatePipelineLayout (%d)", (int)r); return NULL; }
-    VkDescriptorPoolSize ps[2] = {
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4096 },
-        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4096 } };
+    VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4096 };
     VkDescriptorPoolCreateInfo dpi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                                       .maxSets = 4096, .poolSizeCount = 2, .pPoolSizes = ps };
+                                       .maxSets = 4096, .poolSizeCount = 1, .pPoolSizes = &ps };
     r = p_vkCreateDescriptorPool(e->dev, &dpi, NULL, &e->dpool);
     if (r != VK_SUCCESS) { render_engine_destroy(e); fail(err, errlen, "vkCreateDescriptorPool (%d)", (int)r); return NULL; }
 
@@ -924,13 +864,6 @@ void render_engine_destroy(render_engine *e) {
     destroy_engine_resources(e);
 }
 
-#define RENDER_MAX_BONES 64
-
-static void mat4_identity(float m[16]) {
-    memset(m, 0, 16 * sizeof(float));
-    m[0] = m[5] = m[10] = m[15] = 1.0f;
-}
-
 static void mat4_mul_f(float out[16], const float a[16], const float b[16]) {
     for (int c = 0; c < 4; c++)
         for (int r = 0; r < 4; r++) {
@@ -938,62 +871,6 @@ static void mat4_mul_f(float out[16], const float a[16], const float b[16]) {
             for (int k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
             out[c * 4 + r] = s;
         }
-}
-
-static void mat4_trs(const float t[3], const float q_in[4], const float s[3], float m[16]) {
-    float q[4] = { q_in[0], q_in[1], q_in[2], q_in[3] };
-    float len = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-    if (len < 1e-12f) { q[0] = q[1] = q[2] = 0.0f; q[3] = 1.0f; len = 1.0f; }
-    const float x = q[0] / len, y = q[1] / len, z = q[2] / len, w = q[3] / len;
-    m[0] = (1.0f - 2.0f * y * y - 2.0f * z * z) * s[0];
-    m[1] = (2.0f * x * y + 2.0f * z * w) * s[0];
-    m[2] = (2.0f * x * z - 2.0f * y * w) * s[0];
-    m[3] = 0.0f;
-    m[4] = (2.0f * x * y - 2.0f * z * w) * s[1];
-    m[5] = (1.0f - 2.0f * x * x - 2.0f * z * z) * s[1];
-    m[6] = (2.0f * y * z + 2.0f * x * w) * s[1];
-    m[7] = 0.0f;
-    m[8] = (2.0f * x * z + 2.0f * y * w) * s[2];
-    m[9] = (2.0f * y * z - 2.0f * x * w) * s[2];
-    m[10] = (1.0f - 2.0f * x * x - 2.0f * y * y) * s[2];
-    m[11] = 0.0f;
-    m[12] = t[0]; m[13] = t[1]; m[14] = t[2]; m[15] = 1.0f;
-}
-
-static int bone_rest_matrices(const p11m_model *M, float skin[RENDER_MAX_BONES][16],
-                              char *err, size_t errlen) {
-    for (uint32_t i = 0; i < RENDER_MAX_BONES; i++) mat4_identity(skin[i]);
-    if (M->nbones > RENDER_MAX_BONES) {
-        return fail(err, errlen, "render: %u huesos supera el maximo %d", M->nbones, RENDER_MAX_BONES);
-    }
-    if (!M->nbones) return 0;
-    float local[RENDER_MAX_BONES][16], glob[RENDER_MAX_BONES][16];
-    uint8_t state[RENDER_MAX_BONES];
-    memset(state, 0, sizeof state);
-    for (uint32_t i = 0; i < M->nbones; i++)
-        mat4_trs(M->bones[i].t, M->bones[i].r, M->bones[i].s, local[i]);
-    for (uint32_t k = 0; k < M->nbones; k++) {
-        uint32_t chain[RENDER_MAX_BONES];
-        int n = 0;
-        uint32_t b = k;
-        while (state[b] != 1) {
-            if (n >= RENDER_MAX_BONES) return fail(err, errlen, "render: ciclo de huesos");
-            chain[n++] = b;
-            const uint32_t p = M->bones[b].parent;
-            if (p == 0xFFFFFFFFu || p >= M->nbones) break;
-            b = p;
-        }
-        for (int j = n - 1; j >= 0; j--) {
-            const uint32_t bi = chain[j];
-            const uint32_t p = M->bones[bi].parent;
-            if (p == 0xFFFFFFFFu || p >= M->nbones) memcpy(glob[bi], local[bi], 64);
-            else mat4_mul_f(glob[bi], glob[p], local[bi]);
-            state[bi] = 1;
-        }
-    }
-    for (uint32_t i = 0; i < M->nbones; i++)
-        mat4_mul_f(skin[i], glob[i], M->bones[i].inv_bind);
-    return 0;
 }
 
 static void bounds_of(const p11m_model *m, float lo[3], float hi[3]) {
@@ -1007,7 +884,7 @@ static void bounds_of(const p11m_model *m, float lo[3], float hi[3]) {
 }
 
 static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_id,
-                                 int filter, uint64_t cat_bits, char *err, size_t errlen) {
+                                 char *err, size_t errlen) {
     if (!e || !path) { fail(err, errlen, "render: argumentos invalidos"); return NULL; }
     p11m_model M;
     if (render_asset_load_p11m(path, entry_id, &M, err, errlen) != 0) return NULL;
@@ -1020,92 +897,7 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
     if (!m) { p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
     m->nv = M.nv;
     m->nindices = M.nt * 3u;
-    m->nbones = M.nbones;
     bounds_of(&M, m->lo, m->hi);
-    if (M.nbones > RENDER_MAX_BONES) {
-        render_mesh_destroy(e, m);
-        p11m_model_free(&M);
-        fail(err, errlen, "%s: %u huesos supera %d", path, M.nbones, RENDER_MAX_BONES);
-        return NULL;
-    }
-    if (make_buffer(e, (VkDeviceSize)RENDER_MAX_BONES * 16u * sizeof(float),
-                    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                    &m->bbuf, &m->bmem, &m->bmap, err, errlen) != 0) {
-        render_mesh_destroy(e, m);
-        p11m_model_free(&M);
-        return NULL;
-    }
-    {
-        float skin[RENDER_MAX_BONES][16];
-        if (bone_rest_matrices(&M, skin, err, errlen) != 0) {
-            render_mesh_destroy(e, m);
-            p11m_model_free(&M);
-            return NULL;
-        }
-        memcpy(m->bmap, skin, sizeof skin);
-    }
-
-    if (M.nbones) {
-        m->bones = (render_bone *)calloc(M.nbones, sizeof *m->bones);
-        if (!m->bones) { render_mesh_destroy(e, m); p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
-        for (uint32_t i = 0; i < M.nbones; i++) {
-            const p11m_bone *src = &M.bones[i];
-            render_bone *dst = &m->bones[i];
-            dst->parent = src->parent;
-            memcpy(dst->name, src->name, sizeof dst->name);
-            memcpy(dst->t, src->t, sizeof dst->t);
-            memcpy(dst->r, src->r, sizeof dst->r);
-            memcpy(dst->s, src->s, sizeof dst->s);
-            memcpy(dst->inv_bind, src->inv_bind, sizeof dst->inv_bind);
-        }
-        /* Mapa de huesos al rig vivo (una vez al cargar; set_live_rig no analiza nombres). */
-        unsigned seen = 0;
-        int rig_ok = 1;
-        for (uint32_t i = 0; i < M.nbones; i++) {
-            render_bone *dst = &m->bones[i];
-            int idx = -1;
-            if (sscanf(dst->name, "t1_%d", &idx) == 1 && idx >= 0 && idx < 19) {
-                dst->rig_kind = 1; dst->rig_t1 = (uint8_t)idx;
-                seen |= 1u << idx;
-            } else if (sscanf(dst->name, "t2_%d", &idx) == 1) {
-                if (dst->parent >= M.nbones) { rig_ok = 0; break; }
-                dst->rig_kind = 2;
-                mat4_trs(dst->t, dst->r, dst->s, dst->rig_local);
-                dst->rig_local[12] /= 2048.0f; dst->rig_local[13] /= 2048.0f; dst->rig_local[14] /= 2048.0f;
-            } else {
-                rig_ok = 0; break;
-            }
-        }
-        m->rig_ok = rig_ok && seen == 0x7FFFFu;
-    }
-    if (M.nanims) {
-        m->anims = (render_anim *)calloc(M.nanims, sizeof *m->anims);
-        if (!m->anims) { render_mesh_destroy(e, m); p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
-        m->nanims = M.nanims;
-        for (uint32_t a = 0; a < M.nanims; a++) {
-            const p11m_anim *sa = &M.anims[a];
-            render_anim *da = &m->anims[a];
-            da->duration = sa->duration; da->fps = sa->fps; da->nch = sa->nch;
-            if (!sa->nch) continue;
-            da->ch = (render_chan *)calloc(sa->nch, sizeof *da->ch);
-            if (!da->ch) { render_mesh_destroy(e, m); p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
-            for (uint32_t c = 0; c < sa->nch; c++) {
-                const p11m_chan *sc = &sa->ch[c];
-                render_chan *dc = &da->ch[c];
-                dc->bone = sc->bone; dc->path = sc->path; dc->nkeys = sc->nkeys;
-                if (!sc->nkeys) continue;
-                dc->times = (float *)malloc((size_t)sc->nkeys * sizeof(float));
-                dc->vals = (float *)malloc((size_t)sc->nkeys * 4u * sizeof(float));
-                if (!dc->times || !dc->vals) {
-                    render_mesh_destroy(e, m); p11m_model_free(&M);
-                    fail(err, errlen, "sin memoria"); return NULL;
-                }
-                memcpy(dc->times, sc->times, (size_t)sc->nkeys * sizeof(float));
-                memcpy(dc->vals, sc->vals, (size_t)sc->nkeys * 4u * sizeof(float));
-            }
-        }
-    }
 
     render_vertex *verts = (render_vertex *)calloc(M.nv, sizeof *verts);
     if (!verts) { render_mesh_destroy(e, m); p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
@@ -1115,11 +907,9 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
         v->uv[0] = M.uv[2u * i]; v->uv[1] = M.uv[2u * i + 1u];
         if (M.rgba) memcpy(v->rgba, M.rgba + 4u * i, 4);
         else memset(v->rgba, 255, 4);
-        if (M.joints) memcpy(v->joints, M.joints + 4u * i, 4);
-        if (M.weights) memcpy(v->weights, M.weights + 4u * i, 4);
     }
-    /* Agrupa los indices por material: una seccion p11m por material en vez de una por
-     * trozo/node (el estadio pasa de 183 a 32 draw calls y un cuerpo de 75 a 1). */
+    /* Agrupa los indices por material: un draw call por material en vez de uno por
+     * seccion del formato. */
     m->sec = (render_section *)calloc(M.nmats ? M.nmats : 1u, sizeof *m->sec);
     uint32_t *sorted_idx = (uint32_t *)malloc((size_t)M.nt * 3u * sizeof(uint32_t));
     if (!m->sec || !sorted_idx) {
@@ -1133,7 +923,6 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
         for (uint32_t k = 0; k < M.nsec; k++) {
             const p11m_section *sec = &M.sec[k];
             if (sec->mat != mat) continue;
-            if (filter && (sec->cat >= 64u || !((cat_bits >> sec->cat) & 1ull))) continue;
             if (sec->first_index > M.nt * 3u || sec->index_count > M.nt * 3u - sec->first_index) continue;
             uint32_t count = sec->index_count - sec->index_count % 3u;
             if (count < 3u) continue;
@@ -1148,12 +937,6 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
         }
     }
     if (!m->nsec) {
-        if (filter) {
-            free(sorted_idx); free(verts);
-            render_mesh_destroy(e, m); p11m_model_free(&M);
-            fail(err, errlen, "%s: ninguna seccion p11m con las categorias pedidas", path);
-            return NULL;
-        }
         const uint32_t count = M.nt * 3u;
         memcpy(sorted_idx, M.idx, (size_t)count * sizeof(uint32_t));
         out_idx = count;
@@ -1172,40 +955,8 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
         free(sorted_idx); free(verts); render_mesh_destroy(e, m); p11m_model_free(&M); return NULL;
     }
     m->vmap = vmap;
-    if (M.nmorph) {
-        m->base = verts;
-        m->nmorph = M.nmorph;
-        m->morph = (render_morph *)calloc(M.nmorph, sizeof *m->morph);
-        if (!m->morph) {
-            render_mesh_destroy(e, m); p11m_model_free(&M);
-            fail(err, errlen, "sin memoria"); return NULL;
-        }
-        for (uint32_t i = 0; i < M.nmorph; i++) {
-            const p11m_morph_chan *src = &M.morph[i];
-            render_morph *dst = &m->morph[i];
-            dst->count = src->count;
-            dst->flags = src->flags;
-            dst->weight = src->weight;
-            if (src->count) {
-                dst->vidx = (uint32_t *)malloc((size_t)src->count * sizeof(uint32_t));
-                dst->dv = (float *)malloc((size_t)src->count * 3u * sizeof(float));
-                if (src->dnv) dst->dnv = (float *)malloc((size_t)src->count * 3u * sizeof(float));
-                if (src->duv) dst->duv = (float *)malloc((size_t)src->count * 2u * sizeof(float));
-                if (!dst->vidx || !dst->dv || (src->dnv && !dst->dnv) || (src->duv && !dst->duv)) {
-                    render_mesh_destroy(e, m); p11m_model_free(&M);
-                    fail(err, errlen, "sin memoria"); return NULL;
-                }
-                memcpy(dst->vidx, src->vidx, (size_t)src->count * sizeof(uint32_t));
-                memcpy(dst->dv, src->dv, (size_t)src->count * 3u * sizeof(float));
-                if (src->dnv) memcpy(dst->dnv, src->dnv, (size_t)src->count * 3u * sizeof(float));
-                if (src->duv) memcpy(dst->duv, src->duv, (size_t)src->count * 2u * sizeof(float));
-            }
-        }
-        (void)render_mesh_set_morph(m, 0, m->morph[0].weight);
-    } else {
-        memcpy(m->vmap, verts, (size_t)M.nv * sizeof *verts);
-        free(verts);
-    }
+    memcpy(m->vmap, verts, (size_t)M.nv * sizeof *verts);
+    free(verts);
     memcpy(imap, sorted_idx, (size_t)m->nindices * sizeof(uint32_t));
     p_vkUnmapMemory(e->dev, m->imem);
     free(sorted_idx);
@@ -1227,14 +978,8 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
         const p11m_mat *src = &M.mats[i];
         render_material *dst = &m->mat[i];
         memcpy(dst->base_color, src->base_color, sizeof dst->base_color);
-        memcpy(dst->uv_scale, src->uv_scale, sizeof dst->uv_scale);
-        memcpy(dst->uv_offset, src->uv_offset, sizeof dst->uv_offset);
-        dst->atest = src->atest;
         dst->atest_ref = src->atest_ref;
-        dst->blend = src->blend;
-        dst->blend_a = src->blend_a;
-        dst->blend_b = src->blend_b;
-        dst->blend_eq = src->blend_eq;
+        dst->blend = src->blend ? 1 : 0;
         if (get_mesh_pipeline(e, src, &dst->pipe, err, errlen) != 0) {
             render_mesh_destroy(e, m); p11m_model_free(&M);
             return NULL;
@@ -1252,16 +997,11 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
                                      ? m->tex[src->tex].view : e->white.view;
         VkDescriptorImageInfo di = { .sampler = e->sampler, .imageView = view,
                                      .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorBufferInfo bi = { .buffer = m->bbuf, .offset = 0,
-                                      .range = RENDER_MAX_BONES * 16u * sizeof(float) };
-        VkWriteDescriptorSet wr[2] = {
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dst->set,
-              .dstBinding = 0, .descriptorCount = 1,
-              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &di },
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dst->set,
-              .dstBinding = 1, .descriptorCount = 1,
-              .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &bi } };
-        p_vkUpdateDescriptorSets(e->dev, 2, wr, 0, NULL);
+        VkWriteDescriptorSet wr = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dst->set,
+                                    .dstBinding = 0, .descriptorCount = 1,
+                                    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                    .pImageInfo = &di };
+        p_vkUpdateDescriptorSets(e->dev, 1, &wr, 0, NULL);
     }
 
     fprintf(stderr, "render: %s: %u vertices, %u triangulos, %u grupos (secciones p11m %u), %u materiales, %u texturas\n",
@@ -1271,139 +1011,7 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
 }
 
 render_mesh *render_mesh_load(render_engine *e, const char *path, long entry_id, char *err, size_t errlen) {
-    return mesh_load_ex(e, path, entry_id, 0, 0, err, errlen);
-}
-
-render_mesh *render_mesh_load_cats(render_engine *e, const char *path, long entry_id,
-                                   uint64_t cat_bits, char *err, size_t errlen) {
-    return mesh_load_ex(e, path, entry_id, 1, cat_bits, err, errlen);
-}
-
-uint32_t render_mesh_morph_count(const render_mesh *m) { return m ? m->nmorph : 0; }
-
-static void mesh_apply_morphs(render_mesh *m) {
-    memcpy(m->vmap, m->base, (size_t)m->nv * sizeof *m->base);
-    render_vertex *dst = (render_vertex *)m->vmap;
-    for (uint32_t c = 0; c < m->nmorph; c++) {
-        const render_morph *mc = &m->morph[c];
-        const float w = mc->weight;
-        if (w == 0.0f) continue;
-        for (uint32_t k = 0; k < mc->count; k++) {
-            const uint32_t vi = mc->vidx[k];
-            if (vi >= m->nv) continue;
-            render_vertex *v = &dst[vi];
-            for (int a = 0; a < 3; a++) v->pos[a] += w * mc->dv[3u * k + (uint32_t)a];
-            if (mc->dnv) for (int a = 0; a < 3; a++) v->nrm[a] += w * mc->dnv[3u * k + (uint32_t)a];
-            if (mc->duv) for (int a = 0; a < 2; a++) v->uv[a] += w * mc->duv[2u * k + (uint32_t)a];
-        }
-    }
-}
-
-int render_mesh_set_morph(render_mesh *m, uint32_t index, float weight) {
-    if (!m || !m->morph || index >= m->nmorph || !m->base || !m->vmap) return -1;
-    m->morph[index].weight = weight;
-    mesh_apply_morphs(m);
-    return 0;
-}
-
-uint32_t render_mesh_anim_count(const render_mesh *m) { return m ? m->nanims : 0; }
-
-static void sample_chan(const render_chan *c, float t, float out[4]) {
-    if (!c || !c->nkeys) return;
-    if (t <= c->times[0]) { memcpy(out, c->vals, 16); return; }
-    if (t >= c->times[c->nkeys - 1]) { memcpy(out, c->vals + 4u * (c->nkeys - 1), 16); return; }
-    uint32_t hi = 1;
-    while (hi < c->nkeys && c->times[hi] < t) hi++;
-    const uint32_t lo = hi - 1u;
-    const float dt = c->times[hi] - c->times[lo];
-    const float a = dt > 1e-9f ? (t - c->times[lo]) / dt : 0.0f;
-    for (int k = 0; k < 4; k++) out[k] = c->vals[4u * lo + (uint32_t)k] * (1.0f - a) + c->vals[4u * hi + (uint32_t)k] * a;
-    if (c->path == 1) {
-        const float l = sqrtf(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
-        if (l > 1e-12f) for (int k = 0; k < 4; k++) out[k] /= l;
-    }
-}
-
-int render_mesh_set_animation(render_mesh *m, uint32_t index, float time) {
-    if (!m || !m->bmap || !m->bones || !m->anims || index >= m->nanims || m->nbones == 0) return -1;
-    const render_anim *a = &m->anims[index];
-    const uint32_t nb = m->nbones;
-    float local[RENDER_MAX_BONES][16], glob[RENDER_MAX_BONES][16], skin[RENDER_MAX_BONES][16];
-    for (uint32_t i = 0; i < nb; i++) {
-        const render_bone *b = &m->bones[i];
-        float t[3] = { b->t[0], b->t[1], b->t[2] };
-        float r[4] = { b->r[0], b->r[1], b->r[2], b->r[3] };
-        float s[3] = { b->s[0], b->s[1], b->s[2] };
-        for (uint32_t c = 0; c < a->nch; c++) {
-            const render_chan *ch = &a->ch[c];
-            if (ch->bone != i) continue;
-            float o[4];
-            sample_chan(ch, time, o);
-            if (ch->path == 0) { t[0] = o[0]; t[1] = o[1]; t[2] = o[2]; }
-            else if (ch->path == 1) { r[0] = o[0]; r[1] = o[1]; r[2] = o[2]; r[3] = o[3]; }
-            else if (ch->path == 2) { s[0] = o[0]; s[1] = o[1]; s[2] = o[2]; }
-        }
-        mat4_trs(t, r, s, local[i]);
-    }
-    uint8_t done[RENDER_MAX_BONES];
-    memset(done, 0, sizeof done);
-    for (uint32_t pass = 0; pass < nb; pass++) {
-        int progress = 0;
-        for (uint32_t i = 0; i < nb; i++) {
-            if (done[i]) continue;
-            const uint32_t p = m->bones[i].parent;
-            if (p == 0xFFFFFFFFu || p >= nb) { memcpy(glob[i], local[i], 64); done[i] = 1; progress = 1; }
-            else if (done[p]) { mat4_mul_f(glob[i], glob[p], local[i]); done[i] = 1; progress = 1; }
-        }
-        if (!progress) break;
-    }
-    for (uint32_t i = 0; i < nb; i++) {
-        if (!done[i]) mat4_identity(glob[i]);
-        mat4_mul_f(skin[i], glob[i], m->bones[i].inv_bind);
-    }
-    return render_mesh_set_bones(m, &skin[0][0], nb);
-}
-
-int render_mesh_set_live_rig(render_mesh *m, const float *t1) {
-    if (!m || !m->bmap || !m->bones || !t1 || !m->rig_ok || m->nbones > RENDER_MAX_BONES) return -1;
-    const uint32_t nb = m->nbones;
-    float live[RENDER_MAX_BONES][16], out[RENDER_MAX_BONES][16];
-    uint8_t done[RENDER_MAX_BONES];
-    memset(done, 0, sizeof done);
-    for (uint32_t i = 0; i < nb; i++) {
-        if (m->bones[i].rig_kind == 1) {
-            memcpy(live[i], t1 + 16u * (size_t)m->bones[i].rig_t1, 64);
-            done[i] = 1;
-        }
-    }
-    uint32_t left = 0;
-    for (uint32_t i = 0; i < nb; i++) if (!done[i]) left++;
-    for (uint32_t pass = 0; pass < nb && left; pass++) {
-        int progress = 0;
-        for (uint32_t i = 0; i < nb; i++) {
-            if (done[i] || m->bones[i].rig_kind != 2) continue;
-            const uint32_t p = m->bones[i].parent;
-            if (!done[p]) continue;
-            mat4_mul_f(live[i], live[p], m->bones[i].rig_local);
-            done[i] = 1; left--; progress = 1;
-        }
-        if (!progress) return -1;
-    }
-    if (left) return -1;
-    for (uint32_t i = 0; i < nb; i++) {
-        float m2[16];
-        memcpy(m2, live[i], 64);
-        for (int k = 0; k < 12; k++) m2[k] /= 2048.0f;
-        mat4_mul_f(out[i], m2, m->bones[i].inv_bind);
-    }
-    return render_mesh_set_bones(m, &out[0][0], nb);
-}
-
-uint32_t render_mesh_get_bones(const render_mesh *m, float *mats, uint32_t max) {
-    if (!m || !m->bmap || !mats) return 0;
-    const uint32_t n = m->nbones < max ? m->nbones : max;
-    if (n) memcpy(mats, m->bmap, (size_t)n * 16u * sizeof(float));
-    return n;
+    return mesh_load_ex(e, path, entry_id, err, errlen);
 }
 
 void render_mesh_destroy(render_engine *e, render_mesh *m) {
@@ -1413,22 +1021,7 @@ void render_mesh_destroy(render_engine *e, render_mesh *m) {
         if (m->vmap && m->vmem) { p_vkUnmapMemory(e->dev, m->vmem); m->vmap = NULL; }
         free_buffer(e, &m->vbuf, &m->vmem);
         free_buffer(e, &m->ibuf, &m->imem);
-        free_buffer(e, &m->bbuf, &m->bmem);
     }
-    free(m->base);
-    for (uint32_t i = 0; i < m->nmorph; i++) {
-        free(m->morph[i].vidx); free(m->morph[i].dv);
-        free(m->morph[i].dnv); free(m->morph[i].duv);
-    }
-    free(m->morph);
-    free(m->bones);
-    for (uint32_t a = 0; a < m->nanims; a++) {
-        for (uint32_t c = 0; c < m->anims[a].nch; c++) {
-            free(m->anims[a].ch[c].times); free(m->anims[a].ch[c].vals);
-        }
-        free(m->anims[a].ch);
-    }
-    free(m->anims);
     free(m->tex);
     free(m->mat);
     free(m->sec);
@@ -1437,14 +1030,6 @@ void render_mesh_destroy(render_engine *e, render_mesh *m) {
 
 void render_mesh_bounds(const render_mesh *m, float lo[3], float hi[3]) {
     for (int k = 0; k < 3; k++) { lo[k] = m->lo[k]; hi[k] = m->hi[k]; }
-}
-
-uint32_t render_mesh_bone_count(const render_mesh *m) { return m ? m->nbones : 0; }
-
-int render_mesh_set_bones(render_mesh *m, const float *mats, uint32_t count) {
-    if (!m || !m->bmap || count > RENDER_MAX_BONES || (count && !mats)) return -1;
-    if (count) memcpy(m->bmap, mats, (size_t)count * 16u * sizeof(float));
-    return 0;
 }
 
 render_texture *render_texture_create(render_engine *e, const uint8_t *rgba, int w, int h,
@@ -1505,10 +1090,10 @@ int render_frame_scene_quads(render_engine *e, const render_instance *inst, uint
             pc.light[0] = light_dir[0]; pc.light[1] = light_dir[1]; pc.light[2] = light_dir[2];
             pc.light[3] = light_strength;
             memcpy(pc.base_color, mat->base_color, sizeof pc.base_color);
-            pc.uv_xf[0] = mat->uv_scale[0]; pc.uv_xf[1] = mat->uv_scale[1];
-            pc.uv_xf[2] = mat->uv_offset[0]; pc.uv_xf[3] = mat->uv_offset[1];
+            pc.uv_xf[0] = 1.0f; pc.uv_xf[1] = 1.0f;
+            pc.uv_xf[2] = 0.0f; pc.uv_xf[3] = 0.0f;
             pc.params[0] = mat->atest_ref / 255.0f;
-            pc.params[1] = mat->atest ? 1.0f : 0.0f;
+            pc.params[1] = 0.0f;    /* alpha test desactivado hasta validar MATL en PES 2011 */
             const VkPipeline want = mat->pipe;
             if (want != cur_pipe) { p_vkCmdBindPipeline(e->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, want); cur_pipe = want; }
             p_vkCmdBindDescriptorSets(e->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, e->pl, 0, 1, &mat->set, 0, NULL);
