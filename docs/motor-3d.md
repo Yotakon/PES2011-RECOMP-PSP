@@ -44,6 +44,15 @@ con 19785 vértices, 15404 triángulos, 225 secciones agrupadas en 36 grupos/dra
 vallas y texturas); colores oscuros porque aún faltan flags de material/alpha/blend y
 la iluminación horneada del GE.
 
+## Verificación de cobertura de estadios (26/12/2026)
+
+- **52/52 estadios** de `assets/stadiums/*.p11m` cargan y renderizan sin error con
+  `render_test` en lavapipe (160x120, `--light 0`).
+- Los recuentos del lector C (vértices, triángulos, secciones, materiales, texturas)
+  coinciden con `tools/p11m.py` (`validate` + `parse_geom/matl/tex`) en los 52 archivos,
+  sin discrepancias. Esto valida el lector C frente al formato; no sustituye la
+  comparación visual contra el render real de PES 2011 (sigue pendiente, punto 1).
+
 ## Limpieza de código ajeno (26/12/2026)
 
 Eliminado lo heredado de PES 6 que no corresponde a PES 2011 o no tenía datos que lo
