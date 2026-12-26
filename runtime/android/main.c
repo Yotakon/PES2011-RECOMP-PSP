@@ -1229,6 +1229,7 @@ static void menu_choices(void) {
     }
     int volume = 100, mono = 0;
     if (menu_file("sonido.txt", line, sizeof line)) sscanf(line, "volumen=%d mono=%d", &volume, &mono);
+    if (menu_file("lan_nombre.txt", line, sizeof line)) setenv("PES11_NET_NAME", line, 1);
     atomic_store(&g_volume, volume < 0 ? 0 : volume > 100 ? 100 : volume);
     atomic_store(&g_mono, mono == 1);
 }

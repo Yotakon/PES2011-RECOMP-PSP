@@ -14,10 +14,11 @@ y pares explícitos para pruebas en localhost).
 
 - `runtime/common/net.c|h`: HLE de `sceNet*`, `sceWlanDrv`, `sceNetAdhocctl*`, PDP
   (`sceNetAdhocPdp*`), Matching (`sceNetAdhocMatching*`) y stubs de Inet/Apctl/PTP (no usados por
-  Ad hoc). Protocolo de cable propio sobre UDP con magic **`P11N1`**; instancias ajenas no lo
-  interpretan.
+  Ad hoc). Protocolo de cable propio sobre UDP con magic **`P11N2`**; instancias ajenas no lo
+  interpretan. El saludo incluye el **nombre del dispositivo** (16 caracteres ASCII, elegido en el
+  lanzador; `PES11_NET_NAME`/`lan_nombre.txt` en escritorio).
 - Transporte en LAN: socket UDP (por defecto puerto **27620**, `PES11_NET_PORT` para cambiarlo),
-  saludos `P11N1` de adhocctl cada 500 ms a difusión/difusión dirigida y a `PES11_NET_PEERS`
+  saludos `P11N2` de adhocctl cada 500 ms a difusión/difusión dirigida y a `PES11_NET_PEERS`
   (`ip[:puerto],...` para pruebas en localhost), y paquetes propios para PDP (tipo 2), Matching
   (tipo 3) y datos de juego (comprobado en partido real).
 - `pes11_net_tick()` se llama en cada vblank desde el hilo del juego (Android y host de
@@ -25,7 +26,7 @@ y pares explícitos para pruebas en localhost).
   bombea el socket sin depender de que el juego llame a otra API.
 - **Grupos**: adhocctl agrupa el lobby (`LOBBY`) y el partido (`GAME%03X`, p. ej. `GAME9C7`). Los
   paquetes PDP/Matching solo se envían y aceptan entre pares del mismo grupo; los saludos
-  `P11N1` sí se difunden para descubrir el grupo nuevo al cambiar.
+  `P11N2` sí se difunden para descubrir el grupo nuevo al cambiar.
 - **Matching**: modos 1 (anfitrión) y 2 (cliente), puerto 1443, máximo 4; `optlen` **1172**
   exacto (no truncar: el callback del juego rechaza otro tamaño). `MatchingGetMembers` devuelve
   primero la propia consola y luego los pares unidos, como lista enlazada
@@ -35,9 +36,12 @@ y pares explícitos para pruebas en localhost).
 - Datos del juego: van por `sceNetAdhocMatchingSendData`/evento DATA (paquetes SNP/AM del propio
   juego: sincronización de sala, configuración personal, equipo, uniforme y configuración
   general) y por **PDP** (socket de puerto **3658** en el partido).
-- **Panel Online** en el lanzador (`LauncherActivity.java`): la casilla Online abre un panel con
-  el estado de alcance LAN, los pasos (Partido → Ad hoc o Leyendas → Ad hoc, Crear sala/Buscar
-  salón) y un botón **Iniciar juego**; la descripción de la casilla se actualizó en ES/EN.
+- **Panel Configuración LAN** en el lanzador (`LauncherActivity.java`): la casilla del menú es
+  **Online** con icono de globo terráqueo (reescrita en `launcher_ui.png`; antes decía «Mods» con un puzle), y
+  abre «CONFIGURACIÓN LAN» con el nombre del dispositivo editable arriba a la derecha (diálogo con
+  teclado; se guarda en `lan_nombre.txt`), los pasos (Partido → Ad hoc o Leyendas → Ad hoc, Crear
+  sala/Buscar salón) y los botones **Iniciar juego** y **Volver** alineados en dos casillas de
+  420 px centradas igual que **Actualizar**/**Volver** del panel de actualización.
 - **Leyendas**: el menú «Leyendas» está verificado (entrada y submenús); sus modos («Partido con
   Equipo de leyendas», «Competencia con equipos originales», «Torneo de Leyendas») piden un
   jugador del modo **Ser una Leyenda** asociado en la tarjeta (`No hay ningún Jugador del modo SER

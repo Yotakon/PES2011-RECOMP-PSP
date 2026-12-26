@@ -731,7 +731,7 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 
 ## 2026-12-26: online LAN propio (Ad hoc) verificado en partido
 
-- **HLE de red propio** (`runtime/common/net.c|h`, protocolo UDP `P11N1`, sin servidor externo):
+- **HLE de red propio** (`runtime/common/net.c|h`, protocolo UDP `P11N2`, sin servidor externo):
   `sceNet`, `sceWlanDrv`, `sceNetAdhocctl`, PDP, `sceNetAdhocMatching` y stubs de Inet/Apctl/PTP;
   descubrimiento por difusión/difusión dirigida y `PES11_NET_PEERS`, grupos `LOBBY`→`GAME%03X`,
   matching con `optlen` 1172 exacto y `GetMembers` con la propia consola primero y lista enlazada.
@@ -752,3 +752,20 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 \n- **GS dumps PES 2011 PS2 + parser STQ corregido (2026-12-26):** `gsdump_inspect.py` (`0b7bacc` en PES6) lee el bloque STQ como 4 float32 (S,T,Q,extra); con S/Q las UV coinciden con los cuerpos. Kits K = mips 512x256/256x128/64x32 con paleta compartida (K 6685=rojo; indices 1.0 contra GS). Entrada **6383** = piel global 256x128 (id 0x3e8, match exacto GS 3980) + 12 paletas + img0 0x41a. Botin nodo 0x70 usa UV Ux2 y textura 256x256 con paletas por jugador; VRAM solapada con mip del kit (pendiente plantilla AFS). Overlays de numero/nombre = trozos con UV fuera de 0..1 + fuentes 6410-6421/6422-6426; caras/pelo son entradas 1501-3100 / 3568+ aparte. Detalle en `docs/ps2-jugadores.md`.\n- **Botin GS correcto (2026-12-26):** el frame trae 119 bloques IMAGE intercalados (datos lineales + BITBLTBUF); el snapshot de VRAM mezcla subidas. Botin: un solo modelo 3D (nodo 0x70) y el juego solo carga un botin simple (usuario); en la escena `IMG65` DBP20E0/paleta3D8C e `IMG89` DBP2160/paleta3C28 suben payload 65536 B y paleta 1024 B identicos byte a byte; preview en `assets/reference/botin_ps2_gs_upload.png`. Entradas AFS 6255-6375 (121, 119 unicas, 256x256+64x64) son botines de versiones anteriores que el juego ya no carga; no coinciden exacto (mejor 6255 73,6%, alfa opaca 37194 vs 33664). Falta localizar de donde carga el botin simple activo. Detalle en `docs/ps2-jugadores.md`.
 
 - **Mapa UV unico de kit PS2 (2026-12-26, usuario):** PES 2011 PS2 usa un solo tipo de textura de kit con un unico mapa UV; todas las equipaciones comparten UV y orden de elementos (512x256 + mips 256x128/64x32). Cambiar kit = cambiar textura/paleta, no el mapeo de piezas. Detalle en `docs/ps2-jugadores.md`.
+
+## 2026-12-26: configuración LAN en el lanzador y nombre de dispositivo (P11N2)
+
+- **Casilla Online real en el bitmap**: `launcher_ui.png` decía «Mods» con puzle (las cadenas Java
+  no se dibujaban). Reemplazada por «Online» con icono de globo terráqueo en la casilla 4.
+- **Panel Configuración LAN**: título «CONFIGURACIÓN LAN», botón de nombre del dispositivo arriba
+  a la derecha (`Nombre: <nombre>`, diálogo de texto, máx. 16 ASCII, guardado en prefs y
+  `lan_nombre.txt`) y botones **Iniciar juego** / **Volver** de 420 px centrados (x 404 y 848)
+  como **Actualizar** / **Volver** del panel de actualización.
+- **Transporte P11N2**: el saludo de descubrimiento (35 B: magic, tipo, MAC, grupo de 8 y nombre
+  de 16) lleva el nombre del dispositivo; Android lo pasa a `PES11_NET_NAME` al arrancar y en
+  escritorio se puede fijar con `PES11_NET_NAME` o `lan_nombre.txt`. P11N2 no habla con P11N1
+  (v0.62): misma versión obligatoria. Comprobado con dos instancias (`PruebaA`/`PruebaB`) hasta
+  unión, sala, configuración personal, equipo/uniforme, configuración general, grupo `GAMEFBF` y
+  PDP en ambos sentidos; el partido en juego se verificó con el mismo flujo en P11N1.
+- **Fuente del rótulo**: «Online» está dibujado con Montserrat SemiBold 27, la misma fuente y
+  cuerpo que el resto de rótulos del menú (comprobado ajustando contra «Datos»/«Controles»).

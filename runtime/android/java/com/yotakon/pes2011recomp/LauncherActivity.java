@@ -4,6 +4,7 @@
 package com.yotakon.pes2011recomp;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.IntentFilter;
@@ -23,6 +24,8 @@ import android.graphics.Path;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
@@ -30,6 +33,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.EditText;
 
 import android.os.Environment;
 import java.io.ByteArrayOutputStream;
@@ -240,6 +244,8 @@ public final class LauncherActivity extends Activity {
     private int fullChoice;                       /* 0: original; 1: pantalla completa */
     private int controlsChoice;                   /* 0: ocultar con mando; 1: visibles; 2: ocultos */
     private int volume = 100, mono;               /* volumen general 0..100; 1: salida mono */
+    private static final int LAN_NAME_MAX = 16;
+    private String lanName = "";                  /* nombre del dispositivo en la LAN (P11N2) */
 
     /* Mapeo del mando: qué tecla de Android hace de cada botón de PS2 (el mismo orden que en main.c).
      * Los 12 primeros conservan el orden de las versiones anteriores. */
@@ -290,6 +296,40 @@ public final class LauncherActivity extends Activity {
 
     private SharedPreferences prefs() { return getSharedPreferences("graficos", MODE_PRIVATE); }
 
+    /* Lo que viaja en el saludo P11N2 y se enseña en la configuración LAN. */
+    private static String cleanLanName(String s) {
+        final StringBuilder b = new StringBuilder();
+        for (int i = 0; s != null && i < s.length(); i++) {
+            final char c = s.charAt(i);
+            if (c >= 0x20 && c < 0x7F && c != '|' && c != '=') b.append(c);
+        }
+        String t = b.toString().trim();
+        return t.length() > LAN_NAME_MAX ? t.substring(0, LAN_NAME_MAX).trim() : t;
+    }
+
+    private void editLanName() {
+        final EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setFilters(new InputFilter[] { new InputFilter.LengthFilter(LAN_NAME_MAX) });
+        field.setText(lanName);
+        field.setSelectAllOnFocus(true);
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(t("Nombre del dispositivo en la LAN", "Device name on the LAN"))
+                .setView(field)
+                .setPositiveButton(android.R.string.ok, (d, w) -> {
+                    final String n = cleanLanName(field.getText().toString());
+                    if (!n.isEmpty()) { lanName = n; saveChoices(); }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        dlg.setOnShowListener(d -> {
+            field.requestFocus();
+            dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        });
+        dlg.show();
+    }
+
     /* Lo guardado; el formato, si no se ha elegido, pantalla completa en móviles más anchos que 16:9. */
     private void loadChoices() {
         final Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();
@@ -301,6 +341,9 @@ public final class LauncherActivity extends Activity {
         iso = pref.getString("iso", DEFAULT_ISO);
         volume = pref.getInt("volumen", 100);
         mono = pref.getInt("mono", 0);
+        lanName = cleanLanName(pref.getString("lan_nombre", ""));
+        if (lanName.isEmpty()) lanName = cleanLanName(android.os.Build.MODEL);
+        if (lanName.isEmpty()) lanName = "PES2011";
         for (int i = 0; i < pad.length; i++) pad[i] = pref.getInt("mando" + i, PAD_DEFAULT[i]);
     }
 
@@ -314,7 +357,8 @@ public final class LauncherActivity extends Activity {
     private void saveChoices() {
         prefs().edit().putInt("escala", scaleChoice).putInt("completa", fullChoice)
                 .putInt("tactiles", controlsChoice).putString("iso", iso)
-                .putInt("volumen", volume).putInt("mono", mono).apply();
+                .putInt("volumen", volume).putInt("mono", mono)
+                .putString("lan_nombre", lanName).apply();
         final SharedPreferences.Editor map = prefs().edit();
         final StringBuilder keys = new StringBuilder();
         for (int i = 0; i < pad.length; i++) {
@@ -327,6 +371,7 @@ public final class LauncherActivity extends Activity {
         write("controles.txt", "tactiles=" + controlsChoice + "\n");
         write("iso.txt", iso + "\n");
         write("sonido.txt", "volumen=" + volume + " mono=" + mono + "\n");
+        write("lan_nombre.txt", lanName + "\n");
         view.invalidate();
     }
 
@@ -537,21 +582,24 @@ public final class LauncherActivity extends Activity {
             line(c, p, t("Cámara PS2 y gráficos en hilo aparte: siempre activos.",
                          "PS2 camera and separate graphics thread: always on."), 626, 24, dim, false);
         } else if (screen == Screen.ONLINE) {
-            title(c, p, "ONLINE (LAN)", t("Solo entre usuarios de este Recomp, en la misma red local.", "Only between users of this Recomp, on the same local network."));
+            title(c, p, t("CONFIGURACIÓN LAN", "LAN SETTINGS"),
+                    t("Solo entre usuarios de este Recomp, en la misma red local.",
+                      "Only between users of this Recomp, on the same local network."));
+            add(rect(936, 116, 500, 66), t("Nombre: ", "Name: ") + lanName, false, false, this::editLanName);
             line(c, p, t("Cómo jugar", "How to play"), 238, 30, GREEN, true);
             line(c, p, t("En el juego: Partido \u2192 Ad hoc. Leyendas usa el mismo Ad hoc (requiere jugador Ser una Leyenda).",
                          "In the game: Match \u2192 Ad hoc. Legends uses the same Ad hoc (needs a Become a Legend player)."), 286, 26, white, false);
             line(c, p, t("Uno crea la sala (Crear sala) y el otro la busca (Buscar salón de juego).",
                          "One creates the room (Create room) and the other searches (Search for room)."), 326, 26, white, false);
-            line(c, p, t("Sin internet ni servidores externos: mismo protocolo P11N1 y misma versión de la app.",
-                         "No internet or external servers: same P11N1 protocol and same app version."), 366, 26, white, false);
-            line(c, p, t("Amistoso, torneos, equipos originales y Leyendas; competiciones según el modo.",
-                         "Friendly, tournaments, original teams and Legends; competitions depending on the mode."), 406, 26, white, false);
+            line(c, p, t("Sin internet ni servidores externos: mismo protocolo P11N2 y misma versión de la app.",
+                         "No internet or external servers: same P11N2 protocol and same app version."), 366, 26, white, false);
+            line(c, p, t("El nombre del dispositivo (arriba) identifica a este móvil en la LAN; pulsa el recuadro para cambiarlo.",
+                         "The device name (above) identifies this phone on the LAN; press the box to change it."), 406, 26, white, false);
             line(c, p, t("En Android: pueden jugar 2 o más instancias en la misma WiFi; con partidas guardadas y mando.",
                          "On Android: 2 or more instances can play on the same Wi-Fi; with saved data and a gamepad."), 446, 26, white, false);
             line(c, p, t("Nota: el primer partido puede tardar unos segundos en sincronizar (cuenta atrás).",
                          "Note: the first match may take a few seconds to synchronise (countdown)."), 486, 24, dim, false);
-            add(rect(286, 776, 300, 74), t("INICIAR JUEGO", "START GAME"), false, false, () -> {
+            add(rect(404, 776, 420, 74), t("INICIAR JUEGO", "START GAME"), false, false, () -> {
                 if (ready()) startActivity(new Intent(this, android.app.NativeActivity.class));
                 else open(Screen.DATA);
             });
@@ -621,7 +669,8 @@ public final class LauncherActivity extends Activity {
             if (entries.isEmpty()) line(c, p, t("No hay carpetas ni archivos .iso aquí.", "No folders or .iso files here."), y + 40, 26, dim, false);
         }
         /* En el panel de actualización los dos botones van en pareja, centrados en el panel. */
-        add(screen == Screen.UPDATE || screen == Screen.MAPPING ? rect(848, 776, 420, 74) : rect(620, 776, 432, 74),
+        add(screen == Screen.UPDATE || screen == Screen.ONLINE || screen == Screen.MAPPING
+                        ? rect(848, 776, 420, 74) : rect(620, 776, 432, 74),
                 t("VOLVER", "BACK"), false, false, this::back);
         focus = Math.max(0, Math.min(focus, items.size() - 1));
         for (int i = 0; i < items.size(); i++) {

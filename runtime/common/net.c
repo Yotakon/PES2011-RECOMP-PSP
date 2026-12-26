@@ -27,12 +27,13 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NET_MAGIC "P11N1"
+#define NET_MAGIC "P11N2"
 #define DEFAULT_PORT 27620
 #define MAX_PEERS 16
 #define MAX_PDP 8
 #define PDP_QUEUE 64
 #define MAX_PACKET 2048
+#define NAME_MAX 16
 #define HELLO_USEC 500000u
 #define SWEEP_USEC 3000000u
 #define MATCH_OPT_MAX 2048   /* PES 2011 usa hello de 1172 B (optlen exacto comprobado en el callback) */
@@ -50,6 +51,7 @@ typedef struct {
     struct sockaddr_in addr;
     uint64_t seen_us;
     char group[9];
+    char name[NAME_MAX + 1];
 } peer;
 
 typedef struct {
@@ -69,6 +71,7 @@ typedef struct {
 static struct {
     int sock, log;
     uint8_t mac[6];
+    char name[NAME_MAX + 1];
     char group[9];
     int connected;
     uint32_t handler, handler_arg;
@@ -140,6 +143,34 @@ static uint32_t device_id(void) {
     return id;
 }
 
+static void clean_name(char *dst, const char *src, size_t cap) {
+    size_t n = 0;
+    for (const char *p = src; p && *p && n + 1 < cap; p++) {
+        const unsigned char c = (unsigned char)*p;
+        if (c >= 0x20 && c < 0x7F && c != '|' && c != '=') dst[n++] = (char)c;
+    }
+    while (n && dst[n - 1] == ' ') n--;
+    dst[n] = 0;
+}
+
+/* El nombre del dispositivo lo elige el jugador en Configuracion LAN (launcher) y Viaja en el
+ * saludo P11N2 para identificar la instancia en la LAN; PES11_NET_NAME o lan_nombre.txt en
+ * pruebas de escritorio. */
+static void net_name_init(void) {
+    if (N.name[0]) return;
+    char src[128] = "";
+    const char *e = getenv("PES11_NET_NAME");
+    if (e && *e) snprintf(src, sizeof src, "%s", e);
+    else {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/lan_nombre.txt", psp_io_root() ? psp_io_root() : ".");
+        FILE *f = fopen(path, "r");
+        if (f) { if (!fgets(src, sizeof src, f)) src[0] = 0; fclose(f); }
+    }
+    clean_name(N.name, src, sizeof N.name);
+    if (!N.name[0]) snprintf(N.name, sizeof N.name, "PES2011");
+}
+
 static int net_open_locked(void) {
     if (N.sock >= 0) return 0;
     N.log = getenv("PES11_NET_LOG") != NULL;
@@ -166,6 +197,7 @@ static int net_open_locked(void) {
     for (int k = 0; k < 4; k++) h = (h ^ (uint8_t)(id >> (8 * k))) * 16777619u;
     N.mac[0] = 0x02; N.mac[1] = 0x50; N.mac[2] = 0x31; N.mac[3] = (uint8_t)(h >> 16);
     N.mac[4] = (uint8_t)(h >> 8); N.mac[5] = (uint8_t)h;
+    net_name_init();
 
     const char *peers = getenv("PES11_NET_PEERS");
     for (const char *p = peers; p && *p && N.nextra < MAX_PEERS; ) {
@@ -180,8 +212,8 @@ static int net_open_locked(void) {
         struct sockaddr_in e = { .sin_family = AF_INET, .sin_port = htons((uint16_t)pp) };
         if (inet_pton(AF_INET, ip, &e.sin_addr) == 1) N.extra[N.nextra++] = e;
     }
-    nlog("UDP %d MAC %02X:%02X:%02X:%02X:%02X:%02X peers=%d", port,
-         N.mac[0], N.mac[1], N.mac[2], N.mac[3], N.mac[4], N.mac[5], N.nextra);
+    nlog("UDP %d MAC %02X:%02X:%02X:%02X:%02X:%02X nombre=\"%s\" peers=%d", port,
+         N.mac[0], N.mac[1], N.mac[2], N.mac[3], N.mac[4], N.mac[5], N.name, N.nextra);
     return 0;
 }
 
@@ -212,11 +244,17 @@ static size_t header(uint8_t *b, int type) {
 }
 
 static void send_hello(void) {
-    uint8_t b[32];
+    uint8_t b[64];
     size_t n = header(b, 1);
     memset(b + n, 0, 8);
     memcpy(b + n, N.group, strnlen(N.group, 8));
     n += 8;
+    net_name_init();
+    uint8_t nm[NAME_MAX];
+    memset(nm, 0, sizeof nm);
+    memcpy(nm, N.name, strnlen(N.name, NAME_MAX));
+    memcpy(b + n, nm, NAME_MAX);
+    n += NAME_MAX;
     struct sockaddr_in bc = { .sin_family = AF_INET, .sin_port = htons((uint16_t)N.port),
                               .sin_addr.s_addr = htonl(INADDR_BROADCAST) };
     sendto(N.sock, b, n, 0, (struct sockaddr *)&bc, sizeof bc);
@@ -410,21 +448,29 @@ static void net_pump(void) {
         if (n < 0) break;
         if (n < 11 || memcmp(b, NET_MAGIC, 4) || !memcmp(b + 5, N.mac, 6)) continue;
         const int type = b[4];
-        int pi = find_peer(b + 5);
+        int pi = find_peer(b + 5), fresh = 0;
         if (pi < 0) {
             for (int i = 0; i < MAX_PEERS && pi < 0; i++) if (!N.peers[i].seen) pi = i;
             if (pi < 0) continue;
             memset(&N.peers[pi], 0, sizeof N.peers[pi]);
             memcpy(N.peers[pi].mac, b + 5, 6);
-            nlog("nuevo par %02X:%02X:%02X:%02X:%02X:%02X en %s:%u",
-                 b[5], b[6], b[7], b[8], b[9], b[10], inet_ntoa(from.sin_addr), ntohs(from.sin_port));
+            fresh = 1;
         }
         peer *p = &N.peers[pi];
         p->addr = from;
         p->seen = 1;
         p->seen_us = now;
         if (type == 1 && n >= 19) {
+            char og[9], on[NAME_MAX + 1];
+            memcpy(og, p->group, 9); memcpy(on, p->name, sizeof on);
             memcpy(p->group, b + 11, 8); p->group[8] = 0;
+            if (n >= 11 + 8 + NAME_MAX) {
+                memcpy(p->name, b + 19, NAME_MAX); p->name[NAME_MAX] = 0;
+            }
+            if (fresh || memcmp(og, p->group, 8) || strcmp(on, p->name))
+                nlog("par \"%s\" %02X:%02X:%02X:%02X:%02X:%02X en %s:%u grupo=%s",
+                     p->name[0] ? p->name : "?", b[5], b[6], b[7], b[8], b[9], b[10],
+                     inet_ntoa(from.sin_addr), ntohs(from.sin_port), p->group);
         } else if (type == 2 && n >= 24) {
             if (!same_group(p)) continue;
             if (memcmp(b + 11, N.mac, 6)) continue;
@@ -806,7 +852,7 @@ void pes11_net_tick(void) {
 void pes11_net_report(FILE *out) {
     int peers = 0;
     for (int i = 0; i < MAX_PEERS; i++) peers += N.peers[i].seen != 0;
-    fprintf(out, "net11: puerto=%d mac=%02X:%02X:%02X:%02X:%02X:%02X peers=%d sock=%d pdp_tx=%llu pdp_rx=%llu\n",
-            N.port, N.mac[0], N.mac[1], N.mac[2], N.mac[3], N.mac[4], N.mac[5], peers, N.sock,
+    fprintf(out, "net11: puerto=%d mac=%02X:%02X:%02X:%02X:%02X:%02X nombre=%s peers=%d sock=%d pdp_tx=%llu pdp_rx=%llu\n",
+            N.port, N.mac[0], N.mac[1], N.mac[2], N.mac[3], N.mac[4], N.mac[5], N.name, peers, N.sock,
             (unsigned long long)N.pdp_tx, (unsigned long long)N.pdp_rx);
 }
