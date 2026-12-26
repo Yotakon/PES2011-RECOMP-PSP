@@ -368,3 +368,22 @@ python3 tools/cara_pelo_ps2_a_p11m.py ~/ps2work/0_text.afs 1501 --obj 1501.obj
   1600/1600 validos (`GEOM vfmt 2`, 1 textura) junto a 73/73 cuerpos y 212/212
   animaciones. Muestras 1501 y 3568 cargan y renderizan en lavapipe (5 y 2 draw
   calls).
+
+## Previa actual de modelos y caras (26/12/2026)
+
+Generadas con `render_test` (lavapipe, `--light 0`) sobre los assets actuales y
+guardadas en `assets/reference/` (ignorado por git):
+
+- `previa_actual_modelos_y_caras.png`: hoja maestra con cuerpo 1187 (kit K 6685 +
+  piel 6383 tono 6 + botin simple, `--sin-overlays`), caras 1501/1502/1597/3100
+  y pelos 3568/3569/3601/5167 a yaw 35.
+- `previa_actual_cuerpo_1187.png`: cuerpo 1187 a 0/35/180 grados.
+- `previa_actual_caras_1501_3100.png` y `previa_actual_pelos_3568_5167.png`:
+  caras y pelos por separado; `previa_actual_cara_1501_giros.png` y
+  `previa_actual_pelo_3568_giros.png`: giros 0/90/180/270.
+- `previa_actual_1187_anim124.png/.gif`: cuerpo 1187 texturizado con la animacion
+  124 pista 0 (hoja 4x2 y GIF a 10 fps).
+
+La previa del cuerpo usa una conversion temporal con `--kit/--piel/--botin
+--sin-overlays` (sin overlays dinamicos ni piezas sin textura); cara y pelo se
+muestran por separado porque su montaje en el hueso `0x10` sigue pendiente.
