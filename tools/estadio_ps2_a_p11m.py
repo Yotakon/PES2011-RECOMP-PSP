@@ -702,6 +702,151 @@ def convertir(fuente, rid, strict=False):
     }
 
 
+# ------------------------------------------------------------------ reconstruccion / OBJ (Etapa 3)
+
+def reconstruir_geometria(afs, rid):
+    """Reconstruye submeshes PS2: pos/normal/UV, triangulos, escala/ejes.
+
+    Ejes (x, -y, z), posicion /4096, normal V3-16 /32767 con los mismos ejes,
+    UV V2-16 /4096 (raw; puede salir de 0..1). Normales: TODO VERIFICAR signo/orden
+    frente a PSP (p11m vfmt 0 aun no las guarda).
+    """
+    fuente = Fuente(afs, [])
+    bloques = fuente.main_blocks(rid)
+    gidx = next((bi for bi, p in bloques if p.find(SIG) >= 0), None)
+    if gidx is None:
+        raise ValueError("bloque de geometria 03 00 FF FF no encontrado")
+    geom = next(p for bi, p in bloques if bi == gidx)
+    submeshes, metas = [], []
+    stats = dict(slots=0, chunks=0, submeshes=0, verts=0, tris=0, deg=0,
+                 sin_uv=0, sin_normal=0, omitidos=0)
+    for slot, m in sorted(modelos(geom).items()):
+        if len(m) < 0x40 or m[:12] != SIG:
+            metas.append(("omitido", "slot%d sin cabecera 03 00 FF FF" % slot))
+            continue
+        stats["slots"] += 1
+        ntex = struct.unpack_from("<I", m, 0x38)[0]
+        toff = struct.unpack_from("<I", m, 0x18)[0]
+        if ntex > 64 or toff + 4 * ntex > len(m):
+            raise ValueError("slot %d: lista de texturas invalida" % slot)
+        tids = list(struct.unpack_from("<%dI" % ntex, m, toff))
+        c = struct.unpack_from("<I", m, 0x24)[0]
+        ci = 0
+        while c + 0xB0 <= len(m):
+            s = struct.unpack_from("<I", m, c)[0]
+            if s == 0 or c + s > len(m):
+                break
+            stats["chunks"] += 1
+            tex_i = struct.unpack_from("<I", m, c + 0x34)[0]
+            flags = struct.unpack_from("<I", m, c + 0x40)[0]
+            if tex_i >= len(tids):
+                raise ValueError("slot %d trozo %d: tex_i %d >= %d" % (slot, ci, tex_i, len(tids)))
+            tid = tids[tex_i]
+            try:
+                pos, nor, uv, idx, _luz = parse_slice(m, c, s)
+            except Exception as e:
+                metas.append(("omitido", "slot%d trozo%d: %s" % (slot, ci, e)))
+                stats["omitidos"] += 1
+                c += s
+                ci += 1
+                continue
+            keys = sorted(pos)
+            local = {k: i for i, k in enumerate(keys)}
+            verts = []
+            for k in keys:
+                px, py, pz = pos[k]
+                if (k + 1) in nor:
+                    nx, ny, nz = nor[k + 1]
+                    n = (nx / 32767.0, -ny / 32767.0, nz / 32767.0)
+                else:
+                    n = (0.0, 0.0, 0.0)
+                    stats["sin_normal"] += 1
+                if (k + 3) in uv:
+                    u, v = uv[k + 3]
+                    t = (u / 4096.0, v / 4096.0)
+                else:
+                    t = (0.0, 0.0)
+                    stats["sin_uv"] += 1
+                verts.append(((px / 4096.0, -py / 4096.0, pz / 4096.0), t, n))
+            tris = []
+            deg = 0
+            for a, b, cc in triangulos(idx):
+                if a == b or b == cc or a == cc:
+                    deg += 1
+                    continue
+                if a not in local or b not in local or cc not in local:
+                    deg += 1
+                    continue
+                if (a + 3) not in uv or (b + 3) not in uv or (cc + 3) not in uv:
+                    deg += 1
+                    continue
+                ia, ib, ic = local[a], local[b], local[cc]
+                # assert de rango local y global (se validara al sumar)
+                if not (0 <= ia < len(verts) and 0 <= ib < len(verts) and 0 <= ic < len(verts)):
+                    raise AssertionError("indice fuera de rango en slot %d trozo %d" % (slot, ci))
+                tris.append((ia, ib, ic))
+            stats["deg"] += deg
+            if not tris:
+                metas.append(("omitido", "slot%d trozo%d sin triangulos" % (slot, ci)))
+                stats["omitidos"] += 1
+                c += s
+                ci += 1
+                continue
+            submeshes.append(dict(slot=slot, chunk=ci, tid=tid, tex_i=tex_i,
+                                  flags=flags, verts=verts, tris=tris))
+            stats["submeshes"] += 1
+            stats["verts"] += len(verts)
+            stats["tris"] += len(tris)
+            c += s
+            ci += 1
+    # validacion global de indices y bbox
+    xs = [v[0][0] for sm in submeshes for v in sm["verts"]]
+    ys = [v[0][1] for sm in submeshes for v in sm["verts"]]
+    zs = [v[0][2] for sm in submeshes for v in sm["verts"]]
+    if not xs:
+        raise ValueError("sin geometria reconstruida")
+    for sm in submeshes:
+        nv = len(sm["verts"])
+        for tri in sm["tris"]:
+            if not all(0 <= i < nv for i in tri):
+                raise AssertionError("indice fuera de rango en slot %d trozo %d" % (
+                    sm["slot"], sm["chunk"]))
+    stats["bounds"] = ((min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs)))
+    return submeshes, stats, metas
+
+
+def exportar_obj_estadio(afs, rid, path):
+    """Reconstruye y escribe OBJ (submeshes separados por o/g) con v/vt/vn/f."""
+    submeshes, stats, metas = reconstruir_geometria(afs, rid)
+    out = []
+    out.append("# PES 2011 PS2 estadio %d reconstruido (Etapa 3)" % rid)
+    out.append("# ejes=(x,-y,z) pos/4096 normal V3-16/32767 UV V2-16/4096")
+    out.append("# normales: TODO VERIFICAR signo/orden contra PSP")
+    for sm in submeshes:
+        name = "s%d_c%d_tex%04x" % (sm["slot"], sm["chunk"], sm["tid"])
+        out.append("o %s" % name)
+        out.append("g %s" % name)
+        for pos, uv, n in sm["verts"]:
+            out.append("v %.6f %.6f %.6f" % pos)
+            out.append("vt %.6f %.6f" % uv)
+            out.append("vn %.6f %.6f %.6f" % n)
+        for a, b, c in sm["tris"]:
+            ia, ib, ic = a + 1, b + 1, c + 1
+            out.append("f %d/%d/%d %d/%d/%d %d/%d/%d" % (
+                ia, ia, ia, ib, ib, ib, ic, ic, ic))
+    open(path, "w").write("\n".join(out) + "\n")
+    mn, mx = stats["bounds"]
+    print("estadio %d: submeshes=%d verts=%d tris=%d deg=%d sin_uv=%d sin_normal=%d omitidos=%d" % (
+        rid, stats["submeshes"], stats["verts"], stats["tris"], stats["deg"],
+        stats["sin_uv"], stats["sin_normal"], stats["omitidos"]))
+    print("bbox min=(%.4f,%.4f,%.4f) max=(%.4f,%.4f,%.4f)" % (
+        mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]))
+    for k, v in metas[:8]:
+        print("  %s: %s" % (k, v))
+    print("OBJ -> %s" % path)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -726,9 +871,17 @@ def main():
                     help="con --vif: escribe hex dump VIF (ARCHIVO o - para stdout)")
     ap.add_argument("--hex-limit", type=lambda x: int(x, 0), default=None,
                     help="con --vif-hex: limita bytes por trozo (por defecto completo)")
+    ap.add_argument("--obj", metavar="ARCHIVO", default=None,
+                    help="Etapa 3: reconstruye geometria y escribe OBJ (opcionalmente convierte si hay SALIDA)")
     a = ap.parse_args()
     if not a.afs:
         ap.error("hace falta 0_text.afs")
+    if a.obj:
+        if not a.id:
+            ap.error("--obj necesita el ID del estadio")
+        exportar_obj_estadio(a.afs, int(a.id), a.obj)
+        if not a.salida:
+            return 0
     if a.vif or a.vif_hex or a.vif_detalle:
         if not a.id:
             ap.error("--vif necesita el ID del estadio")

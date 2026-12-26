@@ -105,3 +105,24 @@ python3 tools/estadio_ps2_a_p11m.py ~/ps2work/0_text.afs 8914 --vif --slot 0 --c
   20 116 indices, 10 893 triangulos (17 degenerados), y paquetes `grupo=299 indices=746
   luz=299 normal=447 pos=447 uv=894`. La conversion normal sigue saliendo valida y con
   los mismos recuentos (17 004 vertices en `.p11m`, sin los 17 sin UV/triangulo).
+
+## Etapa 3: reconstruccion de geometria y OBJ (26/12/2026)
+
+`tools/estadio_ps2_a_p11m.py` anade `--obj ARCHIVO` para reconstruir sin escribir
+P11M (o antes de convertirlo si se da tambien SALIDA):
+
+```sh
+python3 tools/estadio_ps2_a_p11m.py ~/ps2work/0_text.afs 8914 --obj 8914.obj
+```
+
+- Reconstruye cada trozo desde VIF: posicion V3-32 (`/4096`, ejes `(x,-y,z)`),
+  normal V3-16 (`/32767`, mismos ejes; **TODO: VERIFICAR signo/orden frente a PSP**),
+  UV V2-16 (`/4096`, direccion `pos+3`), indices V4-16 con ADC (triangulos con
+  inversion de giro si `j` impar). Omite degenerados y trozos sin triangulos; cuenta
+  `sin_uv`/`sin_normal` y conserva cada submesh (`o/g s<slot>_c<chunk>_tex<id>`).
+- Valida indices locales y globales (`AssertionError` si salen de rango), imprime
+  submeshes/vertices/triangulos/omitidos y `bbox` en ejes de motor.
+- Prueba real 8914: 282 submeshes, 17 004 vértices, 10 893 triángulos, 0 sin UV,
+  0 sin normal, 17 degenerados, 17 trozos omitidos sin triángulos; `bbox
+  min=(-25.2627,-4.7998,-26.7520) max=(27.0999,12.7954,36.2319)`; OBJ 1,7 MB con
+  282 `o/g`, todos los `f v/vt/vn` dentro de rango.
