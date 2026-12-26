@@ -1839,7 +1839,6 @@ typedef struct {
     int clamp_u, clamp_v;
     int sx0, sy0, sx1, sy1;
     float xf[4], zf[2], tex_size[2];
-    float mx[16];                    /* model -> clip, when gx: the shader does the transform (docs/43) */
     int gx;                          /* 0 off, 1 unskinned, 2 skinned (the shader does the bones too) */
     int bone;                        /* the block with the bones, lights and fog of a skinned draw */
     int flat, clear, clear_color, clear_alpha, clear_depth;
@@ -1895,6 +1894,15 @@ static uint32_t g_corners_cap;
  * draw, entries are found through a small hash index (not a scan). */
 static uint64_t g_flush_seq = 1;     /* counts the submissions of queued draws (gl_tex.queued) */
 static int g_tex_opaque;             /* of the texture gl_texture just returned */
+/* Última textura resuelta: la mayoría de primitivas seguidas usan la misma y se ahorra el hash. */
+static struct { int idx; uint32_t addr, ch, dh; int w, h, fmt, bufw, sw, levels; } g_tex_last;
+static int gl_tex_remember(gl_tex *e, uint32_t addr, uint32_t ch, uint32_t dh, const texture *t, int levels) {
+    const int idx = (int)(e - G.tex) + 1;
+    g_tex_last.idx = idx; g_tex_last.addr = addr; g_tex_last.ch = ch; g_tex_last.dh = dh;
+    g_tex_last.w = t->w; g_tex_last.h = t->h; g_tex_last.fmt = t->fmt; g_tex_last.bufw = t->bufw;
+    g_tex_last.sw = t->swizzled; g_tex_last.levels = levels;
+    return idx;
+}
 
 /* Past the soft limit, free the textures nobody has used for a while (PPSSPP: 200 frames, 6 for the palette
  * variants); past the hard limit, anything older than the frames still in flight. Runs every 13 frames.
@@ -1925,6 +1933,18 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
     while (levels <= c->nmip && c->mip[levels - 1].w == (t->w >> levels ? t->w >> levels : 1) &&
            c->mip[levels - 1].h == (t->h >> levels ? t->h >> levels : 1))
         levels++;
+    const uint32_t dh = t->sample;
+    if (g_tex_last.idx) {
+        gl_tex *le = &G.tex[g_tex_last.idx - 1];
+        if (le->img_valid && le->levels >= levels && g_tex_last.addr == addr && g_tex_last.ch == ch &&
+            g_tex_last.dh == dh && g_tex_last.w == t->w && g_tex_last.h == t->h && g_tex_last.fmt == t->fmt &&
+            g_tex_last.bufw == t->bufw && g_tex_last.sw == t->swizzled && le->addr == addr &&
+            le->clut_hash == ch && le->data_hash == dh && le->w == t->w && le->h == t->h &&
+            le->fmt == t->fmt && le->bufw == t->bufw && le->swizzled == t->swizzled) {
+            le->used_at = G.tick; le->queued = g_flush_seq; g_tex_opaque = le->opaque;
+            return g_tex_last.idx;
+        }
+    }
 
     /* Open addressing on (address, palette and shape). */
     uint32_t h = (addr * 2654435761u) ^ (ch * 40503u) ^ (uint32_t)(t->w << 4 | t->h << 16 | t->fmt);
@@ -1942,8 +1962,10 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
 
     /* Content check on every use (a game may redraw a texture in place between
      * two primitives): the 48-sample hash of tex_hash (ge.c), once per draw. */
-    const uint32_t dh = t->sample;
-    if (e && e->data_hash == dh && e->levels >= levels) { e->used_at = G.tick; e->queued = g_flush_seq; g_tex_opaque = e->opaque; return (int)(e - G.tex) + 1; }
+    if (e && e->data_hash == dh && e->levels >= levels) {
+        e->used_at = G.tick; e->queued = g_flush_seq; g_tex_opaque = e->opaque;
+        return gl_tex_remember(e, addr, ch, dh, t, levels);
+    }
     if (!e) e = victim;
 
     /* GPU decode: raw surface + palette to the compute shader, RGBA8 straight into the image. */
@@ -1973,7 +1995,7 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
             e->used_at = G.tick;
             e->opaque = g_tex_opaque = tex_gpu_opaque(lv, levels);
             G.tex_uploads++; G.tex_gpu_uploads++;
-            return (int)(e - G.tex) + 1;
+            return gl_tex_remember(e, addr, ch, dh, t, levels);
         }
     }
 
@@ -2005,7 +2027,7 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
         e->opaque = g_tex_opaque = (all >> 24) == 0xFF;
     }
     G.tex_uploads++;
-    return (int)(e - G.tex) + 1;
+    return gl_tex_remember(e, addr, ch, dh, t, levels);
 }
 
 /* A clear of colour, alpha and depth over the whole frame, in one flat colour: the game's way to start
@@ -2567,23 +2589,25 @@ static inline uint32_t pull_src(const vformat *f, const uint8_t *ip, uint32_t i)
     return v;
 }
 
-/* Alpha of every source vertex in [min, max] is 255, read from the raw colours as the CPU would. */
-static int pull_range_opaque(const vformat *f, uint32_t ambient, const uint8_t *vp, uint64_t ostride,
-                             uint32_t range) {
-    if (!(f->col >= 4 && f->col <= 7)) return ((ambient >> 24) & 0xFFu) == 0xFFu;
-    if (f->col == 4) return 1;                   /* 565: alpha is always 255 */
-    for (uint32_t j = 0; j < range; j++) {
-        const uint8_t *cp = vp + (uint64_t)j * ostride + f->col_off;
-        if (f->col == 5) {
-            uint16_t v; memcpy(&v, cp, 2);
-            if (!(v & 0x8000u)) return 0;
-        } else if (f->col == 6) {
-            uint16_t v; memcpy(&v, cp, 2);
-            if (((v >> 12) & 0xFu) != 0xFu) return 0;
-        } else if (cp[3] != 0xFF) return 0;
+/* Copia compacta de un vértice: los tamaños comunes se resuelven con copias fijas en línea. */
+static inline void pull_copy_vertex(uint8_t *d, const uint8_t *src, uint32_t n) {
+    switch (n) {
+    case 8: memcpy(d, src, 8); break;
+    case 12: memcpy(d, src, 12); break;
+    case 16: memcpy(d, src, 16); break;
+    case 20: memcpy(d, src, 20); break;
+    case 24: memcpy(d, src, 24); break;
+    case 26: memcpy(d, src, 26); break;
+    case 28: memcpy(d, src, 28); break;
+    case 32: memcpy(d, src, 32); break;
+    case 36: memcpy(d, src, 36); break;
+    case 40: memcpy(d, src, 40); break;
+    case 48: memcpy(d, src, 48); break;
+    case 64: memcpy(d, src, 64); break;
+    default: memcpy(d, src, n); break;
     }
-    return 1;
 }
+
 
 /* PES11_PULL_U16=0: force 32-bit indices (diagnosis / A-B). */
 static int pull_u16_wanted(void) {
@@ -2651,11 +2675,48 @@ GE_STAGE static int gl_draw_pull(const draw_ctx *c, uint32_t type, uint32_t coun
     const uint32_t raw_start = (old_raw + 3u) & ~3u;
     if (!reserve_bytes(&g_raw, &g_raw_cap, raw_start + raw_bytes + 4u)) { g_xf_prim = 0; return 0; }
     if (raw_start > old_raw) memset(g_raw + old_raw, 0, raw_start - old_raw);
-    for (uint32_t j = 0; j < (uint32_t)raw_range; j++)
-        memcpy(g_raw + raw_start + j * f->size, vp + (uint64_t)j * ostride, f->size);
-    memset(g_raw + raw_start + raw_bytes, 0, 4);
+    /* ¿Hace falta saber si el alfa de los vértices es 255 para gl_settle_opaque? */
+    const int alpha_of_tex = st.tex && st.tex_alpha && st.tex_func != 1;
+    const int need_va = (g_glx & GLX_OPAQUE) && !st.clear && (st.blend || st.atest) &&
+                        !(st.tex && st.tex_alpha && st.tex_func == 3) &&
+                        !(alpha_of_tex && !g_tex_opaque);
+    int vopaque = 1;
+    const int scan_alpha = need_va && f->col >= 5 && f->col <= 7;
+    if (!(f->col >= 4 && f->col <= 7)) vopaque = ((sh->ambient >> 24) & 0xFFu) == 0xFFu;
+    uint8_t *rdst = g_raw + raw_start;
+    if (!f->idx && f->morph == 1) {
+        /* Vértices contiguos (sin índice y sin morph): una sola copia. */
+        memcpy(rdst, vp, raw_bytes);
+        if (scan_alpha) {
+            for (uint64_t j = 0; j < raw_range; j++) {
+                const uint8_t *cp = vp + j * ostride + f->col_off;
+                if (f->col == 5) {
+                    uint16_t v; memcpy(&v, cp, 2);
+                    if (!(v & 0x8000u)) { vopaque = 0; break; }
+                } else if (f->col == 6) {
+                    uint16_t v; memcpy(&v, cp, 2);
+                    if (((v >> 12) & 0xFu) != 0xFu) { vopaque = 0; break; }
+                } else if (cp[3] != 0xFF) { vopaque = 0; break; }
+            }
+        }
+    } else {
+        for (uint32_t j = 0; j < (uint32_t)raw_range; j++) {
+            const uint8_t *src = vp + (uint64_t)j * ostride;
+            pull_copy_vertex(rdst + (size_t)j * f->size, src, (uint32_t)f->size);
+            if (scan_alpha && vopaque) {
+                const uint8_t *cp = src + f->col_off;
+                if (f->col == 5) {
+                    uint16_t v; memcpy(&v, cp, 2);
+                    if (!(v & 0x8000u)) vopaque = 0;
+                } else if (f->col == 6) {
+                    uint16_t v; memcpy(&v, cp, 2);
+                    if (((v >> 12) & 0xFu) != 0xFu) vopaque = 0;
+                } else if (cp[3] != 0xFF) vopaque = 0;
+            }
+        }
+    }
+    memset(rdst + raw_bytes, 0, 4);
     g_nraw = raw_start + raw_bytes + 4u;
-    const int vopaque = pull_range_opaque(f, sh->ambient, vp, ostride, (uint32_t)raw_range);
 
     st.pull = 1; st.gx = mode; st.bone = bi;
     gl_settle_opaque(&st, NULL, 0, vopaque);
@@ -2682,32 +2743,38 @@ GE_STAGE static int gl_draw_pull(const draw_ctx *c, uint32_t type, uint32_t coun
     } else {
         if (!reserve_u32(&g_idx32, &g_idx32_cap, idx_start + ncorners)) { g_nraw = old_raw; g_xf_prim = 0; return 0; }
     }
-#define PUT_IDX(K, SRC) do { \
-        const uint32_t _rel = raw_start + (uint32_t)((SRC) - vmin) * (uint32_t)f->size - cmd_base; \
-        if (idx16) g_idx16[idx_start + (K)] = (uint16_t)_rel; \
-        else       g_idx32[idx_start + (K)] = _rel; \
+    const uint32_t relbase = raw_start - cmd_base, vsz = (uint32_t)f->size;
+#define FILL_INDEX(T, D) do { \
+        if (!f->idx) { \
+            if (type == 3) { \
+                for (uint32_t tri = 0; tri < ntri; tri++) { \
+                    const uint32_t a = tri * 3u, k = a; \
+                    (D)[k] = (T)(relbase + (a - vmin) * vsz); \
+                    (D)[k + 1] = (T)(relbase + (a + 1 - vmin) * vsz); \
+                    (D)[k + 2] = (T)(relbase + (a + 2 - vmin) * vsz); \
+                } \
+            } else if (type == 4) { \
+                for (uint32_t i = 0; i + 2 < n; i++) { \
+                    const uint32_t k = i * 3u; \
+                    (D)[k] = (T)(relbase + (i + (i & 1) - vmin) * vsz); \
+                    (D)[k + 1] = (T)(relbase + (i + 1 - (i & 1) - vmin) * vsz); \
+                    (D)[k + 2] = (T)(relbase + (i + 2 - vmin) * vsz); \
+                } \
+            } else { \
+                for (uint32_t i = 1; i + 1 < n; i++) { \
+                    const uint32_t k = (i - 1) * 3u; \
+                    (D)[k] = (T)(relbase + (0u - vmin) * vsz); \
+                    (D)[k + 1] = (T)(relbase + (i - vmin) * vsz); \
+                    (D)[k + 2] = (T)(relbase + (i + 1 - vmin) * vsz); \
+                } \
+            } \
+        } else { \
+            for (uint32_t i = 0; i < ncorners; i++) (D)[i] = (T)(relbase + (g_corners[i] - vmin) * vsz); \
+        } \
     } while (0)
-    if (!f->idx) {
-        if (type == 3) {
-            for (uint32_t t = 0; t < ntri; t++) {
-                const uint32_t a = t * 3u, k = a;
-                PUT_IDX(k, a); PUT_IDX(k + 1, a + 1); PUT_IDX(k + 2, a + 2);
-            }
-        } else if (type == 4) {
-            for (uint32_t i = 0; i + 2 < n; i++) {
-                const uint32_t k = i * 3u;
-                PUT_IDX(k, i + (i & 1)); PUT_IDX(k + 1, i + 1 - (i & 1)); PUT_IDX(k + 2, i + 2);
-            }
-        } else {
-            for (uint32_t i = 1; i + 1 < n; i++) {
-                const uint32_t k = (i - 1) * 3u;
-                PUT_IDX(k, 0); PUT_IDX(k + 1, i); PUT_IDX(k + 2, i + 1);
-            }
-        }
-    } else {
-        for (uint32_t i = 0; i < ncorners; i++) PUT_IDX(i, g_corners[i]);
-    }
-#undef PUT_IDX
+    if (idx16) FILL_INDEX(uint16_t, g_idx16 + idx_start);
+    else       FILL_INDEX(uint32_t, g_idx32 + idx_start);
+#undef FILL_INDEX
     if (idx16) g_nidx16 = idx_start + ncorners; else g_nidx32 = idx_start + ncorners;
     gl_cmd_push(&st, idx_start, ncorners, cmd_base, idx16, merge);
     G.pull_prims++; G.pull_idx += ncorners; G.pull_raw += raw_bytes;

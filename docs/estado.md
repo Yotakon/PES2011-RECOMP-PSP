@@ -292,6 +292,26 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   pequeña, ~1,4 % en pared). Llvmpipe 3000 vblancos con capturas idénticas. Falta medir en el
   dispositivo (Adreno 610).
 
+## Avance 2026-12-25: menos trabajo por primitiva en vertex pull
+
+- **Copia de vértices**: en primitivas sin índice y sin morph los vértices son contiguos y se copian
+  con un solo `memcpy` (antes un `memcpy` por vértice); en el resto se usan copias fijas en línea
+  para los tamaños comunes (8–64 B) y el escaneo de alfa de `gl_settle_opaque` se hace durante la
+  misma copia, y solo si el estado (blend/atest/textura) lo necesita.
+- **Relleno de índices**: bucles especializados `UINT16`/`UINT32` con base relativa precalculada,
+  sin la rama por índice ni la resta por esquina; las primitivas no indexadas siguen sin pasar por
+  `g_corners`. `gl_texture` tiene memo de una textura (evita hash/probing si se repite la misma
+  textura y contenido); se eliminó `mx[16]` sin uso de `gl_state` (64 B menos por `memset`/copia/
+  `memcmp` de estado); `xf_block_new` solo pone a cero las luces/niebla que no se escriben en vez
+  de 108 floats por primitiva.
+- **Pruebas**: Adreno 650 sin ventana, 480x272, escala 1, 22000 vblancos: mismas 6.953.483
+  primitivas, 676.331 draws, 6.400.853 por pull, 125.682.930 índices UINT16 y 326 texturas GPU;
+  capturas 3000–21000 idénticas píxel a píxel. Frente a la pasada anterior (mismo banco corregido):
+  85,22 s frente a 96,87 s (−12,0 %), `proc_cpu` 78,83 frente a 94,26 s (−16,4 %), `ge_cpu` 22,94
+  frente a 31,41 s (−27,0 %) y `ge_wait` 18,38 frente a 23,48 s; en el último bloque de partido
+  `[dibujo]` baja a 4,8+10,8 ms frente a 6,1+14,0 ms. Falta probar en el Adreno 610 y confirmar los
+  fps del dispositivo con el APK nuevo.
+
 ## Pendiente
 - Reproducido en dispositivo (v0.39, Adreno 610 a 3x): 27–51 fps en partido y 34 underruns de
   audio (350 ms). El coste por cuadro (GE 10–16 ms, juego 9–13 ms) impide sostener 60 fps; falta

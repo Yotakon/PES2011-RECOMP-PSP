@@ -1134,8 +1134,19 @@ GE_STAGE static int xf_block_new(const vshared *sh, int has_col, int mode, const
     /* Only the fields the shader reads are written: no 1 KB memset per primitive (the match sends
      * thousands). An unskinned primitive that shares the previous matrix shares its block too. */
     float *b = g_xf_blocks + (size_t)g_xf_nblocks * XF_BLOCK_FLOATS;
-    /* Lo que no se rellena (luces apagadas, niebla sin usar) queda a cero para poder comparar bloques. */
-    memset(b + 128, 0, (236 - 128) * sizeof(float));
+    /* Lo que no se rellena (luces apagadas, niebla sin usar) queda a cero para poder comparar bloques.
+     * Con luces/niebla activas se escribe todo: solo se limpia lo que sobra en las cuatro luces. */
+    {
+        const int nl = sh->nlights < 0 ? 0 : sh->nlights > 4 ? 4 : sh->nlights;
+        if (nl < 4) {
+            const size_t nz = (size_t)(4 - nl) * 4 * sizeof(float);
+            memset(b + 144 + nl * 4, 0, nz);
+            memset(b + 160 + nl * 4, 0, nz);
+            memset(b + 176 + nl * 4, 0, nz);
+            memset(b + 192 + nl * 4, 0, nz);
+        }
+        if (!sh->fog) memset(b + 224, 0, 7 * sizeof(float));
+    }
     memcpy(b + 236, g_xf_m, 16 * sizeof(float));        /* model -> clip */
     b[252] = (float)mode;
     for (int i = 0; mode >= 2 && i < 8; i++) {          /* columns of the 4x3, translation last */
