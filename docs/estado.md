@@ -356,8 +356,9 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   workflow (corrige el enlace de `pes11_highlod_enable` que faltaba en `headless.yml`):
   `llvmpipe (LLVM 20.1.2, 256 bits), Vulkan 1.1`, `[highlod] activo`,
   `ge_vk: pipeline cache on (0 bytes loaded)`, 86.594 primitivas en 3.800 draw calls, 3.000
-  vblancos en 1,646 s (`proc_cpu` 4,304 s, `ge_cpu` 0,108 s, `ge_wait` 0,026 s). Falta probar en
-  dispositivo el efecto de la caché/warm-up y los underruns.
+  vblancos en 1,646 s (`proc_cpu` 4,304 s, `ge_cpu` 0,108 s, `ge_wait` 0,026 s). El APK arm64
+  v0.44-alfa compiló en CI (run `51893163398`). Falta probar en dispositivo el efecto de la
+  caché/warm-up, los tirones, los underruns y que la música de selección de uniforme no se corte.
 
 ## Tercer log del dispositivo (v0.41 Alfa, Adreno 610, 3x original)
 
