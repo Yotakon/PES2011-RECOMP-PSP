@@ -6,8 +6,10 @@ Formato (ver docs/p11m-formato.md), little-endian:
   bloque:        u32 tipo, u32 tamaño, u32 versión, datos, relleno a 4 B
 
 Bloques implementados:
-  1 GEOM   vértices (24 B: pos f32x3, uv f32x2, color RGBA8), índices u16/u32,
-           secciones (material, rango de índices, rango de vértices, topología, origen)
+  1 GEOM   vértices (vfmt 0, 24 B: pos f32x3, uv f32x2, color RGBA8; vfmt 1, 44 B:
+           pos f32x3, normal i16x4, uv f32x2, color RGBA8, joints u8x4, weights u16x4),
+           índices u16/u32, secciones (material, rango de índices, rango de vértices,
+           topología, origen)
   2 MATL   materiales (shader, mezcla, alpha test, cull, textura, flags crudos, origen)
   3 TEX    texturas RGBA8 con cadena completa de mips
   8 BOUNDS caja envolvente global
@@ -43,9 +45,13 @@ T_BOUNDS = 8
 T_META = 9
 T_SHADER = 10
 
-# Vértice GEOM v1: (pos.x, pos.y, pos.z, uv.u, uv.v, color r,g,b,a)
+# Vértice GEOM vfmt 0 (estático): (x, y, z, u, v, r, g, b, a)
 VERTEX_FMT = "<3f2f4B"
 VERTEX_SIZE = struct.calcsize(VERTEX_FMT)
+# Vértice GEOM vfmt 1 (con skin): pos f32x3, normal i16x4, uv f32x2, rgba4,
+# joints u8x4 (índices a SKEL), weights u16x4 (relativos; se normalizan al usar).
+VERTEX_FMT1 = "<3f4h2f4B4B4H"
+VERTEX_SIZE1 = struct.calcsize(VERTEX_FMT1)
 SEC_FMT = "<8I"
 SEC_SIZE = struct.calcsize(SEC_FMT)
 MAT_FMT = "<32s9I4f"
@@ -115,9 +121,15 @@ def block_of(model, typ, version=1):
 # ------------------------------------------------------------------ GEOM
 
 def build_geom(verts, indices, sections, vertex_format=0, index_type=None):
-    """verts: [(x,y,z,u,v,r,g,b,a)]; indices: [int];
-    sections: [(mat, first_index, index_count, first_vertex, vertex_count, topo, slot, chunk)]."""
-    if vertex_format != 0:
+    """verts vfmt 0: [(x,y,z,u,v,r,g,b,a)] (9);
+    verts vfmt 1: [(x,y,z,nx,ny,nz,nw,u,v,r,g,b,a,j0,j1,j2,j3,w0,w1,w2,w3)] (21);
+    indices: [int]; sections: [(mat, first_index, index_count, first_vertex,
+    vertex_count, topo, slot, chunk)]."""
+    if vertex_format == 0:
+        vfmt, vsize = VERTEX_FMT, VERTEX_SIZE
+    elif vertex_format == 1:
+        vfmt, vsize = VERTEX_FMT1, VERTEX_SIZE1
+    else:
         raise ValueError("vertex_format no soportado")
     if index_type is None:
         index_type = 1 if (max(indices) if indices else 0) > 65535 else 0
@@ -125,12 +137,13 @@ def build_geom(verts, indices, sections, vertex_format=0, index_type=None):
         raise ValueError("index_type inválido")
     vbuf = bytearray()
     for v in verts:
-        x, y, z, u, vv, r, g, b, a = v
-        vbuf += struct.pack(VERTEX_FMT, x, y, z, u, vv, r, g, b, a)
+        if len(v) != (9 if vertex_format == 0 else 21):
+            raise ValueError("vertice vfmt %d con %d campos" % (vertex_format, len(v)))
+        vbuf += struct.pack(vfmt, *v)
     ifmt = "<H" if index_type == 0 else "<I"
     ibuf = b"".join(struct.pack(ifmt, i) for i in indices)
     sbuf = b"".join(struct.pack(SEC_FMT, *s) for s in sections)
-    head = struct.pack("<6I", vertex_format, VERTEX_SIZE, len(verts), len(indices),
+    head = struct.pack("<6I", vertex_format, vsize, len(verts), len(indices),
                        index_type, len(sections))
     return head + vbuf + _pad4(ibuf) + sbuf
 
@@ -139,15 +152,21 @@ def parse_geom(data):
     if len(data) < 24:
         raise ValueError("GEOM demasiado corto")
     vfmt, stride, nv, ni, itype, nsec = struct.unpack_from("<6I", data, 0)
-    if vfmt != 0 or stride != VERTEX_SIZE:
-        raise ValueError("GEOM: vertex_format/stride no soportado (%d/%d)" % (vfmt, stride))
+    if vfmt == 0:
+        fmt, vsize = VERTEX_FMT, VERTEX_SIZE
+    elif vfmt == 1:
+        fmt, vsize = VERTEX_FMT1, VERTEX_SIZE1
+    else:
+        raise ValueError("GEOM: vertex_format %d no soportado" % vfmt)
+    if stride != vsize:
+        raise ValueError("GEOM: stride %d != %d para vfmt %d" % (stride, vsize, vfmt))
     if itype not in (0, 1):
         raise ValueError("GEOM: index_type inválido %d" % itype)
     p = 24
-    vbytes = nv * VERTEX_SIZE
+    vbytes = nv * vsize
     if p + vbytes > len(data):
         raise ValueError("GEOM: vértices fuera del bloque")
-    verts = [struct.unpack_from(VERTEX_FMT, data, p + i * VERTEX_SIZE) for i in range(nv)]
+    verts = [struct.unpack_from(fmt, data, p + i * vsize) for i in range(nv)]
     p += vbytes
     isz = 2 if itype == 0 else 4
     ibytes = ni * isz
@@ -159,8 +178,8 @@ def parse_geom(data):
     if p + nsec * SEC_SIZE > len(data):
         raise ValueError("GEOM: secciones fuera del bloque")
     sections = [struct.unpack_from(SEC_FMT, data, p + i * SEC_SIZE) for i in range(nsec)]
-    return {"stride": stride, "nverts": nv, "nindices": ni, "index_type": itype,
-            "verts": verts, "indices": indices, "sections": sections}
+    return {"vertex_format": vfmt, "stride": stride, "nverts": nv, "nindices": ni,
+            "index_type": itype, "verts": verts, "indices": indices, "sections": sections}
 
 
 # ------------------------------------------------------------------ MATL
@@ -411,81 +430,28 @@ def parse_lod(data):
 # ------------------------------------------------------------------ validación
 
 def validate(model):
-    """Devuelve (lista_errores, resumen dict)."""
+    """Devuelve (lista_errores, resumen dict).
+
+    Acepta modelos completos (GEOM/MATL/TEX) y, para bancos de animación, modelos
+    `tipo=animacion` con SKEL+ANIM y sin GEOM/MATL/TEX.
+    """
     errs = []
     res = {}
-    for typ in (T_GEOM, T_MATL, T_TEX):
-        if typ not in model["blocks"]:
-            errs.append("falta bloque obligatorio %d" % typ)
-    if errs:
-        return errs, res
-    try:
-        geom = parse_geom(block_of(model, T_GEOM))
-        mats = parse_matl(block_of(model, T_MATL))
-        texs = parse_tex(block_of(model, T_TEX))
-    except Exception as e:
-        return ["%s" % e], res
-    nv, ni, nsec = geom["nverts"], geom["nindices"], len(geom["sections"])
-    ntex, nmat = len(texs), len(mats)
-    res.update(nverts=nv, nindices=ni, nsections=nsec, nmaterials=nmat,
-               ntextures=ntex, index_bits=16 if geom["index_type"] == 0 else 32)
-    if geom["index_type"] == 0 and nv > 65536:
-        errs.append("GEOM: índices u16 con %d vértices" % nv)
-    nan = 0
-    for i, v in enumerate(geom["verts"]):
-        for x in v[:5]:
-            if not math.isfinite(x):
-                nan += 1
-        if not all(0 <= c <= 255 for c in v[5:]):
-            errs.append("GEOM: color fuera de rango en vértice %d" % i)
-            break
-    if nan:
-        errs.append("GEOM: %d floats no finitos" % nan)
-    bad = [i for i in geom["indices"] if i >= nv]
-    if bad:
-        errs.append("GEOM: %d índices fuera de rango (p. ej. %d >= %d)" % (len(bad), bad[0], nv))
-    covered = bytearray(ni)
-    triangles = 0
-    for si, s in enumerate(geom["sections"]):
-        mat, fi, ic, fv, vc, topo, slot, chunk = s
-        if mat >= nmat:
-            errs.append("sección %d: material %d >= %d" % (si, mat, nmat))
-        if topo != 3:
-            errs.append("sección %d: topología %d no soportada" % (si, topo))
-        if ic % 3:
-            errs.append("sección %d: índice_count %d no múltiplo de 3" % (si, ic))
-        if fi + ic > ni or fv + vc > nv:
-            errs.append("sección %d: rango fuera de buffers" % si)
-            continue
-        for k in range(ic):
-            covered[fi + k] = 1
-        triangles += ic // 3
-    if ni and not all(covered):
-        errs.append("GEOM: %d índices sin sección" % covered.count(0))
-    for i, m in enumerate(mats):
-        if m["tex_index"] != 0xFFFFFFFF and m["tex_index"] >= ntex:
-            errs.append("material %d: tex_index %d >= %d" % (i, m["tex_index"], ntex))
-        if m["shader"] != 0:
-            errs.append("material %d: shader %d desconocido" % (i, m["shader"]))
-        if m["blend"] not in (0, 1):
-            errs.append("material %d: blend %d desconocido" % (i, m["blend"]))
-    for i, t in enumerate(texs):
-        mw, mh = t["w"], t["h"]
-        if len(t["mips"]) < 1:
-            errs.append("textura %d: sin mips" % i)
-            continue
-        for lv, m in enumerate(t["mips"]):
-            if len(m) != mw * mh * 4:
-                errs.append("textura %d mip %d: tamaño incorrecto" % (i, lv))
-                break
-            mw = max(1, mw // 2)
-            mh = max(1, mh // 2)
-        if mw != 1 or mh != 1:
-            errs.append("textura %d: cadena de mips incompleta" % i)
-    if ntex == 0:
-        errs.append("TEX: sin texturas")
+    blocks = model["blocks"]
+    has_geom = T_GEOM in blocks
+    has_skel = T_SKEL in blocks
+    has_anim = T_ANIM in blocks
+    anim_only = (not has_geom) and has_skel and has_anim
+    if not anim_only:
+        for typ in (T_GEOM, T_MATL, T_TEX):
+            if typ not in blocks:
+                errs.append("falta bloque obligatorio %d" % typ)
+        if errs:
+            return errs, res
+
+    # SKEL primero: GEOM vfmt 1 necesita el numero de huesos para validar joints.
     nbones = 0
-    if T_SKEL in model["blocks"]:
+    if has_skel:
         try:
             bones = parse_skel(block_of(model, T_SKEL))
             nbones = len(bones)
@@ -496,9 +462,111 @@ def validate(model):
                     errs.append("SKEL: padre %d del hueso %d fuera" % (p, i))
                 elif p == i:
                     errs.append("SKEL: hueso %d es su propio padre" % i)
+                if not all(math.isfinite(x) for x in list(b["t"]) + list(b["r"]) +
+                           list(b["s"]) + list(b["inv_bind"])):
+                    errs.append("SKEL: hueso %d con valores no finitos" % i)
         except Exception as e:
             errs.append("SKEL: %s" % e)
-    if T_MORPH in model["blocks"]:
+
+    nv = ni = nsec = ntex = nmat = 0
+    triangles = 0
+    if not anim_only:
+        try:
+            geom = parse_geom(block_of(model, T_GEOM))
+            mats = parse_matl(block_of(model, T_MATL))
+            texs = parse_tex(block_of(model, T_TEX))
+        except Exception as e:
+            return ["%s" % e], res
+        nv, ni, nsec = geom["nverts"], geom["nindices"], len(geom["sections"])
+        vfmt = geom["vertex_format"]
+        ntex, nmat = len(texs), len(mats)
+        res.update(nverts=nv, nindices=ni, nsections=nsec, nmaterials=nmat,
+                   ntextures=ntex, index_bits=16 if geom["index_type"] == 0 else 32,
+                   vertex_format=vfmt)
+        if geom["index_type"] == 0 and nv > 65536:
+            errs.append("GEOM: índices u16 con %d vértices" % nv)
+        if vfmt == 1 and not has_skel:
+            errs.append("GEOM: vfmt 1 (skin) sin bloque SKEL")
+        nan = 0
+        for i, v in enumerate(geom["verts"]):
+            if vfmt == 0:
+                floats = v[:5]
+                cols = v[5:9]
+            else:
+                floats = (v[0], v[1], v[2], v[7], v[8])
+                cols = v[9:13]
+                joints = v[13:17]
+                weights = v[17:21]
+                if sum(weights) <= 0:
+                    errs.append("GEOM: vertice %d con suma de pesos 0" % i)
+                    break
+                for jx, wx in zip(joints, weights):
+                    if wx and jx >= nbones:
+                        errs.append("GEOM: vertice %d joint %d >= %d" % (i, jx, nbones))
+                        break
+                else:
+                    pass
+                # normal: al menos un componente distinto de cero
+                if v[3] == 0 and v[4] == 0 and v[5] == 0:
+                    errs.append("GEOM: vertice %d con normal nula" % i)
+                    break
+            for x in floats:
+                if not math.isfinite(x):
+                    nan += 1
+            if not all(0 <= c <= 255 for c in cols):
+                errs.append("GEOM: color fuera de rango en vértice %d" % i)
+                break
+            if errs and errs[-1].startswith("GEOM: vertice"):
+                break
+        if nan:
+            errs.append("GEOM: %d floats no finitos" % nan)
+        bad = [i for i in geom["indices"] if i >= nv]
+        if bad:
+            errs.append("GEOM: %d índices fuera de rango (p. ej. %d >= %d)" % (len(bad), bad[0], nv))
+        covered = bytearray(ni)
+        for si, s in enumerate(geom["sections"]):
+            mat, fi, ic, fv, vc, topo, slot, chunk = s
+            if mat >= nmat:
+                errs.append("sección %d: material %d >= %d" % (si, mat, nmat))
+            if topo != 3:
+                errs.append("sección %d: topología %d no soportada" % (si, topo))
+            if ic % 3:
+                errs.append("sección %d: índice_count %d no múltiplo de 3" % (si, ic))
+            if fi + ic > ni or fv + vc > nv:
+                errs.append("sección %d: rango fuera de buffers" % si)
+                continue
+            for k in range(ic):
+                covered[fi + k] = 1
+            triangles += ic // 3
+        if ni and not all(covered):
+            errs.append("GEOM: %d índices sin sección" % covered.count(0))
+        refs_tex = 0
+        for i, m in enumerate(mats):
+            if m["tex_index"] != 0xFFFFFFFF and m["tex_index"] >= ntex:
+                errs.append("material %d: tex_index %d >= %d" % (i, m["tex_index"], ntex))
+            if m["tex_index"] != 0xFFFFFFFF:
+                refs_tex += 1
+            if m["shader"] != 0:
+                errs.append("material %d: shader %d desconocido" % (i, m["shader"]))
+            if m["blend"] not in (0, 1):
+                errs.append("material %d: blend %d desconocido" % (i, m["blend"]))
+        for i, t in enumerate(texs):
+            mw, mh = t["w"], t["h"]
+            if len(t["mips"]) < 1:
+                errs.append("textura %d: sin mips" % i)
+                continue
+            for lv, m in enumerate(t["mips"]):
+                if len(m) != mw * mh * 4:
+                    errs.append("textura %d mip %d: tamaño incorrecto" % (i, lv))
+                    break
+                mw = max(1, mw // 2)
+                mh = max(1, mh // 2)
+            if mw != 1 or mh != 1:
+                errs.append("textura %d: cadena de mips incompleta" % i)
+        if ntex == 0 and refs_tex:
+            errs.append("TEX: sin texturas pero %d materiales las referencian" % refs_tex)
+
+    if T_MORPH in blocks:
         try:
             morphs = parse_morph(block_of(model, T_MORPH))
             res["morphs"] = len(morphs)
@@ -509,21 +577,28 @@ def validate(model):
                     errs.append("MORPH %d: peso no finito" % mi)
         except Exception as e:
             errs.append("MORPH: %s" % e)
-    if T_ANIM in model["blocks"]:
+    if T_ANIM in blocks:
         try:
             anims = parse_anim(block_of(model, T_ANIM))
             res["animations"] = len(anims)
             for ai, an in enumerate(anims):
+                if not math.isfinite(an["duration"]) or an["duration"] < 0:
+                    errs.append("ANIM %d: duracion invalida" % ai)
                 for bone, path, interp, times, vals in an["chans"]:
                     if bone >= max(nbones, 1):
                         errs.append("ANIM %d: hueso %d >= %d" % (ai, bone, nbones))
                     if path > 2 or interp > 1:
                         errs.append("ANIM %d: path/interp invalido" % ai)
-                if not math.isfinite(an["duration"]):
-                    errs.append("ANIM %d: duracion no finita" % ai)
+                    if len(vals) != 4 * len(times):
+                        errs.append("ANIM %d: valores/tiempos incoherentes" % ai)
+                    if any(not math.isfinite(t) for t in times) or any(
+                            times[k] > times[k + 1] for k in range(len(times) - 1)):
+                        errs.append("ANIM %d: tiempos no crecientes" % ai)
+                    if any(not math.isfinite(x) for x in vals):
+                        errs.append("ANIM %d: valores no finitos" % ai)
         except Exception as e:
             errs.append("ANIM: %s" % e)
-    if T_LOD in model["blocks"]:
+    if T_LOD in blocks:
         try:
             lods = parse_lod(block_of(model, T_LOD))
             res["lods"] = len(lods)

@@ -89,7 +89,7 @@ genera la variante correspondiente.
 Cabecera y bloques como arriba (`<4s3I` y `<3I`, relleno a 4 B). Los datos de cada
 bloque van en little-endian:
 
-- **GEOM (1, v1):** cabecera `6I`: `vertex_format` (0 = `<3f2f4B`), `stride` (24),
+- **GEOM (1, v1):** cabecera `6I`: `vertex_format` (0 = `<3f2f4B`, 24 B; 1 = `<3f4h2f4B4B4H`, 44 B), `stride` (24/44),
   `nverts`, `nindices`, `index_type` (0 = u16, 1 = u32), `nsections`; después
   `nverts*24` B de vértices (posición f32x3, UV f32x2, color RGBA8), índices
   (relleno a 4 B) y secciones de `8I`: `mat_index`, `first_index`, `index_count`,
@@ -114,6 +114,14 @@ bloque van en little-endian:
 Límites del validador: `p11m.py validate|info` comprueba cabeceras, tamaños, potencias
 de dos de texturas, cadena de mips exacta, índices dentro de rango, secciones
 coherentes, materiales/texturas referenciados y floats finitos.
+
+### `vertex_format=1` (skin, 2026-12-26)
+
+Layout `<3f4h2f4B4B4H` (44 B): `pos` f32x3 en pose de bind (mundo), `normal` i16x4
+(xyz normalizado /32767; w=0), `uv` f32x2, `rgba` u8x4, `joints` u8x4 (índices a
+`SKEL`), `weights` u16x4 (relativos, se normalizan al usar; sin usar = 0). Requiere
+bloque `SKEL`. `TEX` puede ir vacío si ningún material referencia textura.
+Modelos `tipo=animacion` en `META`: solo `SKEL`+`ANIM`+`META` (sin `GEOM/MATL/TEX`).
 
 ## Bloques universales añadidos (v1, 2026-12-26)
 
