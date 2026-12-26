@@ -351,6 +351,36 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   con búfer, ADPF y el tope de resolución por GPU son de Android: el APK v0.42 compiló en CI
   y quedan pendientes de probar en el dispositivo.
 
+## Log del dispositivo v0.42 (Adreno 650, 3x original)
+
+- **Entorno**: `Adreno (TM) 650`, Vulkan 1.1 (driver 1.1), pantalla 1920x1080, resolución
+  automática 3x (1440x816) en formato original (cuadro 480), hilos del juego y GE en los núcleos
+  grandes 4–7 de 8; 571,9 s de registro. El tope por GPU registra
+  `gpu: Adreno (TM) 650 -> automatic resolution up to x3` y `[graficos] resolución 3x, formato
+  original (cuadro 480)`.
+- **Rendimiento en partido** (t≈104–345 s, 16 bloques de 15 s): 58,9–60,0 fps, con 15 de los 16
+  bloques a 59,7–60,0 fps (mediana 59,9); por fotograma: juego 3,0–3,4 ms, GE 2,9–4,5 ms,
+  espera al GE 0,9–2,4 ms, presentación 1,3–1,8 ms. Antes del partido: vídeos a 29,7–30,0 fps
+  (esperado), menús a 59,4 fps y carga de entrada a 56,1 fps. El registro anterior (v0.41) era
+  de un Adreno 610, así que no es comparable directamente; en este Adreno 650 sobran ~6–8 ms de
+  presupuesto a 60 Hz.
+- **GE/Vulkan**: al terminar el partido (t=345 s) 22.314.081 primitivas en 3.896.467 draw calls,
+  21.175.422 primitivas por vertex pull con 464.430.870 índices (todos UINT16, 0 UINT32) y
+  21,3 GB de vértices en bruto, 353 texturas decodificadas en GPU, 21 pipelines; esperas
+  `fence_frame` 226,1 ms en 18.775 cuadros, `fence_up` 0, `idle` 1,8 ms (282), 17.004 submits
+  (93 con subidas, 0 de subida solas); memoria: texturas 21 MB, vértices 48 MB, bloques 1 MB.
+- **Audio**: 10 underruns en total; 9 en arranque/vídeos/carga y entrada al partido (hasta
+  t=123,5 s) y 1 al pausar (t=347,5 s); ninguno entre t=124 y t=347 s. En partido la cola mínima
+  queda en 152–189 ms, el limitador no actúa (`0.0 %`, sin muestras sobre escala) y el pico
+  queda en 0–33 %. Al quedar la app en segundo plano (t≈348–572 s, vblanks congelados en 84.820)
+  la sonda imprime `least queued 4294967295 frames` porque `g_probe_minq` conserva el centinela
+  `UINT32_MAX` cuando no hay mezcla; es solo diagnóstico.
+- **ADPF**: `[hint] performance hint session refused (threads 4568 4579)`; el dispositivo expone
+  la API pero `APerformanceHint_createSession` devuelve nulo, así que no hay sesión de avisos.
+  La espera activa automática no se activó porque el partido no bajó de 57 fps (no hay línea
+  `[hint] cores kept busy`). No hubo eventos `[voz]` en este registro, por lo que no permite
+  validar MSOUND.
+
 ## Pendiente
 - Último dispositivo (v0.41 Alfa, Adreno 610, 3x original): 57,1 fps máximo en partido y 41,2 en el
   bloque final con juego 15,2 ms + GE 12,1 ms; esperas Vulkan ~0,02 ms/cuadro; 36 underruns de
