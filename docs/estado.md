@@ -227,6 +227,15 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   partido es corto (11,7–11,9 ms de juego + 8,3–8,4 de GE + 1,0–1,3 de espera). A t=104–106 s la
   mezcla supera el fondo de escala (pico 150 %) y el limitador comprime el 100 % de las muestras
   ~2 s (ch5 al 100 %, ch8 al 86 %), sin clipping duro (`over full scale 0`).
+- **Optimización de rendimiento: afinidad a los núcleos grandes**: `runtime/android/main.c`
+  fija el hilo del juego (y los que crea después, entre ellos el del GE) a los núcleos grandes del
+  SoC al arrancar, leyendo `cpu_capacity` (o `cpufreq/cpuinfo_max_freq` si no existe) e incluyendo
+  los que están dentro del 75 % del máximo; si no hay diferencia de núcleos o no se puede leer, no
+  toca nada. En este Retroid (8 núcleos: 0–3 con capacidad 351, 4–6 con 871, 7 con 1024) la máscara
+  resultante es 4–7. El `[cpu]` del vigilante anota además el núcleo del juego (`juego en cpu N`).
+  Las pruebas de `yuv2rgb` NEON para el vídeo se descartaron: swscale de FFmpeg ya usa NEON en
+  aarch64 (0,19 ms por cuadro 480x272 frente a 0,33 ms del conversor propio). Falta medir el efecto
+  de la afinidad en el dispositivo.
 
 ## Avance 2026-12-25: subidas y draws unificados, menos esperas de GPU
 

@@ -9,6 +9,8 @@
 #include <psprecomp/hle.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sched.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -383,10 +385,12 @@ static void audio_watch(void) {
 }
 
 static atomic_int g_want_report;
+static atomic_int g_game_cpu = -1;        /* último núcleo en el que corrió el hilo del juego */
 static clockid_t g_game_clock;
 static int g_have_game_clock;
 
 static void on_flip(void) {
+    atomic_store(&g_game_cpu, sched_getcpu());
     pes11_ge_pump();
     audio_watch();
     wait_window();
@@ -398,6 +402,7 @@ static void on_flip(void) {
 /* Sin fotogramas nuevos (pantalla fija) solo se refresca cada 0,1 s: presentar en cada espera de
  * vblank, con varios hilos esperando, deja al juego sin tiempo en una GPU lenta. */
 static void on_vblank(void) {
+    atomic_store(&g_game_cpu, sched_getcpu());
     pes11_ge_pump();
     audio_watch();
     wait_window();
@@ -692,9 +697,10 @@ static void *watchdog(void *arg) {
         const uint64_t game_ns = (uint64_t)gc.tv_sec * 1000000000u + (uint64_t)gc.tv_nsec;
         pes11_ge_thread_stats(&ge_ns, &wait_ns);
         const double per = flips > flips0 ? (double)(flips - flips0) * 1e6 : 1e6;
-        fprintf(stderr, "[cpu] por fotograma: juego %.1f ms, GE %.1f ms (%s), espera al GE %.1f ms\n",
+        fprintf(stderr, "[cpu] por fotograma: juego %.1f ms, GE %.1f ms (%s), espera al GE %.1f ms, juego en cpu %d\n",
                 (double)(game_ns - game0) / per, (double)(ge_ns - ge0) / per,
-                pes11_ge_thread_on() ? "en su hilo" : "en el del juego", (double)(wait_ns - wait0) / per);
+                pes11_ge_thread_on() ? "en su hilo" : "en el del juego", (double)(wait_ns - wait0) / per,
+                atomic_load(&g_game_cpu));
         game0 = game_ns; ge0 = ge_ns; wait0 = wait_ns;
         fprintf(stderr, "[rendimiento] %.1f fps del juego, %.1f imágenes/s, %.1f ms por imagen\n",
                 (double)(flips - flips0) / 15.0, (double)n / 15.0, n ? (double)(g_present_usec - usec0) / 1000.0 / (double)n : 0.0);
@@ -711,8 +717,54 @@ static void *watchdog(void *arg) {
     return NULL;
 }
 
+/* Fija el hilo actual (y los que cree después, como el del GE) a los núcleos grandes del SoC,
+ * según cpu_capacity (o la frecuencia máxima si no existe). Sin ellos, no toca nada. */
+static int read_sys_int(const char *path) {
+    char b[32];
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0) return -1;
+    const ssize_t n = read(fd, b, sizeof b - 1);
+    close(fd);
+    if (n <= 0) return -1;
+    b[n] = 0;
+    return atoi(b);
+}
+
+static void pin_big_cores(void) {
+    int cap[24], ncpu = 0, maxc = 0;
+    for (int c = 0; c < 24; c++) {
+        char p[96];
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpu_capacity", c);
+        int v = read_sys_int(p);
+        if (v <= 0) {
+            snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
+            v = read_sys_int(p);
+        }
+        cap[c] = v > 0 ? v : 0;
+        if (cap[c] > 0) { ncpu = c + 1; if (cap[c] > maxc) maxc = cap[c]; }
+    }
+    if (ncpu < 2 || maxc <= 0) return;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    int nbig = 0;
+    char list[64] = "", *q = list;
+    for (int c = 0; c < ncpu; c++) {
+        if (cap[c] * 4 >= maxc * 3) {                /* dentro del 75 % del núcleo más rápido */
+            CPU_SET(c, &set);
+            q += snprintf(q, sizeof list - (size_t)(q - list), "%s%d", nbig ? "," : "", c);
+            nbig++;
+        }
+    }
+    if (nbig == 0 || nbig == ncpu) return;
+    if (sched_setaffinity(0, sizeof set, &set) == 0)
+        fprintf(stderr, "[cpu] hilos del juego y del GE en los %d núcleos grandes (%s) de %d\n", nbig, list, ncpu);
+    else
+        fprintf(stderr, "[cpu] no se pudo fijar la afinidad a %s (errno %d)\n", list, errno);
+}
+
 static void *game_thread(void *arg) {
     struct android_app *app = arg;
+    pin_big_cores();
     static unsigned char elf[4u << 20];
     FILE *f = fopen(ELF, "rb");
     const size_t n = f ? fread(elf, 1, sizeof elf, f) : 0;
