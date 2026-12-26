@@ -13,7 +13,8 @@ Uso:
   p11p.py pack SALIDA.p11p --platform 0 --add TIPO:ID:ARCHIVO [...]
   p11p.py info PACK.p11p
   p11p.py validate PACK.p11p
-  p11p.py extract PACK.p11p DIR
+  p11p.py extract PACK.p11p DIR [--id ID] [--hex]
+  p11p.py hexdump ARCHIVO [--entry ID] [--offset N] [--length N] [--raw]
 """
 import argparse
 import os
@@ -130,15 +131,57 @@ def cmd_info(path):
     return 0
 
 
-def cmd_extract(path, outdir):
+def hexdump(data, base=0, width=16, length=None):
+    """Hex dump con offset, 16 bytes por fila y columna ASCII."""
+    if length is not None:
+        data = data[:length]
+    lines = []
+    for i in range(0, len(data), width):
+        row = data[i:i + width]
+        hx = " ".join("%02x" % b for b in row)
+        asc = "".join(chr(b) if 32 <= b < 127 else "." for b in row)
+        lines.append("%08x  %-*s  |%s|" % (base + i, width * 3 - 1, hx, asc))
+    return "\n".join(lines)
+
+
+def cmd_hexdump(path, entry_id=None, offset=0, length=None, raw=False):
+    if entry_id is None:
+        data = open(path, "rb").read()
+        print("%s: %d B, offset=%#x" % (path, len(data), offset))
+        print(hexdump(data[offset:], base=offset, length=length))
+        return 0
+    pk = read_pack(path)
+    for e in pk["entries"]:
+        if e["id"] == entry_id:
+            data = pk["raw"][e["offset"]:e["offset"] + e["size"]] if raw else entry_data(pk, e)
+            frm = "payload crudo" if raw else "payload descomprimido"
+            print("%s: entrada id=%#x tipo=%s off=%#x size=%d (%s, %d B)" % (
+                path, e["id"], TYPES.get(e["type"], "?"), e["offset"],
+                e["size"], frm, len(data)))
+            print(hexdump(data[offset:], base=offset, length=length))
+            return 0
+    print("p11p: entrada %#x no encontrada" % entry_id, file=sys.stderr)
+    return 1
+
+
+def cmd_extract(path, outdir, only_id=None, with_hex=False):
     pk = read_pack(path)
     os.makedirs(outdir, exist_ok=True)
+    n = 0
     for e in pk["entries"]:
+        if only_id is not None and e["id"] != only_id:
+            continue
         data = entry_data(pk, e)
         ext = {1: ".tex", 2: ".p11m", 3: ".aud", 4: ".ui"}.get(e["type"], ".bin")
         dst = os.path.join(outdir, "%02d_%08x%s" % (e["type"], e["id"], ext))
         open(dst, "wb").write(data)
-    print("extraidas %d entradas a %s" % (len(pk["entries"]), outdir))
+        if with_hex:
+            open(dst + ".hex.txt", "w").write(
+                "%s id=%#x type=%s off=%#x size=%d\n%s\n" % (
+                    path, e["id"], TYPES.get(e["type"], "?"), e["offset"],
+                    e["size"], hexdump(data)))
+        n += 1
+    print("extraidas %d entradas a %s" % (n, outdir))
     return 0
 
 
@@ -158,6 +201,17 @@ def main():
     p = sub.add_parser("extract", help="extrae las entradas a DIR")
     p.add_argument("pack")
     p.add_argument("dir")
+    p.add_argument("--id", type=lambda x: int(x, 0), default=None,
+                   help="extrae solo la entrada con este id")
+    p.add_argument("--hex", action="store_true", help="escribe <archivo>.hex.txt por entrada")
+    p = sub.add_parser("hexdump", help="hex dump de bytes del pack o de una entrada")
+    p.add_argument("path")
+    p.add_argument("--entry", type=lambda x: int(x, 0), default=None,
+                   help="id de entrada P11P (si se omite, dump del archivo/modo crudo)")
+    p.add_argument("--offset", type=lambda x: int(x, 0), default=0)
+    p.add_argument("--length", type=lambda x: int(x, 0), default=None)
+    p.add_argument("--raw", action="store_true",
+                   help="con --entry: dump del payload almacenado en vez de descomprimido")
     a = ap.parse_args()
     if a.cmd == "pack":
         adds = []
@@ -179,7 +233,10 @@ def main():
         print("VALIDO %s" % a.pack)
         return 0
     if a.cmd == "extract":
-        return cmd_extract(a.pack, a.dir)
+        return cmd_extract(a.pack, a.dir, only_id=a.id, with_hex=a.hex)
+    if a.cmd == "hexdump":
+        return cmd_hexdump(a.path, entry_id=a.entry, offset=a.offset,
+                            length=a.length, raw=a.raw)
     return 0
 
 

@@ -159,3 +159,12 @@ tamaño sin comprimir). Tipos: 1 textura, 2 modelo `.p11m`, 3 audio, 4 UI/2D, 5 
 Herramienta `tools/p11p.py` (`pack`, `info`, `validate`, `extract`); probada con
 `assets/packs/base.p11p` = 52 modelos de estadio (IDs `0x02000000 | ID_0TEXT`, 108 MB).
 El lector C del pack en el motor queda como siguiente paso.
+
+### Nota P11P (26/12/2026)
+
+La cabecera implementada y usada por `tools/p11p.py` es la de **16 B** `<4s3I>`
+(`"P11P"`, version, nentries, platform) seguida de la tabla de `n × 32 B` `<8I>`
+(`id, type, flags, offset, size, crc32, version, reserved`); no la variante
+preliminar de 24 B (`tabla_off/datos_off`) y entradas de 20 B del borrador de
+arriba. `flags` bit0 = zlib y `reserved` = tamaño descomprimido. `tools/p11p.py`
+incluye `hexdump` (`--entry/--offset/--length/--raw`) y `extract --id --hex`.
