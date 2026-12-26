@@ -83,3 +83,34 @@ genera la variante correspondiente.
 - La especificación nace de `P6M v1` de PES 6 (mismos conceptos: secciones, materiales,
   texturas embebidas, morphs, esqueleto, skin, animaciones), pero orientada a precocinar
   el runtime y añadir LODs, bounds y shaders propios.
+
+## Disposición binaria v1 implementada (Fase 1)
+
+Cabecera y bloques como arriba (`<4s3I` y `<3I`, relleno a 4 B). Los datos de cada
+bloque van en little-endian:
+
+- **GEOM (1, v1):** cabecera `6I`: `vertex_format` (0 = `<3f2f4B`), `stride` (24),
+  `nverts`, `nindices`, `index_type` (0 = u16, 1 = u32), `nsections`; después
+  `nverts*24` B de vértices (posición f32x3, UV f32x2, color RGBA8), índices
+  (relleno a 4 B) y secciones de `8I`: `mat_index`, `first_index`, `index_count`,
+  `first_vertex`, `vertex_count`, `topology` (3 = triángulos), `source_slot`,
+  `source_chunk`.
+- **MATL (2, v1):** `u32 n` + `n` registros `<32s9I4f`: nombre (32 B), shader (0 =
+  estadio con luz horneada en color de vértice), blend (0 opaco, 1 alfa), atest_ref,
+  cull (0 ninguno, 1 trasera, 2 delantera), tex_index (0xFFFFFFFF = sin textura),
+  flags crudos del trozo (`+0x40`), src_tex_id (ID PSP original), src_slot, src_chunk,
+  color base RGBA f32x4.
+- **TEX (3, v1):** `u32 n` + `n` registros `<6I`: `tex_id`, `w`, `h`, `format`
+  (0 = RGBA8), `nmips`, `variant`; seguido de cada mip como `w*h*4` B RGBA8 desde
+  `w×h` hasta `1×1`. Los mips se generan en el conversor (promedio 2×2 ponderado por
+  alfa, premultiplicado). Varias entradas pueden compartir `tex_id` con distinto
+  `variant` (bloques de variantes o entradas auxiliares).
+- **BOUNDS (8, v1):** `6f`: mínimo xyz, máximo xyz (coordenadas de motor: `(x, -y, z)`
+  con escala `/256` respecto a las posiciones PSP; UV conserva el valor normalizado
+  de PSP `(raw-0x8000)/4096`).
+- **META (9, v1):** texto UTF-8 `clave=valor` por línea (origen, entrada, conteos,
+  variantes, texturas sin resolver y omisiones).
+
+Límites del validador: `p11m.py validate|info` comprueba cabeceras, tamaños, potencias
+de dos de texturas, cadena de mips exacta, índices dentro de rango, secciones
+coherentes, materiales/texturas referenciados y floats finitos.

@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""Lector, escritor y validador del formato de modelos propio `.p11m` (motor PES 2011).
+
+Formato (ver docs/p11m-formato.md), little-endian:
+  cabecera 16 B: "P11M", u32 version=1, u32 flags, u32 nblocks
+  bloque:        u32 tipo, u32 tamaño, u32 versión, datos, relleno a 4 B
+
+Bloques implementados:
+  1 GEOM   vértices (24 B: pos f32x3, uv f32x2, color RGBA8), índices u16/u32,
+           secciones (material, rango de índices, rango de vértices, topología, origen)
+  2 MATL   materiales (shader, mezcla, alpha test, cull, textura, flags crudos, origen)
+  3 TEX    texturas RGBA8 con cadena completa de mips
+  8 BOUNDS caja envolvente global
+  9 META   texto UTF-8 clave=valor
+
+Uso como biblioteca (lo usa tools/estadio_a_p11m.py) o como CLI:
+  p11m.py validate ARCHIVO.p11m
+  p11m.py info ARCHIVO.p11m
+  p11m.py --help
+"""
+import argparse
+import math
+import os
+import struct
+import sys
+
+MAGIC = b"P11M"
+VERSION = 1
+FLAG_LOD = 1
+FLAG_SKIN = 2
+FLAG_MORPH = 4
+FLAG_ANIM = 8
+FLAG_TEX_GPU = 16
+
+T_GEOM = 1
+T_MATL = 2
+T_TEX = 3
+T_SKEL = 4
+T_MORPH = 5
+T_ANIM = 6
+T_LOD = 7
+T_BOUNDS = 8
+T_META = 9
+T_SHADER = 10
+
+# Vértice GEOM v1: (pos.x, pos.y, pos.z, uv.u, uv.v, color r,g,b,a)
+VERTEX_FMT = "<3f2f4B"
+VERTEX_SIZE = struct.calcsize(VERTEX_FMT)
+SEC_FMT = "<8I"
+SEC_SIZE = struct.calcsize(SEC_FMT)
+MAT_FMT = "<32s9I4f"
+MAT_SIZE = struct.calcsize(MAT_FMT)
+TEXH_FMT = "<6I"
+TEXH_SIZE = struct.calcsize(TEXH_FMT)
+
+
+# ------------------------------------------------------------------ bloques
+
+def _pad4(b):
+    return b + b"\0" * ((-len(b)) & 3)
+
+
+def pack_p11m(blocks, flags=0):
+    """blocks: [(tipo, version, bytes)] -> bytes de un .p11m completo."""
+    out = bytearray(struct.pack("<4s3I", MAGIC, VERSION, flags, len(blocks)))
+    for typ, ver, data in blocks:
+        out += struct.pack("<3I", typ, len(data), ver)
+        out += _pad4(data)
+    return bytes(out)
+
+
+def unpack_p11m(raw):
+    """bytes -> (version, flags, [(tipo, version, data, offset, size)])."""
+    if len(raw) < 16:
+        raise ValueError("archivo demasiado corto")
+    magic, ver, flags, nb = struct.unpack_from("<4s3I", raw, 0)
+    if magic != MAGIC:
+        raise ValueError("magic %r != %r" % (magic, MAGIC))
+    if ver != VERSION:
+        raise ValueError("version %d no soportada" % ver)
+    pos = 16
+    blocks = []
+    for i in range(nb):
+        if pos + 12 > len(raw):
+            raise ValueError("bloque %d truncado" % i)
+        typ, size, bver = struct.unpack_from("<3I", raw, pos)
+        pos += 12
+        if pos + size > len(raw):
+            raise ValueError("bloque %d: datos fuera del archivo" % i)
+        blocks.append((typ, bver, raw[pos:pos + size], pos, size))
+        pos += (size + 3) & ~3
+    if pos != len(raw):
+        raise ValueError("bytes extra al final (%d != %d)" % (pos, len(raw)))
+    return ver, flags, blocks
+
+
+def read_p11m(path):
+    with open(path, "rb") as f:
+        raw = f.read()
+    ver, flags, blocks = unpack_p11m(raw)
+    out = {"version": ver, "flags": flags, "size": len(raw), "blocks": {}}
+    for typ, bver, data, off, size in blocks:
+        out["blocks"].setdefault(typ, []).append(
+            {"version": bver, "data": data, "offset": off, "size": size})
+    return out
+
+
+def block_of(model, typ, version=1):
+    for b in model["blocks"].get(typ, []):
+        if b["version"] == version:
+            return b["data"]
+    raise KeyError("falta bloque %d v%d" % (typ, version))
+
+
+# ------------------------------------------------------------------ GEOM
+
+def build_geom(verts, indices, sections, vertex_format=0, index_type=None):
+    """verts: [(x,y,z,u,v,r,g,b,a)]; indices: [int];
+    sections: [(mat, first_index, index_count, first_vertex, vertex_count, topo, slot, chunk)]."""
+    if vertex_format != 0:
+        raise ValueError("vertex_format no soportado")
+    if index_type is None:
+        index_type = 1 if (max(indices) if indices else 0) > 65535 else 0
+    if index_type not in (0, 1):
+        raise ValueError("index_type inválido")
+    vbuf = bytearray()
+    for v in verts:
+        x, y, z, u, vv, r, g, b, a = v
+        vbuf += struct.pack(VERTEX_FMT, x, y, z, u, vv, r, g, b, a)
+    ifmt = "<H" if index_type == 0 else "<I"
+    ibuf = b"".join(struct.pack(ifmt, i) for i in indices)
+    sbuf = b"".join(struct.pack(SEC_FMT, *s) for s in sections)
+    head = struct.pack("<6I", vertex_format, VERTEX_SIZE, len(verts), len(indices),
+                       index_type, len(sections))
+    return head + vbuf + _pad4(ibuf) + sbuf
+
+
+def parse_geom(data):
+    if len(data) < 24:
+        raise ValueError("GEOM demasiado corto")
+    vfmt, stride, nv, ni, itype, nsec = struct.unpack_from("<6I", data, 0)
+    if vfmt != 0 or stride != VERTEX_SIZE:
+        raise ValueError("GEOM: vertex_format/stride no soportado (%d/%d)" % (vfmt, stride))
+    if itype not in (0, 1):
+        raise ValueError("GEOM: index_type inválido %d" % itype)
+    p = 24
+    vbytes = nv * VERTEX_SIZE
+    if p + vbytes > len(data):
+        raise ValueError("GEOM: vértices fuera del bloque")
+    verts = [struct.unpack_from(VERTEX_FMT, data, p + i * VERTEX_SIZE) for i in range(nv)]
+    p += vbytes
+    isz = 2 if itype == 0 else 4
+    ibytes = ni * isz
+    if p + ibytes > len(data):
+        raise ValueError("GEOM: índices fuera del bloque")
+    ifmt = "<%d%s" % (ni, "H" if itype == 0 else "I")
+    indices = list(struct.unpack_from(ifmt, data, p)) if ni else []
+    p += (ibytes + 3) & ~3
+    if p + nsec * SEC_SIZE > len(data):
+        raise ValueError("GEOM: secciones fuera del bloque")
+    sections = [struct.unpack_from(SEC_FMT, data, p + i * SEC_SIZE) for i in range(nsec)]
+    return {"stride": stride, "nverts": nv, "nindices": ni, "index_type": itype,
+            "verts": verts, "indices": indices, "sections": sections}
+
+
+# ------------------------------------------------------------------ MATL
+
+def build_matl(mats):
+    """mats: [(name, shader, blend, atest_ref, cull, tex_index, flags, src_tex_id,
+               src_slot, src_chunk, rgba4)]."""
+    out = bytearray(struct.pack("<I", len(mats)))
+    for m in mats:
+        name, shader, blend, atest, cull, texi, flags, src_tex, slot, chunk, col = m
+        nb = name.encode("utf-8")[:31]
+        out += struct.pack(MAT_FMT, nb, shader, blend, atest, cull, texi, flags,
+                           src_tex, slot, chunk, *col)
+    return bytes(out)
+
+
+def parse_matl(data):
+    if len(data) < 4:
+        raise ValueError("MATL demasiado corto")
+    n = struct.unpack_from("<I", data, 0)[0]
+    if len(data) != 4 + n * MAT_SIZE:
+        raise ValueError("MATL: tamaño incoherente")
+    out = []
+    for i in range(n):
+        w = struct.unpack_from(MAT_FMT, data, 4 + i * MAT_SIZE)
+        out.append({
+            "name": w[0].split(b"\0", 1)[0].decode("utf-8", "replace"),
+            "shader": w[1], "blend": w[2], "atest_ref": w[3], "cull": w[4],
+            "tex_index": w[5], "flags": w[6], "src_tex_id": w[7],
+            "src_slot": w[8], "src_chunk": w[9], "base_color": w[10:14],
+        })
+    return out
+
+
+# ------------------------------------------------------------------ TEX
+
+def build_tex(texs):
+    """texs: [(tex_id, w, h, format, variant, mips)] con mips = [bytes RGBA8 por nivel]."""
+    out = bytearray(struct.pack("<I", len(texs)))
+    for tid, w, h, fmt, var, mips in texs:
+        out += struct.pack(TEXH_FMT, tid, w, h, fmt, len(mips), var)
+        for m in mips:
+            out += m
+    return bytes(out)
+
+
+def parse_tex(data):
+    if len(data) < 4:
+        raise ValueError("TEX demasiado corto")
+    n = struct.unpack_from("<I", data, 0)[0]
+    p = 4
+    out = []
+    for i in range(n):
+        if p + TEXH_SIZE > len(data):
+            raise ValueError("TEX: cabecera %d truncada" % i)
+        tid, w, h, fmt, nm, var = struct.unpack_from(TEXH_FMT, data, p)
+        p += TEXH_SIZE
+        if fmt != 0:
+            raise ValueError("TEX %d: formato %d no soportado" % (i, fmt))
+        if w == 0 or h == 0 or (w & (w - 1)) or (h & (h - 1)):
+            raise ValueError("TEX %d (%#x): tamaño no potencia de dos %dx%d" % (i, tid, w, h))
+        mips = []
+        mw, mh = w, h
+        for _ in range(nm):
+            sz = mw * mh * 4
+            if p + sz > len(data):
+                raise ValueError("TEX %d (%#x): mip fuera del bloque" % (i, tid))
+            mips.append(data[p:p + sz])
+            p += sz
+            mw = max(1, mw // 2)
+            mh = max(1, mh // 2)
+        out.append({"tex_id": tid, "w": w, "h": h, "format": fmt,
+                    "variant": var, "mips": mips})
+    if p != len(data):
+        raise ValueError("TEX: bytes extra (%d != %d)" % (p, len(data)))
+    return out
+
+
+# ------------------------------------------------------------------ BOUNDS / META
+
+def build_bounds(mn, mx):
+    return struct.pack("<6f", *mn, *mx)
+
+
+def parse_bounds(data):
+    if len(data) != 24:
+        raise ValueError("BOUNDS debe medir 24 B")
+    v = struct.unpack("<6f", data)
+    return {"min": v[:3], "max": v[3:]}
+
+
+def build_meta(kv):
+    return "".join("%s=%s\n" % (k, v) for k, v in kv).encode("utf-8")
+
+
+# ------------------------------------------------------------------ validación
+
+def validate(model):
+    """Devuelve (lista_errores, resumen dict)."""
+    errs = []
+    res = {}
+    for typ in (T_GEOM, T_MATL, T_TEX):
+        if typ not in model["blocks"]:
+            errs.append("falta bloque obligatorio %d" % typ)
+    if errs:
+        return errs, res
+    try:
+        geom = parse_geom(block_of(model, T_GEOM))
+        mats = parse_matl(block_of(model, T_MATL))
+        texs = parse_tex(block_of(model, T_TEX))
+    except Exception as e:
+        return ["%s" % e], res
+    nv, ni, nsec = geom["nverts"], geom["nindices"], len(geom["sections"])
+    ntex, nmat = len(texs), len(mats)
+    res.update(nverts=nv, nindices=ni, nsections=nsec, nmaterials=nmat,
+               ntextures=ntex, index_bits=16 if geom["index_type"] == 0 else 32)
+    if geom["index_type"] == 0 and nv > 65536:
+        errs.append("GEOM: índices u16 con %d vértices" % nv)
+    nan = 0
+    for i, v in enumerate(geom["verts"]):
+        for x in v[:5]:
+            if not math.isfinite(x):
+                nan += 1
+        if not all(0 <= c <= 255 for c in v[5:]):
+            errs.append("GEOM: color fuera de rango en vértice %d" % i)
+            break
+    if nan:
+        errs.append("GEOM: %d floats no finitos" % nan)
+    bad = [i for i in geom["indices"] if i >= nv]
+    if bad:
+        errs.append("GEOM: %d índices fuera de rango (p. ej. %d >= %d)" % (len(bad), bad[0], nv))
+    covered = bytearray(ni)
+    triangles = 0
+    for si, s in enumerate(geom["sections"]):
+        mat, fi, ic, fv, vc, topo, slot, chunk = s
+        if mat >= nmat:
+            errs.append("sección %d: material %d >= %d" % (si, mat, nmat))
+        if topo != 3:
+            errs.append("sección %d: topología %d no soportada" % (si, topo))
+        if ic % 3:
+            errs.append("sección %d: índice_count %d no múltiplo de 3" % (si, ic))
+        if fi + ic > ni or fv + vc > nv:
+            errs.append("sección %d: rango fuera de buffers" % si)
+            continue
+        for k in range(ic):
+            covered[fi + k] = 1
+        triangles += ic // 3
+    if ni and not all(covered):
+        errs.append("GEOM: %d índices sin sección" % covered.count(0))
+    for i, m in enumerate(mats):
+        if m["tex_index"] != 0xFFFFFFFF and m["tex_index"] >= ntex:
+            errs.append("material %d: tex_index %d >= %d" % (i, m["tex_index"], ntex))
+        if m["shader"] != 0:
+            errs.append("material %d: shader %d desconocido" % (i, m["shader"]))
+        if m["blend"] not in (0, 1):
+            errs.append("material %d: blend %d desconocido" % (i, m["blend"]))
+    for i, t in enumerate(texs):
+        mw, mh = t["w"], t["h"]
+        if len(t["mips"]) < 1:
+            errs.append("textura %d: sin mips" % i)
+            continue
+        for lv, m in enumerate(t["mips"]):
+            if len(m) != mw * mh * 4:
+                errs.append("textura %d mip %d: tamaño incorrecto" % (i, lv))
+                break
+            mw = max(1, mw // 2)
+            mh = max(1, mh // 2)
+        if mw != 1 or mh != 1:
+            errs.append("textura %d: cadena de mips incompleta" % i)
+    if ntex == 0:
+        errs.append("TEX: sin texturas")
+    res["triangles"] = triangles
+    return errs, res
+
+
+def cmd_info(path):
+    m = read_p11m(path)
+    errs, r = validate(m)
+    print("archivo=%s bytes=%d version=%d flags=%d bloques=%s" % (
+        path, m["size"], m["version"], m["flags"],
+        ",".join("%d:%d" % (t, len(v)) for t, v in sorted(m["blocks"].items()))))
+    print(" ".join("%s=%s" % kv for kv in sorted(r.items())))
+    if T_MATL in m["blocks"]:
+        mats = parse_matl(block_of(m, T_MATL))
+        refs = {}
+        for x in mats:
+            k = (x["src_tex_id"], x["flags"])
+            refs[k] = refs.get(k, 0) + 1
+        print("materiales (tex_id, flags): " + ", ".join(
+            "%#x/%#x x%d" % (k[0], k[1], v) for k, v in sorted(refs.items())))
+    if T_META in m["blocks"]:
+        for ln in block_of(m, T_META).decode("utf-8", "replace").splitlines():
+            print("meta " + ln)
+    if errs:
+        print("INVALIDO: " + "; ".join(errs))
+        return 1
+    print("VALIDO")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("info", help="resumen y validación del .p11m")
+    p.add_argument("archivo")
+    p = sub.add_parser("validate", help="solo valida (código 0 = válido)")
+    p.add_argument("archivo")
+    a = ap.parse_args()
+    if a.cmd == "info":
+        return cmd_info(a.archivo)
+    m = read_p11m(a.archivo)
+    errs, r = validate(m)
+    if errs:
+        print("INVALIDO: " + "; ".join(errs))
+        return 1
+    print("VALIDO %s" % a.archivo)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
