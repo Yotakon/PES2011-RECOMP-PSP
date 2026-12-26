@@ -2,7 +2,9 @@
 """Convierte un cuerpo de jugador de PES 2011 PS2 (`0_text.afs`, 2011PS2) a `.p11m`.
 
 Uso:
-  jugador_ps2_a_p11m.py 0_text.afs ENTRADA SALIDA.p11m
+  jugador_ps2_a_p11m.py 0_text.afs ENTRADA SALIDA.p11m [--kit ID] [--piel TONO] [--botin PNG]
+  jugador_ps2_a_p11m.py 0_text.afs ENTRADA --vif [--chunk N --vif-detalle --vif-hex ARCHIVO]
+  jugador_ps2_a_p11m.py 0_text.afs ENTRADA --obj SALIDA.obj
   jugador_ps2_a_p11m.py 0_text.afs --lista
   jugador_ps2_a_p11m.py 0_text.afs --todos DIR [--resumen]
   jugador_ps2_a_p11m.py --help
@@ -23,6 +25,8 @@ lectura VIF contrastada con tools/pes6_port de kitserver11, 2026-12-10):
     de matrices (slots (addr-base)//4), V2-16 con (nverts, nweights). Vertices a 4
     quadwords: +0 pos int16 x3 (/32 = unidades de mundo), +1 normal int16 x3 (/32767),
     +2 pesos 12 bits (nweights 0/2/4/6 = 1/2/3/4 huesos), +3 UV u16 x2 (/4096).
+    Cada trozo trae ademas un UNPACK V1-32 auxiliar en addr 0 (valor 1..0x0a) que no
+    se usa; no hay V4-8/V1-16 de colores en cuerpos (RGBA de vertice = blanco).
     Indices V4-16 (bit 15 = ADC). Rachas de ADC=0 con paridad global -> triangulos
     (regla GS, igual que kitserver11/pes6_boots_port.ps2_triangle_runs).
   - Huesos: los 19 huesos de cuerpo tienen la misma tabla 1 y padres en los 73 cuerpos
@@ -31,27 +35,154 @@ lectura VIF contrastada con tools/pes6_port de kitserver11, 2026-12-10):
     transforma con la matriz de tabla 1 del marco (comprobado en los 73: L_j * T1[k]
     = T1[marco] con k unico = padre).
   - Salida `.p11m`: GEOM vfmt 1 (pos, normal, uv, color, joints, weights), MATL por
-    (nodo, categoria), TEX vacio (las texturas de kit/piel son externas), SKEL de 19
+    (nodo, categoria), TEX vacio salvo --kit/--piel/--botin, SKEL de 19
     huesos (TRS local de reposo + inversa de bind), BOUNDS y META. Vertices en pose de
     bind (mundo): p = sum w_i * (M1[marco_i] * (p_local)); misma convencion que
     anim_malla.py de PES 2011: escala /32, x derecha, y arriba, -y de la posicion de
-    animacion. Normales negadas (la normal de PS2 es la opuesta a la de PSP, medido en
-    PES6; pendiente de contrastar en PES 2011).
+    animacion. Normales negadas (convencion PSP; comprobado contra el winding en los
+    73 cuerpos: dot(normal, cara)>0 en el 96,2 % de los vertices referenciados).
   - Se omiten triangulos degenerados (indices repetidos o area nula). El bloque 1
     (LOD bajo) no se convierte en este hito.
+  - El escritor verifica el binario contra la reconstruccion (GEOM vfmt 1, indices,
+    secciones, SKEL, MATL, TEX y BOUNDS) antes de devolverlo y relee el archivo.
 """
 import argparse
 import math
 import os
 import struct
 import sys
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import p11m as P  # noqa: E402
-from estadio_ps2_a_p11m import Afs, entry_payload  # noqa: E402
+from estadio_ps2_a_p11m import Afs, entry_payload, hexdump  # noqa: E402
+from estadio_a_p11m import make_mips  # noqa: E402
 
 BODY_FIRST, BODY_LAST = 1185, 1335
+SKIN_ENTRY = 6383
+K_MASK = b"\x00\x06\x01\x00"
+
+
+# ------------------------------------------------------------------ texturas PS2 -> RGBA
+def _decode_k(entry):
+    """Entrada K de 0_text.afs (cabecera 32 B + zlib tras XOR de 4 palabras)."""
+    if len(entry) <= 0x20 or entry[:4] != K_MASK:
+        raise ValueError("no es una entrada K")
+    b = bytearray(entry)
+    k10, k14, k18, k1c = struct.unpack_from("<4I", b, 0x10)
+    masks = {
+        0x20: ((k18 + k1c) & 0xFFFFFFFF) & 0x2DD795AC,
+        0x24: ((k1c - k14) & 0xFFFFFFFF) & 0x5D54FC78,
+        0x2C: ((k14 & 0xF7B5B641) + k10) & 0xFFFFFFFF,
+        0x34: (k10 - (k18 & 0x78D50165)) & 0xFFFFFFFF,
+    }
+    for o, m in masks.items():
+        struct.pack_into("<I", b, o, struct.unpack_from("<I", b, o)[0] ^ m)
+    comp, orig = struct.unpack_from("<II", entry, 4)
+    if comp > len(entry) - 0x20:
+        raise ValueError("entrada K truncada")
+    out = zlib.decompress(bytes(b[0x20:0x20 + comp]))
+    if len(out) != orig:
+        raise ValueError("entrada K: %d != %d" % (len(out), orig))
+    return out
+
+
+def _image_header(im):
+    if len(im) < 0x20 or im[:4] != b"\x94\x72\x85\x29":
+        raise ValueError("imagen PS2 sin firma")
+    data_off, pal_off, w, h = struct.unpack_from("<4H", im, 0x10)
+    return data_off, pal_off, w, h, im[0x19]
+
+
+def _palette_csm1(pal, n):
+    """Paleta RGBA PS2 en orden logico (CSM1) y alfa 0x80 -> opaco."""
+    out = bytearray(4 * n)
+    for i in range(n):
+        rk = (i & 0xE7) | ((i & 0x08) << 1) | ((i & 0x10) >> 1)
+        if 4 * rk + 4 > len(pal):
+            raise ValueError("paleta truncada")
+        r, g, b, a = pal[4 * rk:4 * rk + 4]
+        out[4 * i:4 * i + 4] = bytes((r, g, b, min(255, (a * 255 + 64) // 128)))
+    return bytes(out)
+
+
+def _rgba_indices(idx, pal, ncolors=256):
+    out = bytearray(len(idx) * 4)
+    for k, v in enumerate(idx):
+        if v >= ncolors:
+            raise ValueError("indice %d fuera de paleta" % v)
+        out[4 * k:4 * k + 4] = pal[4 * v:4 * v + 4]
+    return bytes(out)
+
+
+def decode_kit_rgba(afs, eid):
+    """K de kit -> (512x256 RGBA, mip0 + mip1/mip2 compartidos por paleta)."""
+    cont = _decode_k(afs.raw(eid))
+    n = struct.unpack_from("<I", cont, 0)[0]
+    if n < 1 or n > 8:
+        raise ValueError("entrada K %d: %d imagenes" % (eid, n))
+    offs = list(struct.unpack_from("<%dI" % n, cont, 8)) + [len(cont)]
+    ims = [cont[offs[k]:offs[k + 1]] for k in range(n)]
+    data_off, pal_off, w, h, psm = _image_header(ims[0])
+    if psm != 19 or (w, h) != (512, 256):
+        raise ValueError("entrada K %d: imagen0 %dx%d psm %d" % (eid, w, h, psm))
+    pal = _palette_csm1(ims[0][pal_off:pal_off + 1024], 256)
+    idx = ims[0][data_off:data_off + w * h]
+    if len(idx) != w * h:
+        raise ValueError("entrada K %d: pixeles truncados" % eid)
+    return _rgba_indices(idx, pal), (w, h)
+
+
+def decode_skin_rgba(afs, tono):
+    """Textura global de piel (entrada 6383 img6) + paleta img7+tono."""
+    if not (0 <= tono < 12):
+        raise ValueError("tono de piel fuera de 0..11")
+    p = entry_payload(afs.raw(SKIN_ENTRY))
+    n = struct.unpack_from("<I", p, 0)[0]
+    offs = list(struct.unpack_from("<%dI" % n, p, 8)) + [len(p)]
+    ims = [p[offs[k]:offs[k + 1]] for k in range(n)]
+    if n < 19:
+        raise ValueError("entrada 6383: %d imagenes (esperadas 19)" % n)
+    data_off, pal_off, w, h, psm = _image_header(ims[6])
+    if psm != 19 or (w, h) != (256, 128):
+        raise ValueError("piel 6383: imagen6 %dx%d psm %d" % (w, h, psm))
+    idx = ims[6][data_off:data_off + w * h]
+    if len(idx) != w * h:
+        raise ValueError("piel 6383: pixeles truncados")
+    pim = ims[7 + tono]
+    _, ppo, _, _, _ = _image_header(pim)
+    if ppo + 1024 > len(pim):
+        raise ValueError("piel 6383: paleta %d truncada" % tono)
+    pal = _palette_csm1(pim[ppo:ppo + 1024], 256)
+    return _rgba_indices(idx, pal), (w, h)
+
+
+def load_boot_rgba(path):
+    from PIL import Image
+    im = Image.open(path).convert("RGBA")
+    if im.size != (256, 256):
+        raise ValueError("botin %s: %dx%d (se espera 256x256)" % (path, im.size[0], im.size[1]))
+    return im.tobytes(), (256, 256)
+
+
+def _texturas_embebidas(afs, kit, piel, botin):
+    """Devuelve (lista TEX, ndx_skin, ndx_kit, ndx_boot)."""
+    texs = []
+    ndx_skin = ndx_kit = ndx_boot = None
+    if piel is not None:
+        rgba, (w, h) = decode_skin_rgba(afs, piel)
+        ndx_skin = len(texs)
+        texs.append((SKIN_ENTRY, w, h, 0, piel, make_mips(w, h, rgba)))
+    if kit is not None:
+        rgba, (w, h) = decode_kit_rgba(afs, kit)
+        ndx_kit = len(texs)
+        texs.append((kit, w, h, 0, 0, make_mips(w, h, rgba)))
+    if botin:
+        rgba, (w, h) = load_boot_rgba(botin)
+        ndx_boot = len(texs)
+        texs.append((0xB007, w, h, 0, 0, make_mips(w, h, rgba)))
+    return texs, ndx_skin, ndx_kit, ndx_boot
 
 
 # ------------------------------------------------------------------ utilidades 3D
@@ -191,6 +322,153 @@ def ps2_chunks(m):
         out.append((c, size))
         c += size
     return out
+
+
+def _f32(x):
+    """Redondea un float Python a float32 (comparacion exacta contra el binario)."""
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+
+
+def _vif_size(u):
+    size = 2 if u["bits"] == 5 else u["vn"] * u["bits"] // 8
+    return (u["n"] * size + 3) & ~3
+
+
+def vif_clase_modelo(u, groups=None):
+    """Clasifica un UNPACK VIF1 de modelo (cl=4, wl=1; columnas relativas al grupo)."""
+    vn, bits, usn, cl, wl = u["vn"], u["bits"], u["usn"], u["cl"], u["wl"]
+    addr = u["addr"]
+    if cl == 1 and wl == 1:
+        if vn == 4 and bits == 16 and usn == 1 and addr == 0 and u["n"] == 2:
+            return "grupo"
+        if vn == 2 and bits == 16 and usn == 1 and u["n"] == 1:
+            return "grupo_info"
+        if vn == 4 and bits == 16 and usn == 1:
+            return "indices"
+        if vn == 1 and bits == 32:
+            return "aux32"
+        if vn == 1 and bits == 16:
+            return "color_idx"
+        if vn == 4 and bits == 8:
+            return "color"
+    if cl == 4 and wl == 1:
+        r = addr % 4
+        if groups:
+            for g in groups:
+                if g["start"] <= addr < g["end"]:
+                    r = (addr - g["start"]) % 4
+                    break
+        if r == 0:
+            return "pos" if (vn == 3 and bits in (16, 32)) else "otro_TODO_VERIFICAR"
+        if r == 1:
+            return "normal" if (vn == 3 and bits == 16) else "otro_TODO_VERIFICAR"
+        if r == 2:
+            return "pesos"
+        if r == 3:
+            return "uv" if (vn == 2 and bits == 16) else "otro_TODO_VERIFICAR"
+    if vn == 3 and bits == 32:
+        return "pos32"
+    if vn == 4 and bits == 8:
+        return "color"
+    if vn == 1 and bits == 16:
+        return "color_idx"
+    return "otro_TODO_VERIFICAR"
+
+
+def inspeccionar_vif_modelo(afs, rid, chunk=None, detalle=False, hex_path=None,
+                            hex_limit=None):
+    """Resumen/hex dump de los VIF de un modelo (mismo proceso que el estadio)."""
+    bs, rawlen = read_blocks(afs, rid)
+    if not bs or len(bs[0]) <= 0x80:
+        raise ValueError("entrada %d: sin bloque de modelo" % rid)
+    m = bs[0]
+    if m[:12] != b"\x03\x00\xff\xff\x08\x00\x00\x00\x80\x00\x00\x00":
+        raise ValueError("entrada %d: bloque 0 sin cabecera 03 00 FF FF" % rid)
+    n1 = struct.unpack_from("<I", m, 0x0C)[0]
+    n2 = struct.unpack_from("<I", m, 0x14)[0]
+    n_nodes = struct.unpack_from("<I", m, 0x38)[0]
+    o_nodes = struct.unpack_from("<I", m, 0x3C)[0]
+    node_ids = list(struct.unpack_from("<%dI" % n_nodes, m, o_nodes))
+    chunks = ps2_chunks(m)
+    nchunks_decl = struct.unpack_from("<I", m, 0x20)[0]
+    print("modelo %d: raw=%d bloques=%d tamaños=%s" % (
+        rid, rawlen, len(bs), ",".join(str(len(b)) for b in bs)))
+    print("  cabecera: huesos=%d pares=%d trozos=%d (declarados %d) nodos=%d [%s]" % (
+        n1, n2, len(chunks), nchunks_decl, n_nodes,
+        ",".join("%#x" % x for x in node_ids)))
+    total_ops = {}
+    total_tris = total_runs = total_idx = 0
+    hex_out = [] if hex_path is not None else None
+    for ci, (c, size) in enumerate(chunks):
+        if chunk is not None and ci != chunk:
+            continue
+        node_i = struct.unpack_from("<I", m, c + 0x34)[0]
+        node_id = node_ids[node_i] if node_i < len(node_ids) else None
+        raw_flags = struct.unpack_from("<I", m, c + 0x40)[0]
+        cat = (raw_flags >> 24) & 0xFF
+        try:
+            ops = decode_vif(m, c + 0xB0, c + size)
+            groups = ps2_groups(m, c, size)
+        except Exception as e:
+            print("  trozo %d: ERROR VIF: %s" % (ci, e))
+            continue
+        cls = {}
+        for u in ops:
+            k = vif_clase_modelo(u, groups)
+            cls[k] = cls.get(k, 0) + 1
+            total_ops[k] = total_ops.get(k, 0) + 1
+        try:
+            runs = ps2_triangle_runs(m, c, size)
+            tris = sum(max(0, len(r) - 2) for r in runs)
+            nidx = sum(1 for _ in runs)  # resumen; indices exactos abajo si detalle
+            mem, idx = chunk_mesh(m, c, size)
+            nidx = len(idx)
+        except Exception as e:
+            runs, tris, nidx = [], 0, 0
+            err = str(e)
+        else:
+            err = None
+        total_tris += tris
+        total_runs += len(runs)
+        total_idx += nidx
+        print("  trozo %d: off=%#x size=%d node=%d(%s) cat=%d flags=%#x"
+              " vif=%d B ops=%s indices=%d tiras=%d tris=%d%s" % (
+                  ci, c, size, node_i,
+                  ("%#x" % node_id) if node_id is not None else "?",
+                  cat, raw_flags, size - 0xB0,
+                  " ".join("%s:%d" % kv for kv in sorted(cls.items())),
+                  nidx, len(runs), tris, (" ERROR=" + err) if err else ""))
+        if detalle:
+            for oi, u in enumerate(ops):
+                cl = vif_clase_modelo(u, groups)
+                extra = ""
+                if cl == "aux32":
+                    extra = " valor=%d" % struct.unpack_from("<I", m, u["data"])[0]
+                elif cl == "grupo_info":
+                    extra = " nverts=%d nweights=%d" % struct.unpack_from("<2H", m, u["data"])
+                elif cl == "grupo":
+                    vals = struct.unpack_from("<8H", m, u["data"])
+                    extra = " u16=%s" % ",".join(str(x) for x in vals)
+                print("      [%02d] %s addr=%#x vn=%d bits=%d n=%d usn=%d cl=%d wl=%d bytes=%d%s" % (
+                    oi, cl, u["addr"], u["vn"], u["bits"], u["n"], u["usn"],
+                    u["cl"], u["wl"], _vif_size(u), extra))
+        if hex_out is not None:
+            vdata = m[c + 0xB0:c + size]
+            hex_out.append("== trozo %d off=%#x size=%d vif_off=%#x vif_len=%d node=%s cat=%d flags=%#x ==" % (
+                ci, c, size, c + 0xB0, size - 0xB0,
+                ("%#x" % node_id) if node_id is not None else "?", cat, raw_flags))
+            hex_out.append(hexdump(vdata, base=c + 0xB0, limit=hex_limit))
+    print("total: trozos=%d indices=%d tiras=%d tris=%d ops=%s" % (
+        len(chunks) if chunk is None else 1, total_idx, total_runs, total_tris,
+        " ".join("%s=%d" % kv for kv in sorted(total_ops.items()))))
+    if hex_out is not None:
+        txt = "\n".join(hex_out) + "\n"
+        if hex_path == "-":
+            sys.stdout.write(txt)
+        else:
+            open(hex_path, "w").write(txt)
+            print("hex dump VIF -> %s (%d B)" % (hex_path, len(txt)))
+    return 0
 
 
 def chunk_mesh(m, c, s):
@@ -363,7 +641,95 @@ def load_skeleton(m):
                 bones=bones_skel, parents_list=parents)
 
 
-def convertir(afs, rid):
+def verificar_p11m(raw, verts, indices, sections, skel_bytes, mats, texs, bounds):
+    """Comprueba que el binario P11M coincide con la reconstruccion del cuerpo."""
+    ver, flags, blocks = P.unpack_p11m(raw)
+    model = {"version": ver, "flags": flags, "size": len(raw), "blocks": {}}
+    for typ, bver, data, off, size in blocks:
+        model["blocks"].setdefault(typ, []).append(
+            {"version": bver, "data": data, "offset": off, "size": size})
+    errs, res = P.validate(model)
+    if errs:
+        raise AssertionError("P11M invalido: " + "; ".join(errs))
+    if res.get("vertex_format") != 1 or res.get("bones") != 19:
+        raise AssertionError("P11M: se esperaba vfmt 1 con 19 huesos")
+    geom = P.parse_geom(P.block_of(model, P.T_GEOM, 1))
+    if geom["nverts"] != len(verts) or geom["nindices"] != len(indices):
+        raise AssertionError("P11M: recuento verts/indices no coincide")
+    if geom["indices"] != list(indices):
+        raise AssertionError("P11M: indices distintos de la reconstruccion")
+    if len(geom["sections"]) != len(sections):
+        raise AssertionError("P11M: secciones %d != %d" % (len(geom["sections"]), len(sections)))
+    for si, (got, exp) in enumerate(zip(geom["sections"], sections)):
+        if tuple(got) != tuple(exp):
+            raise AssertionError("P11M: seccion %d %s != %s" % (si, got, exp))
+    for i, v in enumerate(verts):
+        exp = (_f32(v[0]), _f32(v[1]), _f32(v[2]), v[3], v[4], v[5], v[6],
+               _f32(v[7]), _f32(v[8]), v[9], v[10], v[11], v[12],
+               v[13], v[14], v[15], v[16], v[17], v[18], v[19], v[20])
+        if geom["verts"][i] != exp:
+            raise AssertionError("P11M: vertice %d distinto" % i)
+    if P.block_of(model, P.T_SKEL, 1) != skel_bytes:
+        raise AssertionError("P11M: SKEL distinto de la reconstruccion")
+    if P.block_of(model, P.T_MATL, 1) != P.build_matl(mats):
+        raise AssertionError("P11M: MATL distinto de la reconstruccion")
+    if P.block_of(model, P.T_TEX, 1) != P.build_tex(texs):
+        raise AssertionError("P11M: TEX distinto de la reconstruccion")
+    b = P.parse_bounds(P.block_of(model, P.T_BOUNDS, 1))
+    mn, mx = bounds
+    exp_b = (_f32(mn[0]), _f32(mn[1]), _f32(mn[2]), _f32(mx[0]), _f32(mx[1]), _f32(mx[2]))
+    if tuple(b["min"]) + tuple(b["max"]) != exp_b:
+        raise AssertionError("P11M: BOUNDS no coincide")
+    return True
+
+
+def escribir_p11m(path, raw):
+    """Escribe el .p11m y comprueba la lectura exacta desde disco."""
+    with open(path, "wb") as f:
+        f.write(raw)
+    with open(path, "rb") as f:
+        if f.read() != raw:
+            raise IOError("escritura P11M no coincide en %s" % path)
+    return len(raw)
+
+
+def exportar_obj_modelo(afs, rid, path):
+    """Convierte en memoria y exporta la Geometria en pose de bind a OBJ."""
+    raw, info = convertir(afs, rid)
+    ver, flags, blocks = P.unpack_p11m(raw)
+    model = {"version": ver, "flags": flags, "size": len(raw), "blocks": {}}
+    for typ, bver, data, off, size in blocks:
+        model["blocks"].setdefault(typ, []).append(
+            {"version": bver, "data": data, "offset": off, "size": size})
+    geom = P.parse_geom(P.block_of(model, P.T_GEOM, 1))
+    mats = P.parse_matl(P.block_of(model, P.T_MATL, 1))
+    out = ["# PES 2011 PS2 cuerpo %d reconstruido (pose bind)" % rid,
+           "# ejes de motor, escala /32, normales negadas (convencion PSP)"]
+    for v in geom["verts"]:
+        nx, ny, nz = v[3] / 32767.0, v[4] / 32767.0, v[5] / 32767.0
+        out.append("v %.6f %.6f %.6f" % (v[0], v[1], v[2]))
+        out.append("vt %.6f %.6f" % (v[7], v[8]))
+        out.append("vn %.6f %.6f %.6f" % (nx, ny, nz))
+    for si, s in enumerate(geom["sections"]):
+        mat, fi, ic, fv, vc, topo, slot, chunk = s
+        name = "%s_s%d" % (mats[mat]["name"], si)
+        out.append("o %s" % name)
+        out.append("g %s" % name)
+        for k in range(0, ic, 3):
+            idx = [geom["indices"][fi + k + q] + 1 for q in range(3)]
+            out.append("f %d/%d/%d %d/%d/%d %d/%d/%d" % (
+                idx[0], idx[0], idx[0], idx[1], idx[1], idx[1],
+                idx[2], idx[2], idx[2]))
+    open(path, "w").write("\n".join(out) + "\n")
+    mn, mx = info["bounds"]
+    print("cuerpo %d: %d verts, %d tris, %d secciones, bbox min=(%.4f,%.4f,%.4f) max=(%.4f,%.4f,%.4f)" % (
+        rid, info["verts"], info["tris"], info["sections"], mn[0], mn[1], mn[2],
+        mx[0], mx[1], mx[2]))
+    print("OBJ -> %s" % path)
+    return 0
+
+
+def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False):
     bs, rawlen = read_blocks(afs, rid)
     if len(bs) < 1 or len(bs[0]) <= 0x80:
         raise ValueError("entrada %d: sin bloque de modelo" % rid)
@@ -380,6 +746,7 @@ def convertir(afs, rid):
         raise ValueError("entrada %d: %d trozos leidos != %d declarados" %
                          (rid, len(chunks), nchunks_decl))
 
+    texs, ndx_skin, ndx_kit, ndx_boot = _texturas_embebidas(afs, kit, piel, botin)
     verts, indices, sections = [], [], []
     mats = []
     mat_by_key = {}
@@ -394,9 +761,19 @@ def convertir(afs, rid):
         node_id = node_ids[node_i]
         key = (node_id, cat)
         if key not in mat_by_key:
+            if node_id == 0x65 and ndx_skin is not None:
+                ti = ndx_skin
+            elif node_id in (0x68, 0x6B) and ndx_kit is not None:
+                ti = ndx_kit
+            elif node_id == 0x70 and ndx_boot is not None:
+                ti = ndx_boot
+            else:
+                ti = 0xFFFFFFFF
             mat_by_key[key] = len(mats)
-            mats.append(("n%04x_c%02d" % (node_id, cat), 0, 0, 0, 1, 0xFFFFFFFF,
+            mats.append(("n%04x_c%02d" % (node_id, cat), 0, 0, 0, 1, ti,
                          raw_flags & 0xFFFFFF, 0, node_id, cat, (1.0, 1.0, 1.0, 1.0)))
+        if sin_overlays and mats[mat_by_key[key]][5] == 0xFFFFFFFF:
+            continue
         try:
             runs = ps2_triangle_runs(m, c, size)
         except Exception as e:
@@ -459,6 +836,8 @@ def convertir(afs, rid):
                     nout = (-accn[0] / nn, -accn[1] / nn, -accn[2] / nn)
                 u = v["t"][0] / 4096.0
                 vv = v["t"][1] / 4096.0
+                if node_id == 0x70:
+                    u *= 2.0  # GS: botin escala U x2 sobre el atlas 256x256
                 verts.append((accp[0], accp[1], accp[2],
                               int(round(nout[0] * 32767.0)),
                               int(round(nout[1] * 32767.0)),
@@ -520,7 +899,10 @@ def convertir(afs, rid):
         ("triangulos_degenerados_omitidos", stats["tris_deg"]),
         ("secciones", len(sections)),
         ("materiales", len(mats)),
-        ("texturas", "ninguna embebida (kit/piel externos, pendientes de empaquetar)"),
+        ("texturas", "skin=%s kit=%s boot=%s" % (
+            "si" if ndx_skin is not None else "no",
+            str(kit) if ndx_kit is not None else "no",
+            "si" if ndx_boot is not None else "no")),
         ("chunks", len(chunks)),
         ("chunks_con_geometria", stats["trozos"]),
         ("escala_posicion", "/32 (convencion PES 2011; igual que anim_malla.py)"),
@@ -530,18 +912,20 @@ def convertir(afs, rid):
         ("tabla2", "slots t2: marco/padre de +0x18; L_m * T1[padre] = T1[marco] comprobado"),
         ("faltan", "texturas de kit/piel, categoria/estado de material PS2 y LOD bajo"),
     ]
+    skel_bytes = P.build_skel(sk["bones"])
     blocks = [
         (P.T_GEOM, 1, P.build_geom(verts, indices, sections, vertex_format=1)),
         (P.T_MATL, 1, P.build_matl(mats)),
-        (P.T_TEX, 1, P.build_tex([])),
-        (P.T_SKEL, 1, P.build_skel(sk["bones"])),
+        (P.T_TEX, 1, P.build_tex(texs)),
+        (P.T_SKEL, 1, skel_bytes),
         (P.T_BOUNDS, 1, P.build_bounds(mn, mx)),
         (P.T_META, 1, P.build_meta(kv)),
     ]
     raw = P.pack_p11m(blocks, flags=P.FLAG_SKIN)
+    verificar_p11m(raw, verts, indices, sections, skel_bytes, mats, texs, (mn, mx))
     return raw, dict(id=rid, verts=len(verts), tris=len(indices) // 3,
                      sections=len(sections), mats=len(mats), deg=stats["tris_deg"],
-                     tam=len(raw), bounds=(mn, mx))
+                     tam=len(raw), bounds=(mn, mx), ntex=len(texs), verificado=True)
 
 
 def main():
@@ -553,10 +937,38 @@ def main():
     ap.add_argument("--lista", action="store_true", help="lista los cuerpos reales del AFS")
     ap.add_argument("--todos", metavar="DIR", help="convierte los cuerpos reales a DIR/<ID>.p11m")
     ap.add_argument("--resumen", action="store_true", help="imprime una linea por cuerpo")
+    ap.add_argument("--kit", type=int, metavar="ID", help="entrada K de kit a incrustar (p. ej. 6685)")
+    ap.add_argument("--piel", type=int, metavar="TONO", help="tono de piel 0..11 (entrada 6383)")
+    ap.add_argument("--botin", metavar="PNG", help="PNG 256x256 del botin simple a incrustar")
+    ap.add_argument("--sin-overlays", action="store_true",
+                    help="omite trozos sin textura (impresiones/overlays dinamicos) solo para previa")
+    ap.add_argument("--vif", action="store_true",
+                    help="inspecciona la cadena VIF del modelo (no convierte)")
+    ap.add_argument("--chunk", type=lambda x: int(x, 0), default=None,
+                    help="con --vif: limita a un trozo")
+    ap.add_argument("--vif-detalle", action="store_true",
+                    help="con --vif: lista cada UNPACK VIF del trozo")
+    ap.add_argument("--vif-hex", metavar="ARCHIVO", default=None,
+                    help="con --vif: escribe hex dump VIF (ARCHIVO o - para stdout)")
+    ap.add_argument("--hex-limit", type=lambda x: int(x, 0), default=None,
+                    help="con --vif-hex: limita bytes por trozo")
+    ap.add_argument("--obj", metavar="ARCHIVO", default=None,
+                    help="exporta la geometria reconstruida a OBJ (no escribe P11M si no hay SALIDA)")
     a = ap.parse_args()
     if not a.afs:
         ap.error("hace falta 0_text.afs")
     afs = Afs(a.afs)
+    if a.vif or a.vif_hex or a.vif_detalle:
+        if not a.id:
+            ap.error("--vif necesita el ID de la entrada")
+        return inspeccionar_vif_modelo(afs, int(a.id), chunk=a.chunk, detalle=a.vif_detalle,
+                                       hex_path=a.vif_hex, hex_limit=a.hex_limit)
+    if a.obj:
+        if not a.id:
+            ap.error("--obj necesita el ID de la entrada")
+        exportar_obj_modelo(afs, int(a.id), a.obj)
+        if not a.salida:
+            return 0
     if a.lista:
         ids = body_ids(afs)
         print("%d cuerpos reales: %s" % (len(ids), " ".join(map(str, ids))))
@@ -568,9 +980,10 @@ def main():
         ids = body_ids(afs)
         for rid in ids:
             try:
-                raw, info = convertir(afs, rid)
+                raw, info = convertir(afs, rid, kit=a.kit, piel=a.piel, botin=a.botin,
+                                      sin_overlays=a.sin_overlays)
                 ruta = os.path.join(a.todos, "%d.p11m" % rid)
-                open(ruta, "wb").write(raw)
+                escribir_p11m(ruta, raw)
                 m = P.read_p11m(ruta)
                 errs, _r = P.validate(m)
                 if errs:
@@ -587,11 +1000,14 @@ def main():
         return 1 if errores else 0
     if not a.id or not a.salida:
         ap.error("hacen falta ID y SALIDA (o --lista / --todos DIR)")
-    raw, info = convertir(afs, int(a.id))
-    open(a.salida, "wb").write(raw)
-    print("ID %d -> %s: %d verts, %d tris, %d secs, %d mats, %d B (degenerados omitidos %d)" % (
-        info["id"], a.salida, info["verts"], info["tris"], info["sections"],
-        info["mats"], info["tam"], info["deg"]))
+    raw, info = convertir(afs, int(a.id), kit=a.kit, piel=a.piel, botin=a.botin,
+                          sin_overlays=a.sin_overlays)
+    escribir_p11m(a.salida, raw)
+    print("ID %d -> %s: %d verts, %d tris, %d secs, %d mats, %d tex, %d B"
+          " (degenerados omitidos %d, verificado=%s)" % (
+              info["id"], a.salida, info["verts"], info["tris"], info["sections"],
+              info["mats"], info["ntex"], info["tam"], info["deg"],
+              info.get("verificado", False)))
     return 0
 
 

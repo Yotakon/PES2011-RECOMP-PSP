@@ -286,3 +286,43 @@ contra kits distintos (rojo/blanco): cambiar de kit es cambiar textura/paleta,
 no el mapeo de materiales ni las regiones UV. Esto simplifica el conversor: no
 hace falta tabla por kit para las piezas de kit; solo asignar el atlas de kit
 unico y su paleta/mip.
+
+## Mismo proceso que estadios aplicado a modelos de cuerpo (26/12/2026)
+
+`tools/jugador_ps2_a_p11m.py` incorpora las mismas etapas de inspeccion, reconstruccion,
+escritura y verificacion que `tools/estadio_ps2_a_p11m.py`:
+
+```sh
+python3 tools/jugador_ps2_a_p11m.py ~/ps2work/0_text.afs 1187 --vif
+python3 tools/jugador_ps2_a_p11m.py ~/ps2work/0_text.afs 1187 --vif --chunk 0 --vif-detalle
+python3 tools/jugador_ps2_a_p11m.py ~/ps2work/0_text.afs 1187 --vif --chunk 0 \
+  --vif-hex vif_1187_c0.txt --hex-limit 64
+python3 tools/jugador_ps2_a_p11m.py ~/ps2work/0_text.afs 1187 --obj 1187.obj
+```
+
+- **`--vif`** (sirve tambien para caras/pelo/balon porque solo necesita el contenedor
+  `03 00 FF FF`): cabecera (huesos, pares, trozos, nodos), resumen por trozo (nodo,
+  categoria, flags, bytes VIF, paquetes `grupo/grupo_info/pos/normal/pesos/uv/indices/
+  aux32/color...`, indices, tiras y triangulos), detalle de cada `UNPACK`
+  (`--vif-detalle`) y hex dump (`--vif-hex`, `--hex-limit`). Los cuerpos no traen
+  `V4-8`/`V1-16`: su RGBA de vertice es blanco; cada trozo tiene un `V1-32 aux32` en
+  addr 0 (valor 1..10) sin usar. En 1187: 67 trozos, 5 128 indices, 713 tiras,
+  3 672 triangulos (467 degenerados omitidos al convertir), 334 grupos pos/normal/uv,
+  259 grupos con pesos.
+- **`--obj`**: reconstruye en pose de bind (posiciones de motor, normales negadas,
+  UV /4096) y agrupa por material/seccion; 1187 produce 3 068 vertices, 3 205
+  triangulos, todos los indices dentro de rango.
+- **Escritor verificado:** `verificar_p11m()` compara el binario contra la
+  reconstruccion (GEOM vfmt 1 exacto con f32 cuantizado, indices, secciones, SKEL,
+  MATL, TEX y BOUNDS) y `p11m.validate`; `escribir_p11m()` relee el archivo y comprueba
+  que coincide byte a byte. `--todos` regenero los **73/73 cuerpos** (11,2 MB, 0
+  errores; 219 873 vertices, 229 476 triangulos, 3 707 materiales); `p11m.validate`
+  y `verificar_ps2_jugador.py` dan 73/73 validos, 212/212 animaciones OK.
+- **Normales:** comprobadas contra el winding en los 73 cuerpos (688 428 vertices
+  referenciados: 662 097 con `dot>0`, 19 408 con `dot<0`, 6 923 casi nulos; 96,2 %
+  positivos), consistente con negar la normal PS2 para la convencion del motor.
+- **Texturas embebidas:** se conservan las opciones `--kit` (K 6685), `--piel`
+  (entrada 6383 + paleta) y `--botin` (PNG 256x256) y `--sin-overlays`; probado en
+  1187 con kit 6685 + piel 6 + botin: 3 texturas, 1 388 220 B, `verificado=True` y
+  `p11m validate` VALIDO. La asignacion fina de visibilidad/material/UV de overlays
+  (previa contra GS) y las caras/pelo/balon como `.p11m` siguen pendientes.
