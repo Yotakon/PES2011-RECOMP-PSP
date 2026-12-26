@@ -49,6 +49,7 @@ int pes11_ge_read_rgba(uint32_t *out, uint32_t addr, uint32_t stride, int format
  * pes11_ge_gl_set_wide_max fixes the widest target and pes11_ge_gl_set_wide its current
  * width (both even, 480..1024). */
 int  pes11_ge_gl_enable(int scale);
+const char *pes11_ge_gpu_name(void);
 void pes11_ge_gl_configure(int scale, int smooth_textures, int smooth_present);
 void pes11_ge_gl_set_wide_max(int max);
 void pes11_ge_gl_set_wide(int w);

@@ -7,7 +7,21 @@ software, `PSP_GPU_XFORM`, `GPU_PULL`/compute de texturas, afinidad de hilos a
 núcleos grandes, caché de pipelines sin `vkGetPipelineCacheData` en caliente y
 sin dependencias de `debuggable` en el manifiesto.
 
-## Faltan
+## Implementado en PES 2011 (commit de optimizaciones)
+
+- **`PSP_MEM_FAST`**: activo en `runtime/android/CMakeLists.txt`,
+  `tools/build.sh` y `tools/gen.sh` (toolkit y runtime con la misma definición).
+- **Log de Android con búfer**: `runtime/android/main.c` usa búfer de 64 KB para
+  `stderr`, volcado cada 5 s y al salir, en lugar de `_IOLBF`.
+- **Avisos de rendimiento ADPF**: `APerformanceHint` en `runtime/android/main.c`
+  (hilos del juego y del GE, objetivo 60 Hz) con respaldo de espera activa del
+  planificador tras tres ventanas de 5 s bajo 57 fps (`PES11_SPIN=0/1`).
+- **Tope de resolución automática según la GPU**:
+  `pes11_gpu_scale_cap` en `runtime/android/main.c` con el nombre real del
+  dispositivo Vulkan (`pes11_ge_gpu_name` en `ge_vk.c`); la resolución manual no
+  se limita.
+
+## Faltaban (implementado ya)
 
 - **`PSP_MEM_FAST`**: PES 6 lo activa en `runtime/desktop/CMakeLists.txt` y
   `runtime/android/CMakeLists.txt`. En PES 2011 el código está en `mem.h`/`mem.c`

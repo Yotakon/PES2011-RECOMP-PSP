@@ -485,6 +485,7 @@ static struct {
     } pend;
     gl_target target[GL_MAX_TARGETS];
     gl_tex tex[GL_TEX_CACHE];
+    char gpu_name[128];               /* VkPhysicalDeviceProperties.deviceName */
     uint64_t tick;
     uint64_t draws, prims, tex_uploads, target_switches;
     uint64_t pull_prims, pull_idx, pull_raw, pull_idx16, pull_idx32;
@@ -1592,6 +1593,7 @@ int pes11_ge_gl_enable(int scale) {
     /* La instancia es Vulkan 1.1 (VK_API_VERSION_1_1); props.apiVersion es el maximo del driver. */
     fprintf(stderr, "ge_vk: %s, Vulkan 1.1 (driver %u.%u)\n", props.deviceName,
             VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion));
+    snprintf(G.gpu_name, sizeof G.gpu_name, "%s", props.deviceName);
     /* Push constants have to take the whole draw state. The minimum a Vulkan device must offer is 128
      * bytes, which is the state before the hardware transform; a device that small keeps that and the
      * transform stays on the CPU (docs/43). */
@@ -1755,6 +1757,8 @@ int pes11_ge_gl_enable(int scale) {
     return 0;
 #endif
 }
+
+const char *pes11_ge_gpu_name(void) { return G.gpu_name; }
 
 void pes11_ge_gl_configure(int scale, int smooth_textures, int smooth_present) {
     if (scale > 0 && (scale > 4 ? 4 : scale) != G.scale) {

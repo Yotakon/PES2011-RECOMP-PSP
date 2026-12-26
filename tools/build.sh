@@ -7,7 +7,7 @@ EBOOT=$(realpath "$1"); ISO=$(realpath "$2"); CPK=$(realpath "$3"); SECS=${4:-20
 cd "$(dirname "$0")/.."
 tools/gen.sh "$EBOOT" "$CPK"
 CC=clang
-INC="-Ithird_party/psprecomp/include -Iruntime/desktop -Iruntime/common -Ibuild/gen"
+INC="-DPSP_MEM_FAST -Ithird_party/psprecomp/include -Iruntime/desktop -Iruntime/common -Ibuild/gen"
 rm -rf build/obj
 mkdir -p build/obj build/run
 ls build/gen/*.c build/gen_ovl/*.c | xargs -P"$(nproc)" -I{} sh -c \

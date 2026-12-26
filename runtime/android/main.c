@@ -8,6 +8,7 @@
 #include <android_native_app_glue.h>
 #include <psprecomp/hle.h>
 #include <fcntl.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #include <sys/syscall.h>
 #include <errno.h>
@@ -131,6 +132,36 @@ static void apply_window(void) {
  * pantalla (hasta 3x) y pantalla completa si es más ancha que 16:9. */
 static int g_full;        /* pantalla completa: cuadro ancho en vez de 480x272 */
 static int g_wide, g_wide_max;
+static int g_gpu_cap = 3; /* techo de resolución automática según la GPU (Tabla de PES 6, docs/32 §9) */
+static int g_scale_auto = 1;
+
+/* Techo de resolución automática por GPU: mismas clases medidas en PES 6
+ * (Adreno 5xx 1x, 610-649 2x, 650+ 3x; Mali-G31/G51/G52 1x, G57/G68 por núcleos;
+ * desconocida 2x). Una resolución manual no pasa por aquí. */
+static int pes11_gpu_scale_cap(const char *renderer) {
+    if (!renderer || !*renderer) return 2;
+    const char *p;
+    if ((p = strstr(renderer, "Adreno"))) {
+        while (*p && (*p < '0' || *p > '9')) p++;
+        const int n = atoi(p);
+        if (n <= 0) return 2;
+        return n < 610 ? 1 : n < 650 ? 2 : 3;
+    }
+    if ((p = strstr(renderer, "Mali"))) {
+        if (strstr(p, "Mali-T") || strstr(p, "Mali-4")) return 1;
+        const char *g = strstr(p, "-G");
+        const int gen = g ? atoi(g + 2) : 0;
+        const char *mc = strstr(p, "MC");
+        const int cores = mc ? atoi(mc + 2) : 0;
+        if (gen == 31 || gen == 51 || gen == 52) return 1;
+        if (gen == 57) return cores && cores < 4 ? 2 : 3;
+        if (gen >= 68) return cores && cores < 4 ? 2 : 3;
+        return 2;
+    }
+    if (strstr(renderer, "Immortalis")) return 3;
+    if (strstr(renderer, "PowerVR")) return strstr(renderer, "GE8") ? 1 : 2;
+    return 2;
+}
 
 static int frame_wide(int full) {
     if (!full || g_w <= 0 || g_h <= 0 || (int64_t)g_w * 272 <= (int64_t)g_h * 480) return 480;
@@ -151,6 +182,7 @@ static int auto_scale(int full) {
         const int wide = frame_wide(1);
         while (s > 1 && (long long)wide * 272 * s * s > 1440LL * 816) s--;
     }
+    if (s > g_gpu_cap) s = g_gpu_cap;
     return s;
 }
 
@@ -170,7 +202,7 @@ static void update_wide(void) {
     pes11_ge_gl_set_wide(w);
 }
 
-static void graphics_prefs(int *scale, int *full) {
+static void graphics_prefs(int *scale, int *full, int *auto_sel) {
     *full = (int64_t)g_w * 9 > (int64_t)g_h * 16;
     int s = 0, c = -1;
     char path[512];
@@ -180,17 +212,22 @@ static void graphics_prefs(int *scale, int *full) {
         if (fscanf(f, "escala=%d completa=%d", &s, &c) >= 2 && (c == 0 || c == 1)) *full = c;
         fclose(f);
     }
-    *scale = auto_scale(*full);
-    if (s >= 1 && s <= 4) *scale = s;
+    *auto_sel = !(s >= 1 && s <= 4);
+    *scale = *auto_sel ? auto_scale(*full) : s;
 }
 
 static int vk_start(void) {
     if (g_vk) return 0;
     pes11_vk_set_window(g_cur);
-    int scale, full;
-    graphics_prefs(&scale, &full);
+    int scale, full, auto_sel;
+    graphics_prefs(&scale, &full, &auto_sel);
     g_full = full;
+    g_scale_auto = auto_sel;
     if (pes11_ge_gl_enable(scale)) { LOG("Vulkan no arrancó"); return -1; }
+    g_gpu_cap = pes11_gpu_scale_cap(pes11_ge_gpu_name());
+    fprintf(stderr, "gpu: %s -> automatic resolution up to x%d\n",
+            pes11_ge_gpu_name()[0] ? pes11_ge_gpu_name() : "?", g_gpu_cap);
+    if (g_scale_auto) scale = auto_scale(full);
     pes11_ge_gl_configure(scale, 0, 1);
     g_wide_max = g_wide = target_wide();
     pes11_ge_gl_set_wide_max(g_wide_max);
@@ -222,6 +259,98 @@ static uint64_t host_usec(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+static uint64_t clock_ns(clockid_t id) {
+    struct timespec t;
+    clock_gettime(id, &t);
+    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
+/* Escenas de partido/entrenamiento del juego (las mismas que usa camera.c). */
+static int in_match(void) {
+    const uint32_t sc = psp_read32(0x08B0A9FCu);
+    return sc == 9 || sc == 15 || sc == 17;
+}
+
+/* ADPF (Android 13+): informar al sistema del trabajo por cuadro contra su objetivo de 60 Hz.
+ * Sin esto, Android sube/baja frecuencias según los toques y un partido sin tocar cae de fps.
+ * Se busca con dlsym porque la APK es para Android 11+. Respaldo opcional de espera activa
+ * (PES11_SPIN=1 la fuerza, =0 la prohíbe; si no, tras tres ventanas de 5 s bajo 57 fps). */
+typedef struct APerformanceHintManager APerformanceHintManager;
+typedef struct APerformanceHintSession APerformanceHintSession;
+static struct {
+    APerformanceHintSession *session;
+    int (*report)(APerformanceHintSession *, int64_t);
+    int (*target)(APerformanceHintSession *, int64_t);
+    int64_t target_ns;
+    int tried;
+} g_hint;
+static _Atomic int32_t g_ge_tid;
+static int g_spin, g_spin_auto;
+
+static void note_ge_tid(void) { atomic_store(&g_ge_tid, (int32_t)syscall(SYS_gettid)); }
+
+static void hint_open(void) {
+    g_hint.tried = 1;
+    void *lib = dlopen("libandroid.so", RTLD_NOW);
+    APerformanceHintManager *(*get)(void) = lib ? (APerformanceHintManager * (*)(void))dlsym(lib, "APerformanceHint_getManager") : NULL;
+    APerformanceHintSession *(*create)(APerformanceHintManager *, const int32_t *, size_t, int64_t) =
+        lib ? (APerformanceHintSession * (*)(APerformanceHintManager *, const int32_t *, size_t, int64_t))
+                  dlsym(lib, "APerformanceHint_createSession") : NULL;
+    g_hint.report = lib ? (int (*)(APerformanceHintSession *, int64_t))dlsym(lib, "APerformanceHint_reportActualWorkDuration") : NULL;
+    g_hint.target = lib ? (int (*)(APerformanceHintSession *, int64_t))dlsym(lib, "APerformanceHint_updateTargetWorkDuration") : NULL;
+    APerformanceHintManager *m = get ? get() : NULL;
+    if (!m || !create || !g_hint.report) {
+        fprintf(stderr, "[hint] no performance hints on this Android\n");
+        return;
+    }
+    if (pes11_ge_thread_on()) pes11_ge_call(note_ge_tid);
+    int32_t tids[2] = { (int32_t)syscall(SYS_gettid), atomic_load(&g_ge_tid) };
+    g_hint.target_ns = 1000000000ll / 60;
+    g_hint.session = create(m, tids, tids[1] ? 2 : 1, g_hint.target_ns);
+    fprintf(stderr, "[hint] performance hint session %s (threads %d %d)\n",
+            g_hint.session ? "on" : "refused", tids[0], tids[1]);
+}
+
+static void hint_frame(void) {
+    static uint64_t seen, at;
+    const uint64_t f = psp_display_flips();
+    if (f == seen) return;
+    seen = f;
+    if (!g_hint.tried) hint_open();
+    const uint64_t now = clock_ns(CLOCK_MONOTONIC);
+    const int64_t want = 1000000000ll / 60;
+    int64_t took = at ? (int64_t)(now - at) : 0;
+    at = now;
+    if (took > 4 * want) took = 0;              /* carga o pausa, no el trabajo de un cuadro */
+    static uint64_t win0;
+    static unsigned win_frames, late;
+    if (!win0) win0 = now;
+    win_frames++;
+    if (now - win0 >= 5000000000ull) {           /* ventana de 5 s */
+        const double fps = (double)win_frames * 1e9 / (double)(now - win0);
+        if (!in_match()) { g_spin_auto = 0; late = 0; }
+        else if (fps < 57.0) {
+            if (!g_spin_auto && ++late >= 3) {
+                g_spin_auto = 1;
+                fprintf(stderr, "[hint] the match stayed at %.1f fps: cores kept busy until it ends\n", fps);
+            }
+        } else late = 0;
+        win0 = now;
+        win_frames = 0;
+    }
+    static int spin_env = -2;
+    if (spin_env == -2) { const char *e = getenv("PES11_SPIN"); spin_env = e && *e ? atoi(e) : -1; }
+    const int spin = in_match() && (spin_env == 1 || (spin_env != 0 && g_spin_auto));
+    if (spin != g_spin) {
+        g_spin = spin;
+        psp_threadman_set_idle_spin(spin);
+        fprintf(stderr, "[hint] cores kept busy between frames: %s\n", spin ? "on" : "off");
+    }
+    if (!g_hint.session || took <= 0) return;
+    if (want != g_hint.target_ns && g_hint.target) { g_hint.target(g_hint.session, want); g_hint.target_ns = want; }
+    g_hint.report(g_hint.session, took);
 }
 
 /* El video lo copia la CPU a la pantalla, sin listas de dibujo: entonces vale la memoria y no lo que
@@ -397,6 +526,11 @@ static int current_cpu(void) {
 
 static void on_flip(void) {
     atomic_store(&g_game_cpu, current_cpu());
+    {
+        static int hint = -1;
+        if (hint < 0) { const char *h = getenv("PES11_HINT"); hint = !(h && *h == '0'); }
+        if (hint) hint_frame();
+    }
     pes11_ge_pump();
     audio_watch();
     wait_window();
@@ -414,6 +548,9 @@ static void on_vblank(void) {
     wait_window();
     update_wide();
     if (host_usec() - g_last_present >= 100000) present();
+    static uint64_t last_flush;
+    const uint64_t now = host_usec();
+    if (now - last_flush >= 5000000u) { fflush(stderr); last_flush = now; }   /* una escritura cada 5 s */
 }
 
 /* ---- menú de partidas (savemenu.c, tomado de la base upstream) ------------ */
@@ -787,7 +924,7 @@ static void *game_thread(void *arg) {
     pthread_mutex_unlock(&g_lock);
     if (bad) { ANativeActivity_finish(app->activity); return NULL; }
     /* El GE (listas, vértices, texturas y Vulkan) siempre en su propio hilo. */
-    if (pes11_ge_thread_start(NULL) != 0) LOG("sin hilo del GE: sigue en el del juego");
+    if (pes11_ge_thread_start(note_ge_tid) != 0) LOG("sin hilo del GE: sigue en el del juego");
     g_have_game_clock = !pthread_getcpuclockid(pthread_self(), &g_game_clock);
     psp_display_on_vblank = on_vblank;
     psp_display_on_flip = on_flip;
@@ -801,6 +938,7 @@ static void *game_thread(void *arg) {
     pthread_create(&wd, NULL, watchdog, NULL);
     pes2011_run();
     LOG("el juego terminó");
+    fflush(stderr);
     ANativeActivity_finish(app->activity);
     return NULL;
 }
@@ -917,8 +1055,8 @@ static void update_hidden(struct android_app *app) {
 static void start(struct android_app *app) {
     if (g_running || !g_want) return;
     mkdir(ROOT, 0775);
-    freopen(ROOT "/log.txt", "w", stderr);
-    setvbuf(stderr, NULL, _IOLBF, 0);
+    static char logbuf[1 << 16];
+    if (freopen(ROOT "/log.txt", "w", stderr)) setvbuf(stderr, logbuf, _IOFBF, sizeof logbuf);
     menu_choices();
     if (access(g_iso, R_OK)) {
         show_message(NO_ISO);
@@ -1074,6 +1212,6 @@ void android_main(struct android_app *app) {
         struct android_poll_source *src;
         if (ALooper_pollOnce(1000, NULL, &events, (void **)&src) >= 0 && src) src->process(app, src);
         update_hidden(app);
-        if (app->destroyRequested) _exit(0);      /* los hilos del juego no se pueden detener */
+        if (app->destroyRequested) { fflush(stderr); _exit(0); }      /* los hilos del juego no se pueden detener */
     }
 }

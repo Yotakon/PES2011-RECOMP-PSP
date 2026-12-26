@@ -7,7 +7,7 @@ EBOOT=$(realpath "$1"); CPK=$(realpath "$2")
 cd "$(dirname "$0")/.."
 export CC=clang          # hace falta musttail; con gcc la pila se desborda
 export EBOOT
-cmake -S third_party/psprecomp -B build/tk -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_STANDARD_LIBRARIES=-lm
+cmake -S third_party/psprecomp -B build/tk -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_STANDARD_LIBRARIES=-lm -DCMAKE_C_FLAGS=-DPSP_MEM_FAST
 cmake --build build/tk --target psprecomp allegrexrecomp
 rm -rf build/gen build/gen_ovl
 mkdir -p build/gen

@@ -10,6 +10,8 @@ endif()
 # Las mismas opciones que el port de PES 2011 para el código recompilado: -O2, y -fwrapv y
 # -fno-strict-aliasing para que el compilador no explote un UB que en MIPS no existe.
 add_compile_options(-w -O2 -foptimize-sibling-calls -fwrapv -fno-strict-aliasing)
+# PSP_MEM_FAST: RAM/VRAM como una sola reserva mmap y accesos en línea; toolkit y runtime deben coincidir.
+add_compile_definitions(PSP_MEM_FAST)
 add_subdirectory("${ROOT}/third_party/psprecomp" psprecomp EXCLUDE_FROM_ALL)
 file(GLOB OVL CONFIGURE_DEPENDS "${GEN_OVL}/ovl_*_funcs_part*.c")
 set(GLUE "${ANDROID_NDK}/sources/android/native_app_glue")
