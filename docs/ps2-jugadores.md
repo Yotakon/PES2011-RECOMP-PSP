@@ -155,3 +155,20 @@ están en `0_text.afs` (1185-1335) y los kits en entradas K (6427+).
   en EBOOT; puede estar en los overlays de `over.afs` o en funciones de render
   sin referencia a los IDs. Siguiente: seguir las ranuras de recurso `0x561450`
   y las escrituras de estado de material (`+0x40..+0x90` del trozo).
+
+
+## CI Ghidra `game.ovl` (26/12/2026)
+
+- Workflow `.github/workflows/ghidra_ps2.yml` (run `51980317128`, ok en 3m13s):
+  descarga `over.afs` de la release `2011PS2`, extrae `031.bin` (`MWo3`, base
+  `0x0099C000`), instala Ghidra 11.2.1 + `ee-reloaded` v2.1.24 y analiza en 152 s
+  (`4272` funciones). Artefacto `ghidra-game-ovl`: `game_callgraph.tsv` (4269
+  lineas) y `ghidra.log`.
+- El callgraph de `game.ovl` **no llama directamente** a `0x001B1140` (decode K) ni
+  `0x001B1BA0` (carga de kits); el montaje del cuerpo no esta entre las funciones
+  con esas llamadas. `game.ovl` llama sobre todo a `0x001A53E0` (47), `0x001AB7C0`
+  (38), `0x001A5A20` (28), `0x001B07C0` (24), `0x001AB7D0` (20) y `0x001A5900` (16);
+  `0x001A53E0`/`0x001A5A20` son APIs graficas de EBOOT.
+- Siguiente: exportar callgraph de EBOOT (`build/eboot_callgraph.tsv`, 9402
+  funciones) y cruzar los llamadores de las APIs graficas `0x1A5xxx`/`0x1B0xxx`
+  con las funciones de `game.ovl` para localizar el montaje de malla/materiales.
