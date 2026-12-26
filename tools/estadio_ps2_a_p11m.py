@@ -356,6 +356,191 @@ def parse_model(m, slot_idx, metas):
     return tids, verts, indices, secs
 
 
+# ------------------------------------------------------------------ inspeccion VIF (Etapa 2)
+
+def hexdump(data, base=0, width=16, limit=None):
+    """Hex dump: offset hex, 16 bytes por fila y columna ASCII."""
+    if limit is not None and limit >= 0:
+        data = data[:limit]
+    lines = []
+    for i in range(0, len(data), width):
+        row = data[i:i + width]
+        hx = " ".join("%02x" % b for b in row)
+        asc = "".join(chr(b) if 32 <= b < 127 else "." for b in row)
+        lines.append("%08x  %-*s  |%s|" % (base + i, width * 3 - 1, hx, asc))
+    return "\n".join(lines)
+
+
+def vif_clase(addr, vn, bits, n, usn, data):
+    """Clasifica un UNPACK VIF1 segun el formato medido del estadio PS2."""
+    if addr == 0 and (vn, bits, n) == (4, 16, 2):
+        return "grupo"
+    if (vn, bits) == (3, 32):
+        return "pos"
+    if (vn, bits) == (3, 16):
+        return "normal"
+    if (vn, bits) == (2, 16):
+        return "uv"
+    if (vn, bits) == (4, 8):
+        return "luz"
+    if (vn, bits) == (4, 16) and usn == 1 and addr != 0:
+        return "indices"
+    return "otro_TODO_VERIFICAR"
+
+
+def vif_resumen_slot(m, slot_idx):
+    """Resumen de un modelo de ranura: texturas, trozos, paquetes VIF y submeshes."""
+    out = dict(slot=slot_idx, len=len(m), texs=[], chunks=[], ok=False,
+               packets={}, verts=0, tris=0, npos=0, nnor=0, nuv=0, nidx=0, ntri=0,
+               deg=0, err=None, tids=[])
+    if len(m) < 0x40 or m[:12] != SIG:
+        out["err"] = "ranura sin cabecera 03 00 FF FF"
+        return out
+    out["ok"] = True
+    ntex = struct.unpack_from("<I", m, 0x38)[0]
+    toff = struct.unpack_from("<I", m, 0x18)[0]
+    if ntex > 64 or toff + 4 * ntex > len(m):
+        out["err"] = "lista de texturas invalida (n=%d off=%#x)" % (ntex, toff)
+    else:
+        out["tids"] = list(struct.unpack_from("<%dI" % ntex, m, toff))
+    c = struct.unpack_from("<I", m, 0x24)[0]
+    ci = 0
+    while c + 0xB0 <= len(m):
+        s = struct.unpack_from("<I", m, c)[0]
+        if s == 0 or c + s > len(m):
+            break
+        tex_i = struct.unpack_from("<I", m, c + 0x34)[0]
+        flags = struct.unpack_from("<I", m, c + 0x40)[0]
+        vif_off = c + 0xB0
+        vif_len = s - 0xB0
+        ch = dict(slot=slot_idx, chunk=ci, off=c, size=s, vif_off=vif_off,
+                  vif_len=vif_len, tex_i=tex_i, flags=flags,
+                  tid=(out["tids"][tex_i] if tex_i < len(out["tids"]) else None),
+                  packets={}, npos=0, nnor=0, nuv=0, nidx=0, ntri=0, deg=0,
+                  vpos=0, vnor=0, vuv=0, err=None)
+        try:
+            ops = vif_walk(m, vif_off, c + s)
+            for addr, vn, bits, n, usn, data in ops:
+                cl = vif_clase(addr, vn, bits, n, usn, data)
+                ch["packets"][cl] = ch["packets"].get(cl, 0) + 1
+                out["packets"][cl] = out["packets"].get(cl, 0) + 1
+            pos, nor, uv, idx, luz = parse_slice(m, c, s)
+            tri = triangulos(idx)
+            deg = 0
+            good = 0
+            for a, b, cc in tri:
+                if a == b or b == cc or a == cc:
+                    deg += 1
+                    continue
+                if a not in pos or b not in pos or cc not in pos:
+                    continue
+                if (a + 3) not in uv or (b + 3) not in uv or (cc + 3) not in uv:
+                    continue
+                good += 1
+            ch["npos"], ch["nnor"], ch["nuv"], ch["nidx"] = len(pos), len(nor), len(uv), len(idx)
+            ch["ntri"], ch["deg"] = good, deg
+            out["npos"] += len(pos); out["nnor"] += len(nor); out["nuv"] += len(uv)
+            out["nidx"] += len(idx); out["ntri"] += good; out["deg"] += deg
+            out["verts"] += len(pos)
+            out["tris"] += good
+        except Exception as e:
+            ch["err"] = str(e)
+        out["chunks"].append(ch)
+        c += s
+        ci += 1
+    return out
+
+
+def inspeccionar_vif(afs, rid, slot=None, chunk=None, detalle=False, hex_path=None,
+                     hex_limit=None):
+    """Resumen/hex dump de los VIF de un estadio (Etapa 2), sin convertirlo a P11M."""
+    fuente = Fuente(afs, [])
+    bloques = fuente.main_blocks(rid)
+    gidx = next((bi for bi, p in bloques if p.find(SIG) >= 0), None)
+    if gidx is None:
+        raise ValueError("bloque de geometria 03 00 FF FF no encontrado")
+    geom = next(p for bi, p in bloques if bi == gidx)
+    modelos_slots = modelos(geom)
+    print("estadio %d: bloques=%d geom_bloque=%d slots=%d" % (
+        rid, len(bloques), gidx, len(modelos_slots)))
+    for bi, p in bloques:
+        print("  bloque %d: %d B%s" % (bi, len(p), " (geometria)" if bi == gidx else ""))
+    total = dict(chunks=0, vif=0, verts=0, tris=0, npos=0, nnor=0, nuv=0, nidx=0, deg=0)
+    pkt_total = {}
+    hex_out = [] if hex_path is not None else None
+    for k, m in sorted(modelos_slots.items()):
+        if slot is not None and k != slot:
+            continue
+        r = vif_resumen_slot(m, k)
+        print("  slot %d: %d B, %d texturas%s, %d trozos, %d B VIF,"
+              " pos=%d nor=%d uv=%d idx=%d tris=%d deg=%d" % (
+                  k, r["len"], len(r.get("tids", [])),
+                  (" [%s]" % ",".join("%#x" % x for x in r["tids"])) if r.get("tids") else "",
+                  len(r["chunks"]), sum(c["vif_len"] for c in r["chunks"]),
+                  r["npos"], r["nnor"], r["nuv"], r["nidx"], r["ntri"], r["deg"]))
+        if r["err"]:
+            print("    ERROR: %s" % r["err"])
+            continue
+        for c in r["chunks"]:
+            if chunk is not None and c["chunk"] != chunk:
+                continue
+            total["chunks"] += 1
+            total["vif"] += c["vif_len"]
+            total["verts"] += c["npos"]
+            total["tris"] += c["ntri"]
+            total["npos"] += c["npos"]; total["nnor"] += c["nnor"]
+            total["nuv"] += c["nuv"]; total["nidx"] += c["nidx"]
+            total["deg"] += c["deg"]
+            for pkt, cnt in c["packets"].items():
+                pkt_total[pkt] = pkt_total.get(pkt, 0) + cnt
+            if hex_out is not None:
+                vdata = m[c["vif_off"]:c["off"] + c["size"]]
+                hex_out.append("== slot %d chunk %d off=%#x size=%d vif_off=%#x vif_len=%d"
+                               " tex_i=%d tid=%s flags=%#x ==" % (
+                                   k, c["chunk"], c["off"], c["size"], c["vif_off"],
+                                   c["vif_len"], c["tex_i"],
+                                   ("%#x" % c["tid"]) if c["tid"] is not None else "?",
+                                   c["flags"]))
+                hex_out.append(hexdump(vdata, base=c["vif_off"], limit=hex_limit))
+            if detalle:
+                print("    chunk %d: off=%#x size=%d vif+0xB0=%#x vif_len=%d"
+                      " tex_i=%d tid=%s flags=%#x" % (
+                          c["chunk"], c["off"], c["size"], c["vif_off"], c["vif_len"],
+                          c["tex_i"],
+                          ("%#x" % c["tid"]) if c["tid"] is not None else "?",
+                          c["flags"]))
+                if c["err"]:
+                    print("      ERROR: %s" % c["err"])
+                else:
+                    print("      paquetes=%s pos=%d nor=%d uv=%d idx=%d tris=%d deg=%d" % (
+                        " ".join("%s:%d" % kv for kv in sorted(c["packets"].items())),
+                        c["npos"], c["nnor"], c["nuv"], c["nidx"], c["ntri"], c["deg"]))
+                    ops = vif_walk(m, c["vif_off"], c["off"] + c["size"])
+                    for oi, (addr, vn, bits, n, usn, data) in enumerate(ops):
+                        cl = vif_clase(addr, vn, bits, n, usn, data)
+                        extra = ""
+                        if cl == "grupo":
+                            try:
+                                extra = " u16=%s" % ",".join(
+                                    str(x) for x in struct.unpack_from("<8H", data, 0))
+                            except Exception:
+                                pass
+                        print("        [%02d] %s addr=%#x vn=%d bits=%d n=%d usn=%d bytes=%d%s" % (
+                            oi, cl, addr, vn, bits, n, usn, len(data), extra))
+    print("total: trozos=%d vif=%d B pos=%d nor=%d uv=%d idx=%d tris=%d deg=%d" % (
+        total["chunks"], total["vif"], total["npos"], total["nnor"], total["nuv"],
+        total["nidx"], total["tris"], total["deg"]))
+    print("paquetes VIF: " + " ".join("%s=%d" % kv for kv in sorted(pkt_total.items())))
+    if hex_path is not None:
+        txt = "\n".join(hex_out) + "\n"
+        if hex_path == "-":
+            sys.stdout.write(txt)
+        else:
+            open(hex_path, "w").write(txt)
+            print("hex dump VIF -> %s (%d B)" % (hex_path, len(txt)))
+    return 0
+
+
 # ------------------------------------------------------------------ conversion
 
 def collect_textures(blocks_payload, origin_prefix):
@@ -529,9 +714,27 @@ def main():
     ap.add_argument("--todos", metavar="DIR", help="convierte los 101 estadios a DIR/<ID>.p11m")
     ap.add_argument("--strict", action="store_true", help="falla si hay texturas sin resolver")
     ap.add_argument("--resumen", action="store_true", help="imprime una linea por estadio")
+    ap.add_argument("--vif", action="store_true",
+                    help="Etapa 2: inspecciona VIF/submeshes del estadio (no convierte)")
+    ap.add_argument("--slot", type=lambda x: int(x, 0), default=None,
+                    help="con --vif: limita a una ranura")
+    ap.add_argument("--chunk", type=lambda x: int(x, 0), default=None,
+                    help="con --vif: limita a un trozo")
+    ap.add_argument("--vif-detalle", action="store_true",
+                    help="con --vif: lista paquetes VIF de cada trozo")
+    ap.add_argument("--vif-hex", metavar="ARCHIVO", default=None,
+                    help="con --vif: escribe hex dump VIF (ARCHIVO o - para stdout)")
+    ap.add_argument("--hex-limit", type=lambda x: int(x, 0), default=None,
+                    help="con --vif-hex: limita bytes por trozo (por defecto completo)")
     a = ap.parse_args()
     if not a.afs:
         ap.error("hace falta 0_text.afs")
+    if a.vif or a.vif_hex or a.vif_detalle:
+        if not a.id:
+            ap.error("--vif necesita el ID del estadio")
+        return inspeccionar_vif(a.afs, int(a.id), slot=a.slot, chunk=a.chunk,
+                                detalle=a.vif_detalle, hex_path=a.vif_hex,
+                                hex_limit=a.hex_limit)
     aux = [int(x, 0) for x in a.aux_entries.split(",") if x.strip()]
     f = Fuente(a.afs, aux)
     if a.lista:

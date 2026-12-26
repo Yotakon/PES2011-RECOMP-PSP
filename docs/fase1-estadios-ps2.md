@@ -83,3 +83,25 @@ python3 tools/p11m.py validate assets/stadiums_ps2/8914.p11m
 - Pendiente: luz/color VU1 (los renders salen más claros que PSP), flags crudos de
   material (`+0x40`), normales en `p11m`, texturas faltantes y los 8 bloques auxiliares
   de cada grupo.
+
+## Etapa 2: inspeccion VIF y hex dump (26/12/2026)
+
+`tools/estadio_ps2_a_p11m.py` añade el modo de inspeccion sin convertir:
+
+```sh
+python3 tools/estadio_ps2_a_p11m.py ~/ps2work/0_text.afs 8914 --vif
+python3 tools/estadio_ps2_a_p11m.py ~/ps2work/0_text.afs 8914 --vif --slot 0 --chunk 0 --vif-detalle
+python3 tools/estadio_ps2_a_p11m.py ~/ps2work/0_text.afs 8914 --vif --slot 0 --chunk 0 \
+  --vif-hex vif_8914_s0c0.hex.txt --hex-limit 128
+```
+
+- Lista bloques de la entrada, ranuras (slots) con sus IDs de textura, trozos, bytes
+  VIF y recuento de paquetes VIF (`grupo/pos/normal/uv/luz/indices/otro_TODO_VERIFICAR`).
+- `--vif-detalle` muestra los `UNPACK` VIF de cada trozo con direccion, `vn/bits/n/usn`
+  y bytes; `--vif-hex ARCHIVO` escribe el hex dump (offset, 16 bytes/fila y ASCII) de
+  todos los trozos o del filtrado por `--slot/--chunk`; `--hex-limit` limita bytes por
+  trozo.
+- `--vif`: 8914 -> 11 slots, 299 trozos, 517 648 B VIF, 17 021 pos/normal, 17 169 UV,
+  20 116 indices, 10 893 triangulos (17 degenerados), y paquetes `grupo=299 indices=746
+  luz=299 normal=447 pos=447 uv=894`. La conversion normal sigue saliendo valida y con
+  los mismos recuentos (17 004 vertices en `.p11m`, sin los 17 sin UV/triangulo).
