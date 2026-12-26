@@ -331,6 +331,34 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   `[highlod] activo` seguido de `[mando]` y llega al `SIGALRM` sin errores. Falta probarlo en
   partido/dispositivo.
 
+## Avance 2026-12-26: caché de pipelines, tirones y audio
+
+- **Caché de pipelines Vulkan** (`runtime/common/ge_vk.c`): un solo `G.pcache` por ejecución,
+  creado con `vkCreatePipelineCache` y usado por pipelines gráficos, overlay y compute (estos dos
+  conservan sus campos/tablas propios). Archivo en almacenamiento interno
+  `cache/pipeline_cache.bin.<hash>` con hash FNV de los seis shaders SPIR-V y la versión del
+  formato de `vk_key`; se lee en el hilo principal al arrancar (`pes11_vk_set_cache`, antes de
+  lanzar el hilo del juego) y nunca se llama a `vkGetPipelineCacheData` en el hilo GE. La lista
+  `.keys` se escribe en un hilo aparte (`vk_keys_thread`) y `vk_warm_thread` compila en segundo
+  plano los estados de sesiones anteriores para que no aparezcan en frío en mitad del partido.
+- **Telemetría de tirones** (`runtime/android/main.c` y `ge_vk.c`): cada 5 s `[fps]` con peor
+  cuadro, hitches >50 ms, % del hilo GE, espera por cuadro y RSS; `[slow]` por cuadro con fases
+  (juego, espera GE, GE) limitado a 12 líneas por ventana (`PES11_SLOW_MS`, 40 ms por defecto);
+  `[load]` con texturas/pipelines y ms; `[vb]` con vueltas/crecimientos del anillo de vértices;
+  `[audio] cortes` cada 5 s; `[audio] xruns` con `AAudioStream_getXRunCount`. La sonda de audio
+  imprime «sin mezcla» en vez del centinela `4294967295` cuando no hay canales activos.
+- **Audio**: `pes11_audio_boost` expuesto y aplicado al iniciar o recuperar un stream (también
+  tras un underrun, `need = cushion`), nunca corta una música activa; en PES 2011 la música de
+  selección de uniforme sigue sonando y es el propio juego el que la termina en la pantalla de
+  carga antes de entrar al partido. Se llama en cuadros lentos/hitches (>40 ms / >50 ms) y al
+  entrar a escena de partido. No se añadió ningún `cut` por cambio de escena.
+- **Prueba headless CI**: run `51893163484` (`d8efc32`, 3m31s) OK con `highlod` incluido en el
+  workflow (corrige el enlace de `pes11_highlod_enable` que faltaba en `headless.yml`):
+  `llvmpipe (LLVM 20.1.2, 256 bits), Vulkan 1.1`, `[highlod] activo`,
+  `ge_vk: pipeline cache on (0 bytes loaded)`, 86.594 primitivas en 3.800 draw calls, 3.000
+  vblancos en 1,646 s (`proc_cpu` 4,304 s, `ge_cpu` 0,108 s, `ge_wait` 0,026 s). Falta probar en
+  dispositivo el efecto de la caché/warm-up y los underruns.
+
 ## Tercer log del dispositivo (v0.41 Alfa, Adreno 610, 3x original)
 
 - **Entorno**: `Adreno (TM) 610`, Vulkan 1.1 (driver 1.1), resolución 3x (1440x816) en formato
