@@ -187,3 +187,59 @@ están en `0_text.afs` (1185-1335) y los kits en entradas K (6427+).
   referencias al slot de textura `0x5613F0` y a la estructura de huesos `0x5CCB74`.
 
 - **Siguiente capa EBOOT (local):** `0x1F9FA0` (1164 B) es la funcion de escena/partido: llama a camara `0x1A5400/0x1A56E0`, actualiza `0x1A1100/0x1ACE90/0x1F9E20/0x1F5990` y llama a `game.ovl` (`0xA09430`, `0xA1D990`, `0xBA82A0`, `0xBD5F40`, `0xBF2500`, etc.). `0x1F9850` (texturas/kit) lo usa `0x1F9C50`. Candidatos para el jugador en `game.ovl`: `0xA09430`, `0xA1D990`, `0xBA82A0`, `0xBD5F40`, `0xBF2500` (decompilar en el proyecto CI/local).
+
+
+## GS dumps de PES 2011 PS2 (26/12/2026)
+
+Dos volcados PCSX2 (`20261226130710` partido y `20261226130952` vista cercana/edicion)
+permiten fijar por primera vez la asignacion real textura/material/UV. Herramienta:
+`PES6-RECOMP-PSP/tools/ps2/gsdump_inspect.py` corregido en `0b7bacc`.
+
+- **Formato STQ en PCSX2 (corregido):** el bloque de 16 B es `S,T,Q,extra` float32;
+  la UV de GS es `S/Q,T/Q`. El parser anterior leia solo 8 B y dejaba una Q vieja,
+  dando ST falsos. Con `S,T,Q` las UV de los dibujos coinciden al 1/1000 con
+  `p11m` (`raw/4096`) en piel y kit: nodos `0x65` (piel) y `0x68/0x6b` (kit), y
+  confirman que los cuerpos 1185-1335 son los mallas usadas en el volcado.
+- **Kits K (6427+):** las 3 imagenes de una K son **mips con paleta compartida**,
+  no 3 partes: img0 512x256 con paleta RGBA en `0x80` y pixeles en `0x480`;
+  img1 256x128 e img2 64x32 solo indices (cabecera 0x80 + pixeles, sin paleta).
+  Comprobado con la K 6685 (=8473): indices 1.0 frente a las texturas GS
+  512x256 (2AA0), 256x128 (20E0) y 64x32 (30C0); el jugador lejano usa el mip
+  256x128. La K 1342 corresponde al kit blanco.
+- **Piel/cuerpo (global):** la entrada **6383** es el contenedor tipo `0TEXT` de
+  piel: img6 `id=0x3e8` 256x128 PSMT8 = textura GS 3980 **exacta** (indices 1.0);
+  img7-img18 son las **12 paletas** (1024 B, solo paleta) y se usan como CLUT de
+  la textura (cbp 3F7C/3F94/3F9C/3F9E...). img0 es 32x32 PSMT4 `id=0x41a`
+  (coincide con el nodo `0x41a` del cuerpo; pendiente de identificar su uso).
+  Los 57 materiales del cuerpo se reparten asi: nodo `0x65` -> piel 3980;
+  nodos `0x68/0x6b` -> atlas de kit; nodo `0x70` -> botin/calcetin.
+- **Botines (nodo 0x70):** los trozos `n0070_c00/c37` se dibujan con **U x2**
+  (V x1, offset 0) sobre una textura 256x256 (p. ej. TBP 20E0, cbp 3D8C/3D48).
+  Los dos jugadores cercanos comparten los **mismos indices** del botin y cambian
+  solo la paleta (cbp). Ojo: en el snapshot de VRAM el mip 256x128 del kit pisa
+  la mitad superior de 20E0; el volcado no sirve tal cual para el botin completo
+  y hay que localizar su plantilla/paleta en AFS o reproducir los IMAGE del GIF.
+  Las entradas 6255-6375 son 256x256+64x64 con pinta de botin pero sin match
+  exacto aun contra la mitad visible del volcado: pendiente.
+- **Overlays de numero/nombre/crest:** varios trozos del cuerpo tienen UV fuera de
+  0..1 y se dibujan aparte con texturas dinamicas pequenas (PSMT4 64x64/256x64,
+  PSMT8 32x32): `n006a_c06`, `n006d_c15`, `n006e_c13/c14`, `n0079_c17`,
+  `n0082_c03/c04`, etc. `n0082_c03` coincide con el draw g147 salvo traslacion
+  V=-2678/4096; falta cerrar las transformaciones UV por material. Las entradas
+  6410-6421 son 12 fuentes de numeros (256x128 PSMT4, paleta 16 colores en 0x40)
+  y 6422-6426 cinco fuentes de letras (256x64 PSMT4); 6390-6408/6384/6389 son
+  escudos/iconos 32x32. El juego compone numero/nombre en VRAM por jugador.
+- **Caras y pelo son entradas aparte:** el cuerpo 1185-1335 no trae cara/pelo.
+  Las caras 1501-3100 contienen modelo + segundo modelo de 4416 B + textura
+  128x128 PSMT8 con paleta (p. ej. entrada 1501: imagen en 0x6170, id 1); la
+  entrada 3568 tiene modelo + texturas 128x128 y 64x64 (misma paleta) y 5169
+  solo modelo. Por eso la previa actual del cuerpo no puede mostrar cara/pelo.
+- **Dibujos por jugador:** en el volcado de vista cercana hay 4 jugadores (2
+  cercanos con kit 512x256 y 2 lejanos con mip 256x128) + balon (2720). Cada
+  jugador se reparte en ~19-21 draws; un draw agrupa varios trozos/materiales
+  con el mismo estado, y algunos materiales quedan ocultos bajo ropa/overlays
+  (no aparecen en el volcado; p. ej. piel bajo manga larga).
+
+Pendiente inmediato: incorporar a `jugador_ps2_a_p11m.py` la asignacion
+material -> textura (kit K, piel 6383+paleta, botin) y las transformaciones UV
+(botin Ux2; overlays), y validar la previa contra la captura GS.
