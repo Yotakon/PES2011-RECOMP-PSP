@@ -889,6 +889,14 @@ static inline uint64_t gl_now(void);
 static uint64_t g_wait_frame_ns, g_wait_up_ns, g_wait_idle_ns;
 static uint64_t g_wait_frame_n, g_wait_up_n, g_wait_idle_n;
 static uint64_t g_frame_submits, g_frame_submits_up, g_up_standalone;
+/* Tiempos de las esperas de presentación en el hilo del GE (para diagnosticar bajones con CPU ociosa). */
+static uint64_t g_wait_acq_ns, g_wait_pres_ns, g_wait_submit_ns, g_wait_flush_ns, g_wait_pic_ns;
+static uint64_t g_wait_acq_n, g_wait_pres_n, g_wait_submit_n, g_wait_flush_n, g_wait_pic_n;
+void pes11_vk_wait_stats(uint64_t out[8]) {
+    out[0] = g_wait_frame_ns; out[1] = g_wait_up_ns; out[2] = g_wait_idle_ns;
+    out[3] = g_wait_acq_ns; out[4] = g_wait_pres_ns; out[5] = g_wait_submit_ns;
+    out[6] = g_wait_flush_ns; out[7] = g_wait_pic_ns;
+}
 
 static void vk_wait_fence(VkFence fence, int which) {
     const uint64_t t = gl_now();
@@ -2656,7 +2664,9 @@ static void gl_flush(void) {
         }
     }
     {
+        const uint64_t _ts = gl_now();
         const VkResult sr = vkQueueSubmit(G.queue, 1, &si, VK_NULL_HANDLE);
+        g_wait_submit_ns += gl_now() - _ts; g_wait_submit_n++;
         if (sr != VK_SUCCESS) fprintf(stderr, "ge_vk: vkQueueSubmit devolvio %d\n", (int)sr);
         g_frame_submits++;
         if (had_up) g_frame_submits_up++;
@@ -3217,7 +3227,9 @@ static void vk_present_picture(gl_target *t, const uint32_t *rgba, int w, int h,
     vk_frame_ready();
     vk_frame *f = &G.fr[G.fidx];
     uint32_t idx = 0;
+    const uint64_t _ta = gl_now();
     VkResult r = vkAcquireNextImageKHR(G.dev, G.sc, UINT64_MAX, G.acquire, VK_NULL_HANDLE, &idx);
+    g_wait_acq_ns += gl_now() - _ta; g_wait_acq_n++;
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { vk_make_swapchain(); return; }
     if (r == VK_ERROR_SURFACE_LOST_KHR) { pes11_vk_set_window(pes11_vk_window); return; }       /* the surface died: a new one */
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return;
@@ -3341,14 +3353,18 @@ void pes11_vk_swap(void) {
     si.signalSemaphoreCount = 1; si.pSignalSemaphores = &G.sc_done[idx];
     vkResetFences(G.dev, 1, &f->fence);
     {
+        const uint64_t _ts = gl_now();
         const VkResult sr = vkQueueSubmit(G.queue, 1, &si, f->fence);
+        g_wait_submit_ns += gl_now() - _ts; g_wait_submit_n++;
         if (sr != VK_SUCCESS) fprintf(stderr, "ge_vk: vkQueueSubmit (fin de cuadro) devolvio %d\n", (int)sr);
     }
     f->ready = 0;
     G.fidx = (G.fidx + 1) % VK_NFRAMES;
     VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
     pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &G.sc_done[idx]; pi.swapchainCount = 1; pi.pSwapchains = &G.sc; pi.pImageIndices = &idx;
+    const uint64_t _tp = gl_now();
     VkResult r = vkQueuePresentKHR(G.queue, &pi);
+    g_wait_pres_ns += gl_now() - _tp; g_wait_pres_n++;
     if (r < 0 && r != VK_ERROR_OUT_OF_DATE_KHR) fprintf(stderr, "ge_vk: vkQueuePresentKHR devolvio %d\n", (int)r);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) vk_make_swapchain();      /* SUBOPTIMAL stays: with the surface rotated (transform 0x2) it is returned by every present, and remaking the swapchain each frame cost ~half the speed */
 }
@@ -3463,7 +3479,9 @@ int pes11_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
     const int new_frame = g_ncmds != 0;
     const uint64_t t0 = finish ? gl_now() : 0;
     g_end_frame = 1;
+    const uint64_t _tfl = gl_now();
     gl_flush();
+    g_wait_flush_ns += gl_now() - _tfl; g_wait_flush_n++;
     g_end_frame = 0;
     if (finish) vkQueueWaitIdle(G.queue);
     const uint64_t t1 = finish ? gl_now() : 0;
@@ -3504,7 +3522,9 @@ int pes11_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
     }
     gl_target *t = gl_find_target(display_addr, 0);
     if (!t || t->drawn_at + 30 < G.tick) return 0;
+    const uint64_t _tpic = gl_now();
     vk_present_picture(t, NULL, 0, 0, G.wide * G.scale, 272 * G.scale);
+    g_wait_pic_ns += gl_now() - _tpic; g_wait_pic_n++;
     if (finish && new_frame) {
         vkQueueWaitIdle(G.queue);
         gl_finish_report((t1 - t0) / 1e6, (gl_now() - t1) / 1e6);
@@ -3595,11 +3615,17 @@ static void gl_report(FILE *f) {
             fprintf(f, "ge gpu tex: %llu uploads decoded on GPU\n", (unsigned long long)G.tex_gpu_uploads);
         if (g_frame_submits || g_up_standalone)
             fprintf(f, "ge gpu waits: fence_frame %.1f ms (%llu), fence_up %.1f ms (%llu), idle %.1f ms (%llu), "
-                    "submits %llu (%llu con subidas, %llu de subida solas)\n",
+                    "submits %llu (%llu con subidas, %llu de subida solas); acquire %.1f ms (%llu), present %.1f ms (%llu), "
+                    "submit %.1f ms (%llu), flush %.1f ms (%llu), pic %.1f ms (%llu)\n",
                     (double)g_wait_frame_ns / 1e6, (unsigned long long)g_wait_frame_n,
                     (double)g_wait_up_ns / 1e6, (unsigned long long)g_wait_up_n,
                     (double)g_wait_idle_ns / 1e6, (unsigned long long)g_wait_idle_n,
                     (unsigned long long)g_frame_submits, (unsigned long long)g_frame_submits_up,
-                    (unsigned long long)g_up_standalone);
+                    (unsigned long long)g_up_standalone,
+                    (double)g_wait_acq_ns / 1e6, (unsigned long long)g_wait_acq_n,
+                    (double)g_wait_pres_ns / 1e6, (unsigned long long)g_wait_pres_n,
+                    (double)g_wait_submit_ns / 1e6, (unsigned long long)g_wait_submit_n,
+                    (double)g_wait_flush_ns / 1e6, (unsigned long long)g_wait_flush_n,
+                    (double)g_wait_pic_ns / 1e6, (unsigned long long)g_wait_pic_n);
     }
 }

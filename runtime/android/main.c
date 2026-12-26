@@ -533,6 +533,7 @@ static int g_have_game_clock;
 static int g_worst_ms, g_hitches, g_slow_ms = 40;
 static int g_have_flip;
 static uint64_t g_last_flip_ns, g_prev_game_ns, g_prev_ge_cpu, g_prev_ge_wait;
+static uint64_t g_prev_vk_wait[8];
 static unsigned g_slow_shown, g_slow_dropped;
 static uint64_t g_pace_win_ns, g_pace_flips0, g_pace_ge_cpu0, g_pace_ge_wait0, g_pace_load0[4];
 static unsigned g_pace_wrap0, g_pace_grow0, g_pace_cuts0;
@@ -580,6 +581,10 @@ static void frame_pacing(void) {
         game_ns = (uint64_t)gc.tv_sec * 1000000000ull + (uint64_t)gc.tv_nsec;
     uint64_t ge_cpu = 0, ge_wait = 0;
     pes11_ge_thread_stats(&ge_cpu, &ge_wait);
+    uint64_t vkw[8] = { 0 };
+#ifdef PES11_USE_VK
+    pes11_vk_wait_stats(vkw);
+#endif
     if (g_have_flip) {
         const uint64_t wall = now - g_last_flip_ns;
         const int ms = (int)(wall / 1000000ull);
@@ -589,16 +594,24 @@ static void frame_pacing(void) {
             pes11_audio_boost(ms > 50 ? 3 : 2);
             if (g_slow_shown < 12) {
                 g_slow_shown++;
-                fprintf(stderr, "[slow] %.1f ms: juego %.1f, espera GE %.1f, GE %.1f (escena %u)\n",
+                fprintf(stderr, "[slow] %.1f ms: juego %.1f, espera GE %.1f, GE %.1f (escena %u); "
+                        "vk flush %.1f pic %.1f fence %.1f acq %.1f pres %.1f submit %.1f\n",
                         (double)wall / 1e6,
                         (double)(game_ns - g_prev_game_ns) / 1e6,
                         (double)(ge_wait - g_prev_ge_wait) / 1e6,
                         (double)(ge_cpu - g_prev_ge_cpu) / 1e6,
-                        psp_read32(0x08B0A9FCu));
+                        psp_read32(0x08B0A9FCu),
+                        (double)(vkw[6] - g_prev_vk_wait[6]) / 1e6,
+                        (double)(vkw[7] - g_prev_vk_wait[7]) / 1e6,
+                        (double)(vkw[0] - g_prev_vk_wait[0]) / 1e6,
+                        (double)(vkw[3] - g_prev_vk_wait[3]) / 1e6,
+                        (double)(vkw[4] - g_prev_vk_wait[4]) / 1e6,
+                        (double)(vkw[5] - g_prev_vk_wait[5]) / 1e6);
             } else g_slow_dropped++;
         }
     }
     g_last_flip_ns = now; g_prev_game_ns = game_ns; g_prev_ge_cpu = ge_cpu; g_prev_ge_wait = ge_wait;
+    memcpy(g_prev_vk_wait, vkw, sizeof vkw);
     g_have_flip = 1;
     if (!g_pace_win_ns) {
         g_pace_win_ns = now;

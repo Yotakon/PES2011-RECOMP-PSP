@@ -54,6 +54,7 @@ const char *pes11_ge_gpu_name(void);
 void pes11_vk_set_cache(const char *path);
 void pes11_vk_load_stats(uint64_t out[4]);   /* texturas subidas/ms, pipelines creados/ms */
 void pes11_vk_vb_stats(unsigned *wraps, unsigned *grows);
+void pes11_vk_wait_stats(uint64_t out[8]);   /* ns: frame, up, idle, acquire, present, submit, flush, pic */
 void pes11_ge_gl_configure(int scale, int smooth_textures, int smooth_present);
 void pes11_ge_gl_set_wide_max(int max);
 void pes11_ge_gl_set_wide(int w);
