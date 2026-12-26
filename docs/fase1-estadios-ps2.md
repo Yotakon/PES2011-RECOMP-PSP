@@ -143,3 +143,19 @@ python3 tools/estadio_ps2_a_p11m.py ~/ps2work/0_text.afs 8914 --obj 8914.obj
   (solo cambia el texto de META); `p11m validate` -> VALIDO. 8923 (12 115 v, 7 297 t,
   35 mats, 35 tex) y 9814 (15 371 v, 8 212 t, 43 mats, 36 tex) tambien con
   `verificado=True` y VALIDO.
+
+## Etapa 5: normales VIF en P11M vfmt 2 (26/12/2026)
+
+- `tools/p11m.py` añade `vertex_format=2` (`<3f4h2f4B`, 32 B: pos, normal i16x4 /32767,
+  uv, rgba; prefijo de vfmt 1 sin skin), con construcción, parseo y validación (normal
+  no nula); vfmt 0 (24 B) y vfmt 1 (44 B) siguen soportados.
+- `tools/estadio_ps2_a_p11m.py` escribe los estadios PS2 en vfmt 2 con las normales
+  `V3-16` del VIF y las verifica en `verificar_p11m()` junto a posiciones/UV/índices.
+  Barrido de los 101 estadios: `sin_normal=0` y `sin_uv=0` en todos; 8914 convertido a
+  vfmt 2 = 4 118 564 B, `verificado=True`, `p11m validate` -> VALIDO.
+- Comprobación de orientación con el winding de los triángulos reconstruidos (ejes de
+  motor): en 8914 el 99,7 % de los vértices referenciados tienen `dot(normal VIF, normal
+  geometrica)>0` (32 584 positivos, 42 negativos, 53 casi nulos de 32 679); en 8923:
+  19 752/21 885 positivos; en 9814: 20 284/24 564 positivos. Se conserva el signo del
+  VIF con ejes `(x,-y,z)`. La luz/color VU1 del juego sigue pendiente; el flag `--light`
+  del motor es una luz direccional de prueba.

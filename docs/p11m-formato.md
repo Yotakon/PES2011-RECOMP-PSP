@@ -89,9 +89,10 @@ genera la variante correspondiente.
 Cabecera y bloques como arriba (`<4s3I` y `<3I`, relleno a 4 B). Los datos de cada
 bloque van en little-endian:
 
-- **GEOM (1, v1):** cabecera `6I`: `vertex_format` (0 = `<3f2f4B`, 24 B; 1 = `<3f4h2f4B4B4H`, 44 B), `stride` (24/44),
+- **GEOM (1, v1):** cabecera `6I`: `vertex_format` (0 = `<3f2f4B`, 24 B; 1 = `<3f4h2f4B4B4H`, 44 B; 2 = `<3f4h2f4B`, 32 B),
+  `stride` (24/44/32),
   `nverts`, `nindices`, `index_type` (0 = u16, 1 = u32), `nsections`; después
-  `nverts*24` B de vértices (posición f32x3, UV f32x2, color RGBA8), índices
+  `nverts*stride` B de vértices (vfmt 0: posición f32x3, UV f32x2, color RGBA8; vfmt 1/2: posición f32x3, normal i16x4 /32767, UV f32x2, color RGBA8 y, solo en vfmt 1, joints u8x4 + pesos u16x4), índices
   (relleno a 4 B) y secciones de `8I`: `mat_index`, `first_index`, `index_count`,
   `first_vertex`, `vertex_count`, `topology` (3 = triángulos), `source_slot`,
   `source_chunk`.
@@ -104,7 +105,9 @@ bloque van en little-endian:
   (0 = RGBA8), `nmips`, `variant`; seguido de cada mip como `w*h*4` B RGBA8 desde
   `w×h` hasta `1×1`. Los mips se generan en el conversor (promedio 2×2 ponderado por
   alfa, premultiplicado). Varias entradas pueden compartir `tex_id` con distinto
-  `variant` (bloques de variantes o entradas auxiliares).
+  `variant` (bloques de variantes o entradas auxiliares). El runtime sube la cadena
+  completa y muestrea con filtrado trilineal (`min/mag linear`, `mipmapMode linear`,
+  `maxLod=16`).
 - **BOUNDS (8, v1):** `6f`: mínimo xyz, máximo xyz (coordenadas de motor: `(x, -y, z)`
   con escala `/256` respecto a las posiciones PSP; UV conserva el valor normalizado
   de PSP `(raw-0x8000)/4096`).
@@ -131,6 +134,14 @@ Layout `<3f4h2f4B4B4H` (44 B): `pos` f32x3 en pose de bind (mundo), `normal` i16
 `SKEL`), `weights` u16x4 (relativos, se normalizan al usar; sin usar = 0). Requiere
 bloque `SKEL`. `TEX` puede ir vacío si ningún material referencia textura.
 Modelos `tipo=animacion` en `META`: solo `SKEL`+`ANIM`+`META` (sin `GEOM/MATL/TEX`).
+
+### `vertex_format=2` (estático con normales, 2026-12-26)
+
+Layout `<3f4h2f4B` (32 B): mismo prefijo que vfmt 1 sin skin (`pos` f32x3, `normal`
+i16x4 con xyz /32767 y w=0, `uv` f32x2, `rgba` u8x4). No requiere `SKEL`. El validador
+exige normal no nula. Usado por los estadios PS2 (VIF `V3-16` con ejes `(x,-y,z)`);
+vfmt 0 (24 B) se conserva para los estadios PSP y assets ya convertidos, y vfmt 1
+(44 B) para cuerpos PS2 con skin.
 
 ## Bloques universales añadidos (v1, 2026-12-26)
 

@@ -242,12 +242,13 @@ static void free_buffer(render_engine *e, VkBuffer *buf, VkDeviceMemory *mem) {
     if (*mem) { p_vkFreeMemory(e->dev, *mem, NULL); *mem = VK_NULL_HANDLE; }
 }
 
-static int make_image(render_engine *e, int w, int h, VkFormat fmt, VkImageUsageFlags usage,
-                      VkImageAspectFlags aspect, VkImage *img, VkDeviceMemory *mem, VkImageView *view,
-                      char *err, size_t errlen) {
+static int make_image(render_engine *e, int w, int h, uint32_t mips, VkFormat fmt,
+                      VkImageUsageFlags usage, VkImageAspectFlags aspect, VkImage *img,
+                      VkDeviceMemory *mem, VkImageView *view, char *err, size_t errlen) {
+    if (mips < 1u || mips > 16u) return fail(err, errlen, "render: mips invalidos (%u)", mips);
     VkImageCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                              .imageType = VK_IMAGE_TYPE_2D, .format = fmt,
-                             .extent = { (uint32_t)w, (uint32_t)h, 1 }, .mipLevels = 1,
+                             .extent = { (uint32_t)w, (uint32_t)h, 1 }, .mipLevels = mips,
                              .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
                              .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage,
                              .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
@@ -269,7 +270,7 @@ static int make_image(render_engine *e, int w, int h, VkFormat fmt, VkImageUsage
         VkImageViewCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                                      .image = *img, .viewType = VK_IMAGE_VIEW_TYPE_2D,
                                      .format = fmt,
-                                     .subresourceRange = { aspect, 0, 1, 0, 1 } };
+                                     .subresourceRange = { aspect, 0, mips, 0, 1 } };
         r = p_vkCreateImageView(e->dev, &vi, NULL, view);
         if (r != VK_SUCCESS) return fail(err, errlen, "vkCreateImageView (%d)", (int)r);
     }
@@ -283,7 +284,7 @@ static void free_image(render_engine *e, VkImage *img, VkDeviceMemory *mem, VkIm
 }
 
 static void img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect,
-                        VkImageLayout oldl, VkImageLayout newl,
+                        uint32_t levels, VkImageLayout oldl, VkImageLayout newl,
                         VkAccessFlags src, VkAccessFlags dst,
                         VkPipelineStageFlags src_stage, VkPipelineStageFlags dst_stage) {
     VkImageMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -292,7 +293,7 @@ static void img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspe
                                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                                .image = img,
-                               .subresourceRange = { aspect, 0, 1, 0, 1 } };
+                               .subresourceRange = { aspect, 0, levels ? levels : 1u, 0, 1 } };
     p_vkCmdPipelineBarrier(cb, src_stage, dst_stage, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
@@ -318,40 +319,65 @@ static int submit_wait(render_engine *e, char *err, size_t errlen) {
     return 0;
 }
 
-static int upload_tex(render_engine *e, const uint8_t *rgba, int w, int h, int force_linear,
-                      render_texture *t, char *err, size_t errlen) {
+static int upload_tex_mips(render_engine *e, const p11m_mip *mips_in, uint32_t nmips,
+                           int force_linear, render_texture *t, char *err, size_t errlen) {
     memset(t, 0, sizeof *t);
-    if (!rgba || w <= 0 || h <= 0) return fail(err, errlen, "render: textura invalida");
-    const VkDeviceSize bytes = (VkDeviceSize)w * (VkDeviceSize)h * 4u;
+    if (!mips_in || nmips < 1u || nmips > 16u || mips_in[0].w <= 0 || mips_in[0].h <= 0) {
+        return fail(err, errlen, "render: textura invalida");
+    }
+    const int w = mips_in[0].w, h = mips_in[0].h;
+    VkDeviceSize total = 0;
+    for (uint32_t lv = 0; lv < nmips; lv++) {
+        if (mips_in[lv].w <= 0 || mips_in[lv].h <= 0 || !mips_in[lv].data ||
+            mips_in[lv].len != (size_t)mips_in[lv].w * (size_t)mips_in[lv].h * 4u) {
+            return fail(err, errlen, "render: mip %u invalido", lv);
+        }
+        total += (VkDeviceSize)mips_in[lv].len;
+    }
     (void)force_linear;
-    if (make_image(e, w, h, VK_FORMAT_R8G8B8A8_UNORM,
+    if (make_image(e, w, h, nmips, VK_FORMAT_R8G8B8A8_UNORM,
                    VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                    VK_IMAGE_ASPECT_COLOR_BIT, &t->img, &t->mem, &t->view, err, errlen) != 0) return -1;
     VkBuffer stage = VK_NULL_HANDLE;
     VkDeviceMemory smem = VK_NULL_HANDLE;
     void *map = NULL;
-    if (make_buffer(e, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+    if (make_buffer(e, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                     &stage, &smem, &map, err, errlen) != 0) return -1;
-    memcpy(map, rgba, (size_t)bytes);
+    VkBufferImageCopy bcs[16];
+    VkDeviceSize off = 0;
+    for (uint32_t lv = 0; lv < nmips; lv++) {
+        memcpy((uint8_t *)map + off, mips_in[lv].data, mips_in[lv].len);
+        bcs[lv] = (VkBufferImageCopy){ .bufferOffset = off, .bufferRowLength = 0,
+                                       .bufferImageHeight = 0,
+                                       .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, lv, 0, 1 },
+                                       .imageOffset = { 0, 0, 0 },
+                                       .imageExtent = { (uint32_t)mips_in[lv].w,
+                                                        (uint32_t)mips_in[lv].h, 1 } };
+        off += (VkDeviceSize)mips_in[lv].len;
+    }
     p_vkUnmapMemory(e->dev, smem);
     if (begin_once(e, err, errlen) != 0) { free_buffer(e, &stage, &smem); return -1; }
-    img_barrier(e->cmd, t->img, VK_IMAGE_ASPECT_COLOR_BIT,
+    img_barrier(e->cmd, t->img, VK_IMAGE_ASPECT_COLOR_BIT, nmips,
                 VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 0, VK_ACCESS_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-    VkBufferImageCopy bc = { .bufferOffset = 0, .bufferRowLength = 0, .bufferImageHeight = 0,
-                             .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-                             .imageOffset = { 0, 0, 0 },
-                             .imageExtent = { (uint32_t)w, (uint32_t)h, 1 } };
-    p_vkCmdCopyBufferToImage(e->cmd, stage, t->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
-    img_barrier(e->cmd, t->img, VK_IMAGE_ASPECT_COLOR_BIT,
+    p_vkCmdCopyBufferToImage(e->cmd, stage, t->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, nmips, bcs);
+    img_barrier(e->cmd, t->img, VK_IMAGE_ASPECT_COLOR_BIT, nmips,
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
     if (submit_wait(e, err, errlen) != 0) { free_buffer(e, &stage, &smem); return -1; }
     free_buffer(e, &stage, &smem);
     return 0;
+}
+
+static int upload_tex(render_engine *e, const uint8_t *rgba, int w, int h, int force_linear,
+                      render_texture *t, char *err, size_t errlen) {
+    if (!rgba || w <= 0 || h <= 0) return fail(err, errlen, "render: textura invalida");
+    const p11m_mip mip = { .w = w, .h = h, .data = (uint8_t *)rgba,
+                           .len = (size_t)w * (size_t)h * 4u };
+    return upload_tex_mips(e, &mip, 1u, force_linear, t, err, errlen);
 }
 
 static int bind_tex2d(render_engine *e, render_texture *t, char *err, size_t errlen) {
@@ -765,10 +791,10 @@ static render_engine *engine_create(int width, int height, void *window, char *e
     r = p_vkAllocateCommandBuffers(e->dev, &cai, &e->cmd);
     if (r != VK_SUCCESS) { render_engine_destroy(e); fail(err, errlen, "vkAllocateCommandBuffers (%d)", (int)r); return NULL; }
 
-    if (make_image(e, width, height, VK_FORMAT_R8G8B8A8_UNORM,
+    if (make_image(e, width, height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                    VK_IMAGE_ASPECT_COLOR_BIT, &e->color_img, &e->color_mem, &e->color_view, err, errlen) != 0 ||
-        make_image(e, width, height, VK_FORMAT_D24_UNORM_S8_UINT,
+        make_image(e, width, height, 1u, VK_FORMAT_D24_UNORM_S8_UINT,
                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT,
                    &e->depth_img, &e->depth_mem, &e->depth_view, err, errlen) != 0) {
@@ -844,11 +870,11 @@ static render_engine *engine_create(int width, int height, void *window, char *e
 
     VkSamplerCreateInfo sci = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
                                 .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR,
-                                .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+                                .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
                                 .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
                                 .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
                                 .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                                .maxLod = 0.0f };
+                                .minLod = 0.0f, .maxLod = 16.0f };
     r = p_vkCreateSampler(e->dev, &sci, NULL, &e->sampler);
     if (r != VK_SUCCESS) { render_engine_destroy(e); fail(err, errlen, "vkCreateSampler (%d)", (int)r); return NULL; }
 
@@ -1030,7 +1056,7 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
     m->tex = M.ntex ? (render_texture *)calloc(M.ntex, sizeof *m->tex) : NULL;
     if (M.ntex && !m->tex) { render_mesh_destroy(e, m); p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
     for (uint32_t i = 0; i < M.ntex; i++) {
-        if (upload_tex(e, M.tex[i].data, M.tex[i].w, M.tex[i].h, 0, &m->tex[i], err, errlen) != 0) {
+        if (upload_tex_mips(e, M.tex[i].mips, M.tex[i].nmips, 0, &m->tex[i], err, errlen) != 0) {
             m->ntex = i;
             render_mesh_destroy(e, m); p11m_model_free(&M); return NULL;
         }
@@ -1390,7 +1416,7 @@ int render_engine_present(render_engine *e, char *err, size_t errlen) {
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return fail(err, errlen, "vkAcquireNextImageKHR (%d)", (int)r);
     if (idx >= e->sc_n) return fail(err, errlen, "render: imagen de swapchain fuera de rango");
     if (begin_once(e, err, errlen) != 0) return -1;
-    img_barrier(e->cmd, e->sc_img[idx], VK_IMAGE_ASPECT_COLOR_BIT,
+    img_barrier(e->cmd, e->sc_img[idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
                 VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 0, VK_ACCESS_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
@@ -1401,7 +1427,7 @@ int render_engine_present(render_engine *e, char *err, size_t errlen) {
     blit.dstOffsets[1] = (VkOffset3D){ (int32_t)e->sc_ext.width, (int32_t)e->sc_ext.height, 1 };
     p_vkCmdBlitImage(e->cmd, e->color_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                      e->sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
-    img_barrier(e->cmd, e->sc_img[idx], VK_IMAGE_ASPECT_COLOR_BIT,
+    img_barrier(e->cmd, e->sc_img[idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                 VK_ACCESS_TRANSFER_WRITE_BIT, 0,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);

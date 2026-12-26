@@ -7,7 +7,8 @@ Formato (ver docs/p11m-formato.md), little-endian:
 
 Bloques implementados:
   1 GEOM   vértices (vfmt 0, 24 B: pos f32x3, uv f32x2, color RGBA8; vfmt 1, 44 B:
-           pos f32x3, normal i16x4, uv f32x2, color RGBA8, joints u8x4, weights u16x4),
+           pos f32x3, normal i16x4, uv f32x2, color RGBA8, joints u8x4, weights u16x4;
+           vfmt 2, 32 B: estático con normal i16x4, pos f32x3, uv f32x2, color RGBA8),
            índices u16/u32, secciones (material, rango de índices, rango de vértices,
            topología, origen)
   2 MATL   materiales (shader, mezcla, alpha test, cull, textura, flags crudos, origen)
@@ -54,6 +55,9 @@ VERTEX_SIZE = struct.calcsize(VERTEX_FMT)
 # joints u8x4 (índices a SKEL), weights u16x4 (relativos; se normalizan al usar).
 VERTEX_FMT1 = "<3f4h2f4B4B4H"
 VERTEX_SIZE1 = struct.calcsize(VERTEX_FMT1)
+# Vértice GEOM vfmt 2 (estático con normales): mismo prefijo que vfmt 1 sin skin.
+VERTEX_FMT2 = "<3f4h2f4B"
+VERTEX_SIZE2 = struct.calcsize(VERTEX_FMT2)
 SEC_FMT = "<8I"
 SEC_SIZE = struct.calcsize(SEC_FMT)
 MAT_FMT = "<32s9I4f"
@@ -125,21 +129,25 @@ def block_of(model, typ, version=1):
 def build_geom(verts, indices, sections, vertex_format=0, index_type=None):
     """verts vfmt 0: [(x,y,z,u,v,r,g,b,a)] (9);
     verts vfmt 1: [(x,y,z,nx,ny,nz,nw,u,v,r,g,b,a,j0,j1,j2,j3,w0,w1,w2,w3)] (21);
+    verts vfmt 2: [(x,y,z,nx,ny,nz,nw,u,v,r,g,b,a)] (13);
     indices: [int]; sections: [(mat, first_index, index_count, first_vertex,
     vertex_count, topo, slot, chunk)]."""
     if vertex_format == 0:
         vfmt, vsize = VERTEX_FMT, VERTEX_SIZE
     elif vertex_format == 1:
         vfmt, vsize = VERTEX_FMT1, VERTEX_SIZE1
+    elif vertex_format == 2:
+        vfmt, vsize = VERTEX_FMT2, VERTEX_SIZE2
     else:
         raise ValueError("vertex_format no soportado")
     if index_type is None:
         index_type = 1 if (max(indices) if indices else 0) > 65535 else 0
     if index_type not in (0, 1):
         raise ValueError("index_type inválido")
+    nfields = 9 if vertex_format == 0 else (21 if vertex_format == 1 else 13)
     vbuf = bytearray()
     for v in verts:
-        if len(v) != (9 if vertex_format == 0 else 21):
+        if len(v) != nfields:
             raise ValueError("vertice vfmt %d con %d campos" % (vertex_format, len(v)))
         vbuf += struct.pack(vfmt, *v)
     ifmt = "<H" if index_type == 0 else "<I"
@@ -158,6 +166,8 @@ def parse_geom(data):
         fmt, vsize = VERTEX_FMT, VERTEX_SIZE
     elif vfmt == 1:
         fmt, vsize = VERTEX_FMT1, VERTEX_SIZE1
+    elif vfmt == 2:
+        fmt, vsize = VERTEX_FMT2, VERTEX_SIZE2
     else:
         raise ValueError("GEOM: vertex_format %d no soportado" % vfmt)
     if stride != vsize:
@@ -541,6 +551,12 @@ def validate(model):
             if vfmt == 0:
                 floats = v[:5]
                 cols = v[5:9]
+            elif vfmt == 2:
+                floats = (v[0], v[1], v[2], v[7], v[8])
+                cols = v[9:13]
+                if v[3] == 0 and v[4] == 0 and v[5] == 0:
+                    errs.append("GEOM: vertice %d con normal nula" % i)
+                    break
             else:
                 floats = (v[0], v[1], v[2], v[7], v[8])
                 cols = v[9:13]

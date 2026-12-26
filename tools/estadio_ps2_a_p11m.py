@@ -35,8 +35,9 @@ PES-PSP/estadios/README.md):
     auxiliares de PSP (8837/8838/9038/9039).
   - Color de vertice: el VIF de PS2 no guarda color por vertice (la luz la calcula la
     VU1 y la tabla V4-8 no es un color por vertice); se emite blanco opaco y la deuda
-    queda anotada en META. Normales: presentes en VIF (V3-16) pero `p11m` vfmt 0 aun no
-    las guarda.
+    queda anotada en META. Normales: V3-16 del VIF (ejes (x,-y,z), /32767) guardadas en
+    GEOM vfmt 2 (`<3f4h2f4B`, 32 B: pos, normal i16x4, uv, rgba), igual que el prefijo
+    de vfmt 1 sin skin.
   - Las 8 entradas auxiliares de cada grupo (cesped y gradas) no se incluyen en este
     hito: referencian texturas ausentes en `0_text.afs` (p. ej. 0x2774..0x2778,
     0x27d8..0x27da, 0x283c..0x2869) y quedan pendientes de resolver.
@@ -608,11 +609,15 @@ def convertir(fuente, rid, strict=False):
     submeshes, stats, metas = _reconstruir_geom(geom)
     if not submeshes:
         raise ValueError("sin geometria dibujable")
+    if stats["sin_normal"]:
+        raise ValueError("%d vertices sin normal V3-16: no se puede escribir vfmt 2" %
+                         stats["sin_normal"])
     for sm in submeshes:
         bv, bi = len(all_verts), len(all_indices)
-        for pos, uv, _n in sm["verts"]:
-            all_verts.append((pos[0], pos[1], pos[2], uv[0], uv[1],
-                              255, 255, 255, 255))
+        for pos, uv, nrm in sm["verts"]:
+            ni = _normal_i16(nrm)
+            all_verts.append((pos[0], pos[1], pos[2], ni[0], ni[1], ni[2], ni[3],
+                              uv[0], uv[1], 255, 255, 255, 255))
         for a, b, c in sm["tris"]:
             all_indices.extend((bv + a, bv + b, bv + c))
         sections.append(dict(tex_id=sm["tid"], flags=sm["flags"],
@@ -678,7 +683,8 @@ def convertir(fuente, rid, strict=False):
         ("flags_crudos_trozo", "pendiente de descifrar (+0x40 de PS2; se conserva en MATL.flags)"),
         ("variante_usada", "primera aparicion del ID (bloques de la entrada, luego auxiliar)"),
         ("color_vertice", "blanco opaco: el VIF de PS2 no trae color por vertice; luz VU1 pendiente"),
-        ("normales", "V3-16 presentes y verificadas en OBJ; p11m vfmt 0 no las guarda"),
+        ("normales", "V3-16 del VIF en GEOM vfmt 2 (i16 /32767, ejes (x,-y,z)); "
+                     "verificadas contra OBJ"),
         ("geometria_reconstruida", "sin_uv=%d sin_normal=%d degenerados=%d omitidos=%d" % (
             stats["sin_uv"], stats["sin_normal"], stats["deg"], stats["omitidos"])),
         ("auxiliares", ",".join(str(x) for x in fuente.aux_ids)),
@@ -690,7 +696,8 @@ def convertir(fuente, rid, strict=False):
         kv.append(("omisiones_resto", len(metas) - 32))
 
     blocks = [
-        (P.T_GEOM, 1, P.build_geom(all_verts, all_indices, p11m_secs)),
+        (P.T_GEOM, 1, P.build_geom(all_verts, all_indices, p11m_secs,
+                                   vertex_format=2)),
         (P.T_MATL, 1, P.build_matl(mats)),
         (P.T_TEX, 1, P.build_tex(texs)),
         (P.T_BOUNDS, 1, P.build_bounds(mn, mx)),
@@ -717,8 +724,8 @@ def verificar_p11m(raw, submeshes, stats, nmats, ntexs):
     if errs:
         raise AssertionError("P11M invalido: " + "; ".join(errs))
     geom = P.parse_geom(P.block_of(model, P.T_GEOM, 1))
-    if geom["vertex_format"] != 0:
-        raise AssertionError("P11M: se esperaba vfmt 0")
+    if geom["vertex_format"] != 2:
+        raise AssertionError("P11M: se esperaba vfmt 2 (estatico con normales)")
     if geom["nverts"] != stats["verts"] or geom["nindices"] != stats["tris"] * 3:
         raise AssertionError("P11M: recuento verts/indices no coincide con la reconstruccion")
     if len(geom["sections"]) != len(submeshes):
@@ -739,9 +746,11 @@ def verificar_p11m(raw, submeshes, stats, nmats, ntexs):
             exp_idx.extend((fv + a, fv + b, fv + c))
         if geom["indices"][fi:fi + ic] != exp_idx:
             raise AssertionError("P11M: indices distintos en seccion %d" % si)
-        for vi, (pos, uv, _n) in enumerate(sm["verts"]):
+        for vi, (pos, uv, nrm) in enumerate(sm["verts"]):
             v = geom["verts"][fv + vi]
-            exp_v = (pos[0], pos[1], pos[2], uv[0], uv[1], 255, 255, 255, 255)
+            ni = _normal_i16(nrm)
+            exp_v = (pos[0], pos[1], pos[2], ni[0], ni[1], ni[2], ni[3],
+                     uv[0], uv[1], 255, 255, 255, 255)
             if v != exp_v:
                 raise AssertionError("P11M: vertice %d distinto en seccion %d" % (vi, si))
         ci += ic
@@ -767,12 +776,25 @@ def escribir_p11m(path, raw):
 
 # ------------------------------------------------------------------ reconstruccion / OBJ (Etapa 3)
 
+def _normal_i16(n):
+    """Normal float (ejes de motor) -> i16x4 del layout vfmt 2/1 (w=0)."""
+    out = []
+    for c in n:
+        q = int(round(c * 32767.0))
+        if q < -32768 or q > 32767:
+            raise ValueError("componente de normal fuera de i16: %r" % (c,))
+        out.append(q)
+    out.append(0)
+    return tuple(out)
+
+
 def reconstruir_geometria(afs, rid, fuente=None):
     """Reconstruye submeshes PS2: pos/normal/UV, triangulos, escala/ejes.
 
     Ejes (x, -y, z), posicion /4096, normal V3-16 /32767 con los mismos ejes,
-    UV V2-16 /4096 (raw; puede salir de 0..1). Normales: TODO VERIFICAR signo/orden
-    frente a PSP (p11m vfmt 0 aun no las guarda).
+    UV V2-16 /4096 (raw; puede salir de 0..1). Normales: signo/orden verificados
+    contra el winding (mayoria dot(normal, cara)>0 en 8914/8923/9814); se guardan en
+    P11M vfmt 2.
     """
     if fuente is None:
         fuente = Fuente(afs, [])

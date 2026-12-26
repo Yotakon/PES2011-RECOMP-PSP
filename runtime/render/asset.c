@@ -30,7 +30,10 @@ void p11m_model_free(p11m_model *m) {
     free(m->pos); free(m->nrm); free(m->uv); free(m->rgba);
     free(m->joints); free(m->weights); free(m->idx); free(m->sec);
     free(m->mats);
-    for (uint32_t i = 0; i < m->ntex; i++) free(m->tex[i].data);
+    for (uint32_t i = 0; i < m->ntex; i++) {
+        for (uint32_t j = 0; j < m->tex[i].nmips; j++) free(m->tex[i].mips[j].data);
+        free(m->tex[i].mips);
+    }
     free(m->tex);
     free(m->bones);
     for (uint32_t i = 0; i < m->nclips; i++) free(m->clips[i].data);
@@ -78,7 +81,8 @@ static int load_raw(uint8_t *raw, size_t flen, const char *path, p11m_model *M,
         const uint8_t *g = bg->data;
         uint32_t vfmt = rd32(g), stride = rd32(g + 4), nv = rd32(g + 8), ni = rd32(g + 12);
         uint32_t itype = rd32(g + 16), nsec = rd32(g + 20);
-        if ((vfmt != 0u && vfmt != 1u) || stride != (vfmt == 0u ? 24u : 44u)) {
+        const uint32_t stride_esperado = vfmt == 0u ? 24u : (vfmt == 1u ? 44u : (vfmt == 2u ? 32u : 0u));
+        if (stride_esperado == 0u || stride != stride_esperado) {
             free(raw); return fail(err, errlen, "%s: GEOM vfmt/stride no soportado", path);
         }
         size_t p = 24;
@@ -106,14 +110,17 @@ static int load_raw(uint8_t *raw, size_t flen, const char *path, p11m_model *M,
                 M->uv[2u * i + 1] = rdf32(v + 16);
                 memcpy(M->rgba + 4u * i, v + 20, 4);
             } else {
+                /* vfmt 1 y vfmt 2 comparten prefijo: pos, normal i16x4, uv, rgba. */
                 M->nrm[3u * i + 0] = rds16(v + 12) / 32767.0f;
                 M->nrm[3u * i + 1] = rds16(v + 14) / 32767.0f;
                 M->nrm[3u * i + 2] = rds16(v + 16) / 32767.0f;
                 M->uv[2u * i + 0] = rdf32(v + 20);
                 M->uv[2u * i + 1] = rdf32(v + 24);
                 memcpy(M->rgba + 4u * i, v + 28, 4);
-                memcpy(M->joints + 4u * i, v + 32, 4);
-                for (int k = 0; k < 4; k++) M->weights[4u * i + (uint32_t)k] = rd16(v + 36 + 2 * k);
+                if (vfmt == 1u) {
+                    memcpy(M->joints + 4u * i, v + 32, 4);
+                    for (int k = 0; k < 4; k++) M->weights[4u * i + (uint32_t)k] = rd16(v + 36 + 2 * k);
+                }
             }
         }
         p += (size_t)nv * stride;
@@ -184,20 +191,21 @@ static int load_raw(uint8_t *raw, size_t flen, const char *path, p11m_model *M,
             uint32_t w = rd32(tx + tp + 4), h = rd32(tx + tp + 8);
             uint32_t fmt = rd32(tx + tp + 12), nm = rd32(tx + tp + 16);
             tp += 24;
-            if (fmt != 0u || !w || !h || w > 4096u || h > 4096u || nm == 0u) {
+            if (fmt != 0u || !w || !h || w > 4096u || h > 4096u || nm == 0u || nm > 16u) {
                 free(raw); p11m_model_free(M); return fail(err, errlen, "%s: TEX %u invalida", path, i);
             }
+            p11m_tex *T = &M->tex[i];
+            T->w = (int)w; T->h = (int)h; T->fmt = 0; T->nmips = nm;
+            T->mips = (p11m_mip *)calloc(nm, sizeof *T->mips);
+            if (!T->mips) { free(raw); p11m_model_free(M); return fail(err, errlen, "sin memoria"); }
             size_t mw = w, mh = h;
             for (uint32_t lv = 0; lv < nm; lv++) {
                 size_t bytes = mw * mh * 4u;
                 if (tp + bytes > bt->size) { free(raw); p11m_model_free(M); return fail(err, errlen, "%s: TEX %u mip fuera", path, i); }
-                if (lv == 0) {
-                    M->tex[i].w = (int)w; M->tex[i].h = (int)h; M->tex[i].fmt = 0;
-                    M->tex[i].len = bytes;
-                    M->tex[i].data = (uint8_t *)malloc(bytes);
-                    if (!M->tex[i].data) { free(raw); p11m_model_free(M); return fail(err, errlen, "sin memoria"); }
-                    memcpy(M->tex[i].data, tx + tp, bytes);
-                }
+                T->mips[lv].w = (int)mw; T->mips[lv].h = (int)mh; T->mips[lv].len = bytes;
+                T->mips[lv].data = (uint8_t *)malloc(bytes);
+                if (!T->mips[lv].data) { free(raw); p11m_model_free(M); return fail(err, errlen, "sin memoria"); }
+                memcpy(T->mips[lv].data, tx + tp, bytes);
                 tp += bytes;
                 mw = mw > 1 ? mw / 2 : 1;
                 mh = mh > 1 ? mh / 2 : 1;

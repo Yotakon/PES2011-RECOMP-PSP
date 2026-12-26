@@ -85,18 +85,18 @@ heredado o sin comprobar no se da por bueno hasta contrastarlo con PES 2011
 
 1. **Semántica de render:** el motor compila y dibuja, pero no se ha comparado contra el
    render real de PES 2011 (captura PPSSPP/GE) ni validado sus convenciones.
-2. **Lector `.p11m`:** solo procesa GEOM/MATL/TEX; ignora BOUNDS, META, LOD, SKEL,
-   MORPH, ANIM y SHADER. Solo admite `vertex_format=0`/`stride=24` (pos f32x3, uv f32x2,
-   rgba8), índices u16/u32 y topología triángulos. Usa solo el **mip 0** de cada textura
-   (los mips del bloque TEX se leen para avanzar pero no se suben a la GPU). En un `.p11m`
-   suelto ignora `entry_id`.
+2. **Lector `.p11m`:** procesa GEOM/MATL/TEX/SKEL/ANIM v2; ignora BOUNDS, META, LOD,
+   MORPH y SHADER. Admite `vertex_format=0` (24 B), `1` (44 B skin) y `2` (32 B estático
+   con normales), índices u16/u32 y topología triángulos. Desde 26/12/2026 sube la cadena
+   completa de mips de TEX y muestrea trilineal. En un `.p11m` suelto ignora `entry_id`.
 3. **Materiales:** `blend=0` opaco; `blend=1` se asume alfa normal (`SRC_ALPHA /
    ONE_MINUS_SRC_ALPHA / ADD`); alpha test y depth-write quedan desactivados; `cull`,
    `flags`, `shader` y `src_*` de MATL se leen pero no se aplican; se asume
    `textura × color de vértice × color base`, sin iluminación de escena.
-4. **Normales/luz:** los vértices `.p11m` no traen normales; el cargador rellena ceros y
-   `render_test` usa `--light 0`. Falta comprobar que el color horneado del GE de PES 2011
-   equivalga a `color_vértice × textura`.
+4. **Normales/luz:** vfmt 2 (estadios PS2) y vfmt 1 (cuerpos PS2) traen normales i16 y el
+   cargador las usa; vfmt 0 (PSP) las deja a cero y usa `--light 0`. `--light` es una luz
+   direccional de prueba del motor, no la luz/color VU1 de PES 2011; falta comprobar que
+   el color horneado del GE de PES 2011 equivalga a `color_vértice × textura`.
 5. **Geometría/culling/UV:** back-face culling desactivado (`VK_CULL_MODE_NONE`); winding,
    culling real y orientación/volteo de UV del GE de PES 2011 sin verificar.
 6. **Cámara de `render_test`:** encuadre automático de prueba; no es la cámara ni la
@@ -163,3 +163,23 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
   `BOUNDS`, ni niebla/clima. (4) Cámara/proyección son de prueba y no se leen matrices
   del juego; capa 2D/swapchain Android existe sin integrar en el host. (5) Faltan
   texturas de kit/piel PS2 y la asignación nodo/categoría→textura/UV.
+
+## Fase de motor: normales estáticas y mips completos (26/12/2026)
+
+- **GEOM vfmt 2:** `runtime/render/asset.c` y `model.h` leen `vertex_format=2`
+  (`<3f4h2f4B`, 32 B) con normales i16x4 /32767, además de vfmt 0 (sin normales) y
+  vfmt 1 (skin). Los estadios PS2 convertidos con `tools/estadio_ps2_a_p11m.py` ya
+  llevan normales VIF; los `.p11m` vfmt 0 antiguos siguen cargando igual.
+- **Mips completos:** `p11m_tex` guarda todos los niveles de `TEX` (`nmips` cadenas
+  RGBA8); `render.c` crea la imagen Vulkan con `mipLevels=nmips`, sube todos los niveles
+  con `VkBufferImageCopy` por nivel (barrera sobre la cadena completa) y muestrea con
+  `mipmapMode=LINEAR`, `minLod=0`, `maxLod=16`; antes solo se subía el mip 0 y
+  `maxLod=0`.
+- **Prueba lavapipe:** `8885.p11m` (PSP vfmt 0) y `8914.p11m` PS2 vfmt 0 cargan y
+  renderizan (640×480, 36/27 draw calls); `8914` convertido a vfmt 2 con `--light 0`
+  produce un PPM idéntico bit a bit al vfmt 0 (sha256 de píxeles `25828dea3ff8`), y con
+  `--light 1` cambia la iluminación (69 459 bytes de diferencia) usando las normales.
+  La cadena de mips cambia el resultado respecto a la captura anterior de solo mip 0.
+- **Sigue pendiente:** luz/color VU1 de PES 2011 (no confundir con `--light` de prueba),
+  flags crudos `+0x40` de MATL, alpha test/cull/blend reales, LOD/BOUNDS, cámara real,
+  2D/swapchain en el host, texturas PS2 ausentes y bloques auxiliares de estadios.

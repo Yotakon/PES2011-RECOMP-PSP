@@ -43,11 +43,18 @@ typedef struct {
     float base_color[4];
 } p11m_mat;
 
-/* Textura TEX (fmt 0 = RGBA8 lineal en data, R,G,B,A). Solo se guarda el mip 0. */
+/* Nivel de mip de TEX: RGBA8 lineal (R,G,B,A). */
 typedef struct {
-    int w, h, fmt;
+    int w, h;
     uint8_t *data;
     size_t len;
+} p11m_mip;
+
+/* Textura TEX (fmt 0 = RGBA8 lineal, cadena completa de mips de w x h a 1 x 1). */
+typedef struct {
+    int w, h, fmt;
+    uint32_t nmips;
+    p11m_mip *mips;
 } p11m_tex;
 
 /* Hueso SKEL v1 (140 B en el archivo). inv_bind en column-major. */
@@ -66,7 +73,8 @@ typedef struct {
     size_t len;
 } p11m_clip;
 
-/* Modelo cargado en memoria: GEOM/MATL/TEX (vfmt 0 o 1) + SKEL + ANIM v2.
+/* Modelo cargado en memoria: GEOM/MATL/TEX (vfmt 0, 1 o 2) + SKEL + ANIM v2.
+ * vfmt 0 sin normales; vfmt 2 estatico con normales; vfmt 1 con skin + normales.
  * Un archivo solo-animacion (tipo=animacion) trae SKEL+ANIM sin GEOM. */
 typedef struct {
     uint32_t nv, nt, nsec;
