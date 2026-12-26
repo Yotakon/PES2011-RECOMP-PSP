@@ -139,3 +139,27 @@ heredado o sin comprobar no se da por bueno hasta contrastarlo con PES 2011
   `--anim-file assets/players_ps2/animations/124.p11m --anim-track 0 --anim-time 0`
   (pose de celebración, brazos arriba); captura en
   `assets/reference/render_ps2_body_1187_anim124.png`.
+
+
+## Revisión de integridad de estadios y deudas del motor 3D (26/12/2026)
+
+Auditoría con `p11m.py validate` sobre los assets actuales:
+
+| Conjunto | Archivos | Inválidos | Vértices | Triángulos | Texturas | Tamaño | Mat. sin textura |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| PSP `assets/stadiums/` | 52 | 0 | 1 132 006 | 854 643 | 1602 | 107,0 MB | 3 |
+| PS2 `assets/stadiums_ps2/` | 101 | 0 | 1 568 908 | 918 829 | 3304 | 431,6 MB | 96 |
+
+- **PSP:** 52/52 válidos; sin textura solo `0x4266/0x4267` (2 estadios) y `0x27d9` (1).
+- **PS2:** 101/101 válidos; sin textura `0x2747` (88), `+0x2b03` (4), `+0x4266/0x4267`
+  (4). Todos los vértices PS2 son blancos y `p11m` vfmt 0 no guarda normales (luz VU1
+  pendiente). `MATL.flags` crudos: `0x6` x2768, `0x1000006` x392, `0x3000006` x168,
+  `0x4000006` x144, `0x2000006` x117; `cull=1` en los 3589 materiales (no aplicado aún).
+- **Motor:** (1) `asset.c` sube solo el **mip 0**; el sampler está en `maxLod=0`/sin
+  mipmap (falta cadena de mips y filtrado). (2) `MATL`: solo se usa `blend==1` como
+  alfa normal; `atest` está desactivado siempre, se ignoran `cull`, `shader`,
+  `blend_a/b/eq` y `flags` reales; profundidad/escritura y orden de transparencias
+  pendientes. (3) `vfmt 1`/`SKEL`/`ANIM v2` ya se leen, pero no hay LODs, culling por
+  `BOUNDS`, ni niebla/clima. (4) Cámara/proyección son de prueba y no se leen matrices
+  del juego; capa 2D/swapchain Android existe sin integrar en el host. (5) Faltan
+  texturas de kit/piel PS2 y la asignación nodo/categoría→textura/UV.
