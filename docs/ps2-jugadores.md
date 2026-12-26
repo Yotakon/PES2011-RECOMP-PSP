@@ -254,16 +254,17 @@ salga con colores rotos.
 - Cada bloque trae datos **lineales** (indices o RGBA de paleta) y los registros
   `BITBLTBUF`/`TRXREG`: destino `DBP`, `DBW`, `PSM` y tamano. Las paletas van en
   otro bloque IMAGE de 1024 B al `DBP=cbp`.
-- **Botin:** el frame sube el 256x256 con `IMG65` (`DBP=20E0`, `DBW=4`, 65536 B)
-  + paleta `IMG66` (`DBP=3D8C`, rampa gris 0x27..0x50) para los dos jugadores
-  cercanos, y `IMG89` (`DBP=2160`) + paleta `IMG90` (`DBP=3C28`) para los lejanos.
-  Los payloads de 20E0 y 2160 son **identicos** (mismos indices; 65536 B).
-  Decodificado en orden directo da un botin limpio en gris (guardado en
-  `assets/reference/botin_ps2_gs_upload.png`); el orden CSM1 no toca la rampa.
+- **Botin:** un unico botin en todo el juego (confirmado por el usuario). El frame
+  sube el mismo 256x256 dos veces a slots distintos: `IMG65` (`DBP=20E0`,
+  `DBW=4`, 65536 B) + paleta `IMG66` (`DBP=3D8C`) para los cercanos, e `IMG89`
+  (`DBP=2160`) + paleta `IMG90` (`DBP=3C28`) para los lejanos. **Payload y paleta
+  son identicos byte a byte** (65536 B y 1024 B, rampa gris 0x27..0x50); mismo
+  resultado en orden directo y CSM1. Decodificado en orden directo da el botin
+  limpio en gris (`assets/reference/botin_ps2_gs_upload.png`).
 - **Cara/pelo:** p. ej. `IMG75` (`DBP=2080`, 128x128, 16384 B) es la cara de
   Rooney (coincide con el snapshot salvo la zona que pisa un 8x8 posterior), y
   `IMG87` sube el pelo/otro 128x128 a `24C0`.
-- El botin no coincide exacto con las 121 entradas 6255-6375 (256x256 + 64x64)
-  que tambien son plantillas de botin en gris; la mejor coincidencia de indices
-  es 6255 al 73,6%: pendiente ver si el juego compone una variante o si hay otra
-  fuente.
+- Las 121 entradas 6255-6375 (256x256 + 64x64) son plantillas de botin en gris,
+  pero el payload del juego no coincide exacto con ellas (mejor 6255 al 73,6%):
+  no son la fuente directa de este botin unico; queda identificado el template
+  real solo por los IMAGE del GS.
