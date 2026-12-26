@@ -29,6 +29,9 @@ jobs:
         run: '[ -n "$T" ] || { echo "::error::falta el secreto PRIVATE_REPO_TOKEN en este repo"; exit 1; }'
 
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0              # historial y etiquetas para las notas por versión
+          fetch-tags: true
 
       - uses: actions/checkout@v4
         with:
@@ -120,8 +123,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Notas: los cambios de esta versión (NOTAS.md, ver AGENTS.md) y cómo se usa.
-          NOTAS="$(cat NOTAS.md)
+          # Notas: solo los commits incluidos desde la release anterior (cada versión
+          # muestra sus cambios, no los acumulados en NOTAS.md) y cómo se usa.
+          PREV="v0.$((VNUM - 1))-alfa"
+          if git rev-parse -q --verify "refs/tags/$PREV" >/dev/null; then
+            NOTAS="$(git log --no-merges --format='- %s' "$PREV..HEAD")"
+          else
+            NOTAS="$(cat NOTAS.md)"
+          fi
+          [ -n "$NOTAS" ] || NOTAS="- Sin cambios de código respecto a la versión anterior."
+          NOTAS="$NOTAS
 
           APK Android arm64 (Vulkan), commit ${GITHUB_SHA::7}. Versión Alfa en desarrollo. No incluye el juego: carga tu ISO de PES 2011 (ULUS10553) en Datos."
           APK="PES2011-Recomp-0.$VNUM-alfa-arm64.apk"
