@@ -1,0 +1,97 @@
+/* PES11PORT — motor gráfico propio (docs/motor-3d.md).
+ *
+ * Núcleo Vulkan 1.1 independiente del GE y del juego: dispositivo, target de color/
+ * profundidad, mallas p11m, materiales/texturas, pipeline y lectura de píxeles.
+ * El primer hito es render_test: un p11m real a PPM sin ventana.
+ */
+#ifndef PES11_RENDER_H
+#define PES11_RENDER_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct render_engine render_engine;
+typedef struct render_mesh render_mesh;
+typedef struct render_texture render_texture;
+
+/* Crea el motor con un target offscreen de width x height. PES11_VK_LIB fuerza el cargador
+ * Vulkan (p. ej. /system/lib64/libvulkan.so en Termux). */
+render_engine *render_engine_create(int width, int height, char *err, size_t errlen);
+/* Android: crea el motor con swapchain sobre un ANativeWindow* y permite presentar. */
+render_engine *render_engine_create_window(void *native_window, int width, int height, char *err, size_t errlen);
+void render_engine_destroy(render_engine *e);
+/* Copia el último frame al swapchain y lo presenta (solo con create_window). */
+int render_engine_present(render_engine *e, char *err, size_t errlen);
+
+/* Carga un p11m suelto o una entrada type=2 MESH de un p11p v1. entry_id < 0: primera malla. */
+render_mesh *render_mesh_load(render_engine *e, const char *path, long entry_id, char *err, size_t errlen);
+/* Igual, conservando solo las secciones cuyo `cat` p11m (0..63) esta en cat_bits. Los cuerpos
+ * p11m traen todas las variantes de camisa/manos/botas; el juego elige por categoria. */
+render_mesh *render_mesh_load_cats(render_engine *e, const char *path, long entry_id,
+                                   uint64_t cat_bits, char *err, size_t errlen);
+void render_mesh_destroy(render_engine *e, render_mesh *m);
+void render_mesh_bounds(const render_mesh *m, float lo[3], float hi[3]);
+
+/* Dibuja la malla en el target con la matriz MVP column-major y una luz direccional. */
+int render_frame(render_engine *e, const render_mesh *m, const float mvp[16],
+                 const float light_dir[3], float light_strength, char *err, size_t errlen);
+
+/* Escena mínima: varias mallas con su matriz de modelo (column-major) y una vista-proyección. */
+typedef struct {
+    const render_mesh *mesh;
+    float model[16];                 /* column-major; identidad si no se cambia */
+} render_instance;
+
+int render_frame_scene(render_engine *e, const render_instance *inst, uint32_t count,
+                       const float view_proj[16], const float light_dir[3], float light_strength,
+                       char *err, size_t errlen);
+
+/* Capa 2D propia: texturas RGBA8 y quads en píxeles con origen arriba-izquierda. Se dibujan
+ * encima de la escena 3D dentro del mismo render pass. */
+render_texture *render_texture_create(render_engine *e, const uint8_t *rgba, int w, int h,
+                                      char *err, size_t errlen);
+void render_texture_destroy(render_engine *e, render_texture *t);
+typedef struct {
+    const render_texture *tex;       /* NULL = blanca 1x1 */
+    float x, y, w, h;                /* píxeles, origen arriba-izquierda */
+    float u0, v0, u1, v1;
+    float color[4];                  /* RGBA 0..1 */
+} render_quad;
+
+int render_frame_scene_quads(render_engine *e, const render_instance *inst, uint32_t count,
+                             const float view_proj[16], const float light_dir[3], float light_strength,
+                             const render_quad *quads, uint32_t nquads, char *err, size_t errlen);
+int render_frame_2d(render_engine *e, const render_quad *quads, uint32_t nquads,
+                    char *err, size_t errlen);
+
+/* Huesos: el motor guarda hasta 64 matrices de skin (column-major, ya con inv_bind) por malla.
+ * Al cargar se calcula la pose de reposo; el juego puede actualizarlas por fotograma. */
+uint32_t render_mesh_bone_count(const render_mesh *m);
+int render_mesh_set_bones(render_mesh *m, const float *mats, uint32_t count);
+
+/* Morphs p11m: canales dispersos de posicion/normal/UV; se aplican en CPU sobre la malla base
+ * y se actualiza el buffer de vertices (las caras usan 15 gestos). */
+uint32_t render_mesh_morph_count(const render_mesh *m);
+int render_mesh_set_morph(render_mesh *m, uint32_t index, float weight);
+
+/* Animaciones p11m embebidas (bloque ANIM): muestrea un clip en `time` segundos y actualiza las
+ * matrices de skin (despues se puede sobrescribir con render_mesh_set_bones). */
+uint32_t render_mesh_anim_count(const render_mesh *m);
+int render_mesh_set_animation(render_mesh *m, uint32_t index, float time);
+
+/* Rig vivo del juego: t1 son las 19 matrices 4x4 (column-major, tal como las da 0x089AFF10)
+ * del jugador en curso. Los huesos t1_NN toman su matriz; los t2_NN se componen con el padre
+ * y su local p11m (traslacion /2048), y el skin exacto es (M_vivo * S_in) * inv_bind con
+ * S_in = diag(1/2048,1/2048,1/2048,1), igual que p6mbody.c. */
+int render_mesh_set_live_rig(render_mesh *m, const float *t1);
+/* Copia hasta max matrices de skin actuales (diagnostico/pruebas); devuelve cuantas copio. */
+uint32_t render_mesh_get_bones(const render_mesh *m, float *mats, uint32_t max);
+
+/* Lectura de píxeles a CPU: por defecto sí (capturas/CI); en tiempo real se puede apagar
+ * para no copiar el target cada cuadro (el present usa la imagen del target directamente). */
+void render_engine_set_readback(render_engine *e, int on);
+const uint8_t *render_engine_pixels(const render_engine *e, int *w, int *h);
+int render_engine_save_ppm(const render_engine *e, const char *path, char *err, size_t errlen);
+uint64_t render_engine_draw_calls(const render_engine *e);
+
+#endif
