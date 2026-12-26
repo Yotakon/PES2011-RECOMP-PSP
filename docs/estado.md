@@ -690,3 +690,5 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   (las demás pantallas conservan `236..1436`) para contener la rejilla 4×4 de botones
   (`x=178..1504`, columnas de 318 px); comprobado con `javac` contra `android-34`. El APK se
   compila en CI al subir el cambio.
+
+- **Supuestos del motor 3D anotados (2026-12-26):** lista explícita en `docs/motor-3d.md` ("Supuestos implementados"): semántica PES 6 heredada, lector p11m solo GEOM/MATL/TEX y mip 0, materiales sin atest/cull/flags, normales cero/light 0, culling desactivado, cámara de test, swapchain/2D/skinning sin probar, IDs de pack y texturas de estadio sin resolver. Todo lo heredado de PES 6 es supuesto a validar contra PES 2011, no verdad establecida.
