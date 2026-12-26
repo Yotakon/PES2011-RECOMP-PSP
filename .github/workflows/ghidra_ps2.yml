@@ -1,0 +1,80 @@
+name: Ghidra PS2 game.ovl
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ghidra_ps2.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghidra_ps2
+  cancel-in-progress: true
+
+jobs:
+  ghidra:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Comprobar secreto
+        env:
+          T: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: '[ -n "$T" ] || { echo "::error::falta PRIVATE_REPO_TOKEN"; exit 1; }'
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Yotakon/PES6-RECOMP-PSP
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: build/pes6tools
+
+      - name: Descargar over.afs (release 2011PS2)
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          mkdir -p build/game
+          gh release download 2011PS2 --pattern over.afs --dir build/game -R Yotakon/PES-PSP
+          python3 - <<'PY'
+          import struct
+          d = open('build/game/over.afs', 'rb').read()
+          assert d[:4] == b'AFS\0', d[:8]
+          o, s = struct.unpack_from('<II', d, 8 + 8 * 31)
+          open('build/game/031.bin', 'wb').write(d[o:o+s])
+          print('031.bin', s, 'bytes, head', d[o:o+8].hex())
+          PY
+
+      - name: Instalar Ghidra 11.2.1 + ee-reloaded (R5900)
+        run: |
+          set -euo pipefail
+          mkdir -p build/gh
+          curl -sSL -o build/gh/g.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_11.2.1_build/ghidra_11.2.1_PUBLIC_20241105.zip
+          curl -sSL -o build/gh/e.zip https://github.com/chaoticgd/ghidra-emotionengine-reloaded/releases/download/v2.1.24/ghidra_11.2.1_PUBLIC_20250415_ghidra-emotionengine-reloaded.zip
+          unzip -q build/gh/g.zip -d build/gh
+          unzip -q build/gh/e.zip -d build/gh/ghidra_11.2.1_PUBLIC/Ghidra/Extensions/
+          ls build/gh/ghidra_11.2.1_PUBLIC/support/analyzeHeadless
+          ls build/gh/ghidra_11.2.1_PUBLIC/Ghidra/Extensions/ | head
+
+      - name: Analizar game.ovl con Ghidra y exportar callgraph
+        run: |
+          set -euo pipefail
+          GH=build/gh/ghidra_11.2.1_PUBLIC/support/analyzeHeadless
+          mkdir -p build/proj
+          "$GH" build/proj GAME031 -import "$PWD/build/game/031.bin" \
+            -processor "r5900:LE:32:default" -loader BinaryLoader -loader-baseAddr 0x99c000 \
+            -analysisTimeoutPerFile 2400 \
+            -scriptPath "$PWD/build/pes6tools/tools/ghidra" \
+            -postScript ExportCallGraph.py "$PWD/build/game_callgraph.tsv" \
+            > build/ghidra.log 2>&1 || { tail -60 build/ghidra.log; exit 1; }
+          tail -30 build/ghidra.log
+          wc -l build/game_callgraph.tsv
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghidra-game-ovl
+          path: |
+            build/game_callgraph.tsv
+            build/ghidra.log
+          if-no-files-found: error
