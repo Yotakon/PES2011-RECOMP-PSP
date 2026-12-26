@@ -471,10 +471,9 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   de PES 6); `PES11_VFPU_LOG=1` imprime cada 60 cuadros el conteo de operaciones VFPU por tipo con
   `psp_vfpu_op_counts`. `[slow]` y el informe del GE ya incluyen el desglose de esperas Vulkan de
   `a0f233a`.
-- **Prueba headless CI**: run `51897689468` (`e8bec81`, 3m7s) OK con `[highlod]`,
-  `ge_vk: pipeline cache on (0 bytes loaded)` y 3.000 vblancos en 2,108 s (`proc_cpu` 4,574 s,
-  `ge_cpu` 0,111 s, `ge_wait` 0,029 s). Falta probar en dispositivo `env.txt`, mmap/ráfagas y el
-  perfilado VFPU.
+- **Prueba headless CI**: run `51898619853` (`588a31a`) OK con `[highlod]`,
+  `ge_vk: pipeline cache on (0 bytes loaded)` y 3.000 vblancos en ~2,1 s. Falta probar en
+  dispositivo `env.txt`, mmap/ráfagas y el perfilado VFPU.
 
 ## Tercer log del dispositivo (v0.41 Alfa, Adreno 610, 3x original)
 
