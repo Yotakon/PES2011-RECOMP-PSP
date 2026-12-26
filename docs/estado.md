@@ -434,6 +434,28 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - Falta comprobar en el Adreno 610/650 con el APK: temperatura y `[fps]` sin `PES11_SPIN` frente a
   `PES11_SPIN=1`, y confirmar que no reaparecen underruns de audio al desaparecer el núcleo ocupado.
 
+## Bajón de 5 cuadros en v0.46 (Adreno 650, 3x, High LOD)
+
+- **Log**: Adreno 650, Vulkan 1.1, formato original 3x (1440x816), present `MAILBOX`, `[highlod]`
+  activo, `[hint] performance hint session refused (threads 30846 30857)`. Estable a 59,7–59,9 fps
+  hasta t≈110,7 s; entonces 5 cuadros seguidos de 51,2 / 78,9 / 56,7 / 66,8 / 66,8 ms:
+  `juego` 2,9–3,2 ms, `GE` 2,8–3,4 ms y `espera GE` 46,4 / 69,8 / 8,8 / 48,9 / 60,1 ms; la ventana
+  siguiente da 57,1 fps (5 >50 ms) y el log termina en t=116,9 s sin más avisos.
+- **No es coste de CPU de juego ni del GE**: ambos hilos consumen ~3 ms en cada uno de esos cuadros
+  (el GE al 19–24 % en la ventana) y el hilo del juego se pasa casi todo el resto dentro de
+  `ge_drain` esperando al hilo del GE; éste no ejecuta CPU, está bloqueado en espera de pared. En
+  la ventana del bajón no hay cargas (`[load] 1 texturas 0 ms, 0 pipelines`), ni vueltas ni
+  crecimientos del anillo de vértices, ni pipelines nuevos. Hasta t≈105 s las esperas acumuladas
+  eran pequeñas: `fence_frame` 62,8 ms en 6016 cuadros, `idle` 10,7 ms en 143 y `fence_up` 17,2 ms
+  en 2. Alrededor coinciden underruns de audio (17 → 22) y el fin de una voz.
+- **Instrumentación añadida** (`runtime/common/ge_vk.c`, `ge.h`, `runtime/android/main.c`): tiempos
+  de las esperas Vulkan en el hilo del GE —`fence_frame`, `fence_up`, `idle`, `acquire` de imagen,
+  `vkQueuePresentKHR`, `vkQueueSubmit`, `gl_flush` y `vk_present_picture`— expuestos por
+  `pes11_vk_wait_stats`; `[slow]` añade sus incrementos por cuadro (`vk flush … pic … fence … acq …
+  pres … submit …`) y `ge gpu waits` los totales con sus recuentos. Sin cambiar el comportamiento;
+  falta reproducir el bajón con esta versión para distinguir espera de GPU (`fence`), de compositor
+  (`acq`/`pres`) o de otro bloqueo del hilo del GE.
+
 ## Tercer log del dispositivo (v0.41 Alfa, Adreno 610, 3x original)
 
 - **Entorno**: `Adreno (TM) 610`, Vulkan 1.1 (driver 1.1), resolución 3x (1440x816) en formato
