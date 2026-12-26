@@ -1,0 +1,36 @@
+# Escudos y banderas en `0TEXT.cpk` (2026-12-26)
+
+**Encontrado.** Las entradas **566–573** de `0TEXT.cpk` (ULUS10553) son los bancos de
+banderas y escudos de equipos de PES 2011 PSP. La pareja que lo contiene **todo** es:
+
+- **566**: todas las banderas (142) y escudos (209) a **32×32**.
+- **570**: todas las banderas (142) y escudos (207) a **64×64**.
+
+Subconjuntos (misma cabecera, solo unos de los dos bloques):
+
+| ID | Contenido | Tamaño | n1 | n2 | Dim |
+|---:|---|---:|---:|---:|---|
+| 566 | banderas + escudos | 123 880 B | 142 | 209 | 32×32 |
+| 567 | banderas | 22 876 B | 142 | 0 | 32×32 |
+| 568 | escudos | 99 344 B | 0 | 209 | 32×32 |
+| 569 | (sin banderas ni escudos; 1 804 B) | 1 804 B | 0 | 0 | 32×32 |
+| 570 | banderas + escudos | 250 376 B | 142 | 207 | 64×64 |
+| 571 | banderas | 38 336 B | 142 | 0 | 64×64 |
+| 572 | escudos | 210 004 B | 0 | 207 | 64×64 |
+| 573 | (sin banderas ni escudos; 2 180 B) | 2 180 B | 0 | 0 | 64×64 |
+
+Medido en el `0TEXT.cpk` base (`assets/source/cpk/0TEXT.cpk`):
+
+- Cabecera de entrada `03 05 00 00`; +0x24 = 4 bytes con el lado (`20 20 20 20` o
+  `40 40 40 40`); +0x30 = n1 (banderas), +0x38 = n2 (escudos), +0x34/+0x3c/+0x40 =
+  desplazamientos/tamaños de las tablas.
+- Cada registro tiene un prefijo de 32 B y un flujo zlib; al descomprimir da **1024 B**
+  (32×32) o **4096 B** (64×64) por imagen: índices de 8 bits. Las tablas de registros
+  están separadas para banderas y escudos. Falta descifrar el prefijo de 32 B y la
+  paleta compartida para exportar PNG; el formato de contenedor ya está localizado.
+- Las entradas **555–565** son el rango de textos/menús previo; **566** es la primera
+  de este banco (la numeración oficial de foros de PES 2011 PSP coincide: 566 =
+  escudos 32×32, 570 = escudos 64×64; en PS2/PC son 587–594).
+- No confundir con **532/533** (`flagedit_icon00/01`, iconos del editor de banderas
+  dentro de contenedores `common_wind`) ni con **769–808** (escudos sueltos de los 40
+  equipos de Libertadores, ids 205–244, documentados en `PES-PSP/kitserver11/docs/selector_iconos_ligas.md`).
