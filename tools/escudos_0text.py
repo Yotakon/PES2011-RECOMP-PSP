@@ -84,9 +84,13 @@ def palettes(b):
 
 
 def to_rgba(indices, pal):
+    """Indices -> RGBA8. El alfa de estas paletas es de 7 bits (0x80 = opaco):
+    se escala x2 (0x80 -> 0xFF) como en las texturas de PES; si no, el PNG sale
+    semitransparente y el color se ve lavado/distorsionado."""
     out = bytearray(len(indices) * 4)
     for i, idx in enumerate(indices):
-        out[4 * i:4 * i + 4] = pal[4 * idx:4 * idx + 4]
+        r, g, b, a = pal[4 * idx:4 * idx + 4]
+        out[4 * i:4 * i + 4] = bytes((r, g, b, min(255, a * 2)))
     return bytes(out)
 
 
@@ -117,11 +121,14 @@ def info(cpk_path):
 def extract_one(b, rid, outdir):
     h = parse_header(b)
     side = h["side"]
-    try:
+    if h["nflags"] and h["nemblems"]:
+        # 566/570: 3 paletas al final (0 banderas, 1 escudos, 2 plantillas).
         pal = palettes(b)
-    except ValueError:
-        if h["nflags"] or h["nemblems"]:
-            raise
+    elif h["nflags"] or h["nemblems"]:
+        # 567/568/571/572: una sola paleta al final, la del grupo presente.
+        one = b[-PAL_SIZE:]
+        pal = [one if h["nflags"] else None, one if h["nemblems"] else None, None]
+    else:
         # 569/573: 12 mascaras de estilo de bandera sin paleta (indices 1/2).
         streams = find_streams(b, side * side)
         if len(streams) != h["ntemplates"]:

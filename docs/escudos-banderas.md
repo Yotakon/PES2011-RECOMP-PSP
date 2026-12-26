@@ -40,10 +40,13 @@ Medido en el `0TEXT.cpk` base (`assets/source/cpk/0TEXT.cpk`):
 
 - Flujos zlib consecutivos (empiezan en `78 da`): cada uno descomprime a **lado×lado**
   bytes de índices de 8 bits en orden lineal (primer byte = píxel (0,0)).
-- Al final de la entrada hay **3 paletas RGBA de 256 colores (1024 B cada una)**:
+- Al final de la entrada hay **3 paletas RGBA de 256 colores (1024 B cada una)**
+  (en 567/568/571/572 solo hay una paleta al final, la del grupo presente);
   paleta 0 = **banderas**, paleta 1 = **escudos**, paleta 2 = **plantillas** (los 12
   estilos de bandera en gris). Aplicar la paleta 0 a los escudos produce la imagen
-  distorsionada: cada grupo usa su paleta.
+  distorsionada: cada grupo usa su paleta. **El alfa es de 7 bits (0x80 = opaco)** y
+  se escala x2 al exportar (0x80→0xFF); sin eso los PNG salen semitransparentes y
+  el color se ve lavado.
 - Orden de los flujos: `nflags` banderas, `nemblems` escudos y `ntemplates` (12)
   plantillas. Total 566: 142+209+12 = 363; 570: 142+207+12 = 361.
 - `569`/`573` (solo plantillas) no traen las 3 paletas: contienen 12 flujos de valores
@@ -57,3 +60,13 @@ Medido en el `0TEXT.cpk` base (`assets/source/cpk/0TEXT.cpk`):
   máscaras).
 - Comprobado a ojo: 32 banderas/escudos y 64 banderas/escudos salen nítidos; los
   escudos usan la paleta 1.
+
+
+## Corrección de color (2026-12-26)
+
+El color distorsionado venía de dos cosas: (1) al ejecutar `--todos`, 567/568
+sobrescribían 566 con la paleta equivocada (ahora cada subconjunto usa su única
+paleta final); (2) las paletas usan alfa de 7 bits (máximo 0x80 = opaco) y se
+exportaban con alfa 128, dejando las imágenes al 50 %. El extractor escala el alfa
+x2 y las 748 imágenes regeneradas en `assets/textures/escudos/` salen opacas y con
+el color correcto.

@@ -657,3 +657,5 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - **Escudos y banderas decodificados (2026-12-26):** `tools/escudos_0text.py` extrae las 8 entradas 566–573; 566/570 dan 142 banderas + 209/207 escudos + 12 plantillas con 3 paletas RGBA al final (0 banderas, 1 escudos, 2 plantillas) y flujos zlib de índices 8 bits; exportados 724 PNG a `assets/textures/escudos/`. Detalle en `docs/escudos-banderas.md`.
 
 - **Máscaras 569/573 resueltas (2026-12-26):** 12 flujos binarios por entrada (patrones de estilo de bandera: franjas, cruz, aspa, rombo, ajedrezado...); exportadas a PNG gris 0/255 en `assets/textures/escudos/{32,64}_masks/`. `escudos_0text.py extract --todos` deja 748 PNG. Vista previa en `assets/reference/textures/preview_escudos_banderas_64.png`.
+
+- **Color de escudos/banderas corregido (2026-12-26):** subconjuntos 567/568/571/572 usan una sola paleta al final (ya no pisan mal a 566/570) y el alfa de estas paletas es de 7 bits (0x80 = opaco): `escudos_0text.py` escala el alfa x2; regenerados los 748 PNG de `assets/textures/escudos/` con color opaco correcto.
