@@ -34,3 +34,23 @@ Medido en el `0TEXT.cpk` base (`assets/source/cpk/0TEXT.cpk`):
 - No confundir con **532/533** (`flagedit_icon00/01`, iconos del editor de banderas
   dentro de contenedores `common_wind`) ni con **769–808** (escudos sueltos de los 40
   equipos de Libertadores, ids 205–244, documentados en `PES-PSP/kitserver11/docs/selector_iconos_ligas.md`).
+
+
+## Decodificación (resuelta, 2026-12-26)
+
+- Flujos zlib consecutivos (empiezan en `78 da`): cada uno descomprime a **lado×lado**
+  bytes de índices de 8 bits en orden lineal (primer byte = píxel (0,0)).
+- Al final de la entrada hay **3 paletas RGBA de 256 colores (1024 B cada una)**:
+  paleta 0 = **banderas**, paleta 1 = **escudos**, paleta 2 = **plantillas** (los 12
+  estilos de bandera en gris). Aplicar la paleta 0 a los escudos produce la imagen
+  distorsionada: cada grupo usa su paleta.
+- Orden de los flujos: `nflags` banderas, `nemblems` escudos y `ntemplates` (12)
+  plantillas. Total 566: 142+209+12 = 363; 570: 142+207+12 = 361.
+- `569`/`573` (solo plantillas) no traen las 3 paletas: contienen 12 flujos de valores
+  1/2 (máscaras de estilo); el extractor los omite.
+- Herramienta: `tools/escudos_0text.py info 0TEXT.cpk` y
+  `tools/escudos_0text.py extract 0TEXT.cpk DIR [--id 566 --id 570 | --todos]`.
+  Exportado a `assets/textures/escudos/{32,64}_{flags,emblems,templates}/NNN.png`
+  (566: 363 PNG; 570: 361 PNG; 724 en total con `--id 566 --id 570`).
+- Comprobado a ojo: 32 banderas/escudos y 64 banderas/escudos salen nítidos; los
+  escudos usan la paleta 1.

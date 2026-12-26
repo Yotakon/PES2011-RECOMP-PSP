@@ -624,3 +624,5 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 ## 2026-12-26: escudos y banderas en 0TEXT
 
 - **Encontrado el banco completo:** entradas **566** (32×32: 142 banderas + 209 escudos, 123 880 B) y **570** (64×64: 142 banderas + 207 escudos, 250 376 B); subconjuntos **567/568** (banderas/escudos 32×32), **571/572** (64×64) y **569/573** (sin imágenes, 1,8/2,2 KB). Cabecera `03 05 00 00`; registros con prefijo de 32 B + zlib que descomprime a 1024/4096 B de índices 8 bits. Pendiente descifrar prefijo/paleta para exportar PNG. Detalle en `docs/escudos-banderas.md`.
+
+- **Escudos y banderas decodificados (2026-12-26):** `tools/escudos_0text.py` extrae las 8 entradas 566–573; 566/570 dan 142 banderas + 209/207 escudos + 12 plantillas con 3 paletas RGBA al final (0 banderas, 1 escudos, 2 plantillas) y flujos zlib de índices 8 bits; exportados 724 PNG a `assets/textures/escudos/`. Detalle en `docs/escudos-banderas.md`.
