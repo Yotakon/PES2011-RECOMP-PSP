@@ -191,6 +191,31 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   Los bajones no vienen del camino MSOUND (3/3 frases intactas) sino del coste por cuadro (GE 10–16
   ms y juego 9–13 ms frente a 16,7 ms de presupuesto a 60 Hz) y del audio que deja de producirse a
   ritmo al caer los fps; subir más el colchón aumentaría la latencia.
+- **Desglose de rendimiento del mismo log** (por bloques de 15 s; `[cpu]` es CPU por cuadro y
+  `ms/imagen` la presentación en el hilo GE; los contadores `ge:` son acumulados y se restan):
+
+  | t (s) | escena | fps | prims | draw calls | juego ms | GE ms | espera GE ms | present ms |
+  |---:|---|---:|---:|---:|---:|---:|---:|---:|
+  | 0–15 | logos/menú | 45,9 | 9 314 | 1 919 | 5,1 | 3,3 | 4,8 | 4,5 |
+  | 15–30 | vídeo `PES2011.pmf` | 29,8 | 68 (no usa GE) | 68 | 13,4 | 2,9 | 0,1 | 3,8 |
+  | 30–45 | menús | 45,5 | 123 794 | 22 674 | 9,8 | 3,1 | 2,2 | 3,4 |
+  | 45–60 | previa | 31,7 | 847 989 | 49 579 | 8,7 | 15,9 | 14,9 | 13,0 |
+  | 60–75 | partido | 51,0 | 1 749 123 | 190 781 | 10,2 | 10,8 | 3,9 | 3,8 |
+  | 75–90 | partido | 27,6 | — | — | 11,8 | 10,9 | 2,1 | 4,4 |
+
+  - El patrón es pérdida de vblank: cuando `juego + espera al GE` o el GE solo rozan los 16,7 ms,
+    el cuadro se pasa del tick y duerme hasta el siguiente (33,4 ms = 30 fps), de ahí los tramos
+    alternos de ~45–51 y ~28–31 fps. En el partido el tramo de 51 fps mueve 2 286 prims, 249
+    draws y 19 246 vértices por cuadro con juego 10,2 ms y GE 10,8 ms; en el de 27,6 fps, juego
+    11,8 ms y GE 10,9 ms con 36,2 ms por cuadro: el trabajo del guest (todos sus hilos en el
+    hilo del juego) y el del GE, más la espera, dejan sin margen el tick.
+  - El tramo del vídeo a 29,8 fps es decodificación en CPU (juego 13,4 ms; `swscaler` sin
+    aceleración en el log); la previa a 31,7 fps es del GE (15,9 ms por cuadro con 1 781 prims,
+    104 draws y 9 420 vértices; espera 14,9 ms y presentación 13,0 ms).
+  - Bajar la escala de 3x (1440x816) reduce GPU y presentación (3,8–4,4 ms en partido y el pico de
+    13 ms de la previa), pero no el coste CPU de preparar los draws del GE ni el del hilo del
+    juego; para 60 fps estables hay que bajar el trabajo por cuadro de `juego` (10–12 ms) y del
+    GE (10–16 ms) o el número de draws (249–346 por cuadro).
 
 ## Avance 2026-12-25: subidas y draws unificados, menos esperas de GPU
 
