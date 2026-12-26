@@ -272,3 +272,16 @@ salga con colores rotos.
   tampoco coincide: 37194 vs 33664 pixeles). Queda pendiente como se combina o
   recolorea la plantilla del tipo de botin activo; por ahora la del botin de
   esta escena solo se conoce por los bloques IMAGE del GS.
+
+
+### Mapa UV unico de kit PS2 (26/12/2026, aclarado por el usuario)
+
+En PES 2011 PS2 el kit esta mucho mas simplificado que en PES 6: hay **un solo
+tipo de textura de kit con un unico mapa UV**. Aunque cambien las texturas por
+equipo/equipacion, todas comparten el mismo mapa UV y el mismo orden de
+elementos en el atlas (512x256; mips 256x128 y 64x32). Por eso los trozos de kit
+del cuerpo (nodos `0x68/0x6b`) tienen UV fijos y el mismo conjunto de UV coincide
+contra kits distintos (rojo/blanco): cambiar de kit es cambiar textura/paleta,
+no el mapeo de materiales ni las regiones UV. Esto simplifica el conversor: no
+hace falta tabla por kit para las piezas de kit; solo asignar el atlas de kit
+unico y su paleta/mip.
