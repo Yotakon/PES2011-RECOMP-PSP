@@ -511,8 +511,26 @@ static void audio_stop(void) {
 /* Abre la salida al arrancar y la reabre si se perdió (como mucho una vez por segundo). */
 static void audio_watch(void) {
     static uint64_t last;
-    if (g_audio && !atomic_load(&g_audio_lost)) return;
+    static AAudioStream *watched;
+    static int32_t xruns_last = -1;
+    static uint64_t xruns_at;
     const uint64_t now = host_usec();
+    if (g_audio && !atomic_load(&g_audio_lost)) {
+        if (g_audio != watched) {
+            watched = g_audio;
+            xruns_last = AAudioStream_getXRunCount(g_audio);
+            xruns_at = now;
+        } else if (now - xruns_at >= 1000000u) {
+            xruns_at = now;
+            const int32_t x = AAudioStream_getXRunCount(g_audio);
+            if (xruns_last >= 0 && x > xruns_last)
+                fprintf(stderr, "[audio] xruns +%d (total %d)\n", (int)(x - xruns_last), (int)x);
+            xruns_last = x;
+        }
+        return;
+    }
+    watched = NULL;
+    xruns_last = -1;
     if (last && now - last < 1000000u) return;
     last = now;
     audio_stop();

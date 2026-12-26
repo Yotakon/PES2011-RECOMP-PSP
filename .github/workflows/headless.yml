@@ -71,7 +71,7 @@ jobs:
           export INC
           ls build/gen/*.c build/gen_ovl/*.c | xargs -P"$(nproc)" -I{} sh -c \
               'clang -c -O0 -w $INC -Ibuild/gen_ovl "$1" -o "build/obj/$(basename "$1" .c).o"' _ {}
-          for f in ge boot mpeg h264 osk at3 audio atrac camera mode60 ps2pad; do
+          for f in ge boot mpeg h264 osk at3 audio atrac camera mode60 highlod ps2pad; do
             clang -c -O2 -w $INC "runtime/common/$f.c" -o "build/obj/$f.o"
           done
           clang -O1 -g $INC runtime/desktop/main.c runtime/desktop/overlays.c build/obj/*.o build/tk/libpsprecomp.a \

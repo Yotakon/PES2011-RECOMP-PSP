@@ -557,8 +557,10 @@ void pes11_audio_pull(int16_t *out, int frames) {
                 /* First start (or a new stream after a cut): the full cushion, boosted
                  * during loads. After running dry while playing, restore the normal cushion instead
                  * of resuming with a tiny one: a recovery at 17-27 ms left the channel permanently
-                 * one hitch away from another crackle (seen in the Retroid log after a 970 ms stall). */
-                const uint32_t need = c->played ? base_cushion : cushion;
+                 * one hitch away from another crackle (seen in the Retroid log after a 970 ms stall).
+                 * El boost también cuenta al recuperarse, pero nunca corta un stream que ya suena:
+                 * la música de PES 2011 la corta el propio juego en la carga al partido. */
+                const uint32_t need = cushion;
                 if (n < need && c->idle_pulls < 8) continue;
                 c->primed = 1;
                 c->played = 1;
@@ -652,13 +654,20 @@ void pes11_audio_pull(int16_t *out, int frames) {
         if (g_probe_on) {
             g_probe_frames += (uint64_t)chunk;
             if (g_probe_frames >= RATE) {
-                fprintf(stderr, "[audio] t=%.3f peak %llu%% of full scale, least queued %llu frames (%.0f ms), "
-                        "limited %.1f%%, over full scale %llu, underruns %u\n",
-                        pes11_audio_clock(),
-                        (unsigned long long)(g_probe_peak * 100 / 32768), (unsigned long long)g_probe_minq,
-                        (double)g_probe_minq * 1000.0 / RATE,
-                        100.0 * (double)g_lim_samples / (double)g_probe_frames,
-                        (unsigned long long)g_lim_hard, atomic_load(&g_underruns));
+                if (g_probe_minq == 0xFFFFFFFFu)
+                    fprintf(stderr, "[audio] t=%.3f peak %llu%% of full scale, sin mezcla, "
+                            "limited %.1f%%, over full scale %llu, underruns %u\n",
+                            pes11_audio_clock(), (unsigned long long)(g_probe_peak * 100 / 32768),
+                            100.0 * (double)g_lim_samples / (double)g_probe_frames,
+                            (unsigned long long)g_lim_hard, atomic_load(&g_underruns));
+                else
+                    fprintf(stderr, "[audio] t=%.3f peak %llu%% of full scale, least queued %llu frames (%.0f ms), "
+                            "limited %.1f%%, over full scale %llu, underruns %u\n",
+                            pes11_audio_clock(),
+                            (unsigned long long)(g_probe_peak * 100 / 32768), (unsigned long long)g_probe_minq,
+                            (double)g_probe_minq * 1000.0 / RATE,
+                            100.0 * (double)g_lim_samples / (double)g_probe_frames,
+                            (unsigned long long)g_lim_hard, atomic_load(&g_underruns));
                 static int seconds;
                 if (++seconds >= 5) {       /* cada 5 s, una línea por canal que se haya usado */
                     seconds = 0;
