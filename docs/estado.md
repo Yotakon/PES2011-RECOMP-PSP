@@ -332,6 +332,25 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   Vulkan ya no es el cuello. Las 2 subidas sueltas confirman que el enlace de subidas+draws es el
   camino normal.
 
+## Prueba headless en CI (PSP_MEM_FAST y Vulkan)
+
+- **Método**: `.github/workflows/headless.yml` (sin compilación local) baja
+  `ULUS10553_EBOOT.BIN`, `OVER.cpk` y la ISO; ejecuta `tools/gen.sh` con `PSP_MEM_FAST` en
+  `psprecomp` y compila el escritorio con `-DPSP_MEM_FAST -DPES11_USE_VK -DPES11_VK_HEADLESS`,
+  shaders con `glslangValidator` (SPIR-V 1.3, Vulkan 1.1) y lo ejecuta sin ventana con
+  lavapipe (`PES11_GPU=1`, `PES2011_BENCH_VBLANK=3000`, captura en el vblanco 3000). El job
+  exige salida 0, `psp_mem_base` enlazado, `[60fps]`, informe Vulkan con primitivas y draws,
+  captura iluminada y ausencia de accesos malos, deadlock o SIGSEGV.
+- **Resultado (run 51889054023, `2af6cef`, 3m21s)**: OK. `llvmpipe (LLVM 20.1.2, 256 bits),
+  Vulkan 1.1 (driver 1.4)`; 86.594 primitivas en 3.800 draw calls, 6 subidas de textura
+  decodificadas en GPU, 590 submits y 589 presents; 3.000 vblancos en 1,684 s (`proc_cpu`
+  4,269 s, `ge_cpu` 0,107 s, `ge_wait` 0,026 s). Captura 480x272 con 7,88 % de píxeles
+  iluminados (756 colores). Log y captura en la release `registros` (`headless.log`,
+  `headless-03000.png`).
+- **Alcance**: confirma `PSP_MEM_FAST`, arranque, modo 60 Hz y render Vulkan headless. El log
+  con búfer, ADPF y el tope de resolución por GPU son de Android: el APK v0.42 compiló en CI
+  y quedan pendientes de probar en el dispositivo.
+
 ## Pendiente
 - Último dispositivo (v0.41 Alfa, Adreno 610, 3x original): 57,1 fps máximo en partido y 41,2 en el
   bloque final con juego 15,2 ms + GE 12,1 ms; esperas Vulkan ~0,02 ms/cuadro; 36 underruns de
