@@ -98,10 +98,10 @@ static void ps2_pad_read_hook(void) {
     /* 0x088220EC conserva sólo las presiones de L1/R1/L2/R2 (bytes 16..19);
      * las otras ocho las sintetiza de los bits digitales. Orden del paquete:
      * +16 L1 (bit 10), +17 R1 (bit 11), +18 L2 (bit 8), +19 R2 (bit 9). */
-    psp_write8(out + 16, press[10]);
-    psp_write8(out + 17, press[11]);
-    psp_write8(out + 18, press[8]);
-    psp_write8(out + 19, press[9]);
+    psp_write8(out + 16, (buttons & 0x400u) ? 255 : 0);          /* L1 digital */
+    psp_write8(out + 17, (buttons & 0x800u) ? 255 : 0);          /* R1 digital */
+    psp_write8(out + 18, (buttons & 0x100u) ? press[8] : 0);     /* L2 analógico opcional */
+    psp_write8(out + 19, (buttons & 0x200u) ? press[9] : 0);     /* R2 analógico opcional */
     psp_cpu.r[PSP_REG_V0] = 1;                    /* sceCtrlReadBufferPositive: 1 leído */
 
     if (!g_ps2pad_logged) {

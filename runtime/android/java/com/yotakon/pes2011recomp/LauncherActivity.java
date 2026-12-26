@@ -239,6 +239,7 @@ public final class LauncherActivity extends Activity {
     private int scaleChoice;                      /* 0: automática; 1..4 */
     private int fullChoice;                       /* 0: original; 1: pantalla completa */
     private int controlsChoice;                   /* 0: ocultar con mando; 1: visibles; 2: ocultos */
+    private int analogTriggers;                   /* 1: L2/R2 por ejes analógicos; 0 (por defecto): digitales */
     private int volume = 100, mono;               /* volumen general 0..100; 1: salida mono */
 
     /* Mapeo del mando: qué tecla de Android hace de cada botón de PS2 (el mismo orden que en main.c).
@@ -298,6 +299,7 @@ public final class LauncherActivity extends Activity {
         scaleChoice = pref.getInt("escala", 0);
         fullChoice = pref.getInt("completa", wide * 9 > tall * 16 ? 1 : 0);
         controlsChoice = pref.getInt("tactiles", 0);
+        analogTriggers = pref.getInt("analogicos", 0);
         iso = pref.getString("iso", DEFAULT_ISO);
         volume = pref.getInt("volumen", 100);
         mono = pref.getInt("mono", 0);
@@ -313,7 +315,7 @@ public final class LauncherActivity extends Activity {
 
     private void saveChoices() {
         prefs().edit().putInt("escala", scaleChoice).putInt("completa", fullChoice)
-                .putInt("tactiles", controlsChoice).putString("iso", iso)
+                .putInt("tactiles", controlsChoice).putInt("analogicos", analogTriggers).putString("iso", iso)
                 .putInt("volumen", volume).putInt("mono", mono).apply();
         final SharedPreferences.Editor map = prefs().edit();
         final StringBuilder keys = new StringBuilder();
@@ -324,7 +326,7 @@ public final class LauncherActivity extends Activity {
         map.apply();
         write("mando.txt", keys.toString().trim() + "\n");
         write("graficos.txt", "escala=" + scaleChoice + " completa=" + fullChoice + "\n");
-        write("controles.txt", "tactiles=" + controlsChoice + "\n");
+        write("controles.txt", "tactiles=" + controlsChoice + " analogicos=" + analogTriggers + "\n");
         write("iso.txt", iso + "\n");
         write("sonido.txt", "volumen=" + volume + " mono=" + mono + "\n");
         view.invalidate();
@@ -552,6 +554,13 @@ public final class LauncherActivity extends Activity {
                     : t("Solo se puede jugar con mando.", "A gamepad is needed to play."), 406, 24, dim, false);
             line(c, p, t("Mando físico", "Gamepad"), 468, 30, GREEN, true);
             add(rect(286, 500, 540, 74), t("MAPEAR BOTONES", "MAP BUTTONS"), false, false, () -> open(Screen.MAPPING));
+            line(c, p, t("Gatillos analógicos (R2/L2)", "Analog triggers (R2/L2)"), 618, 30, GREEN, true);
+            add(rect(286, 648, 540, 74), t("Desactivado", "Off"), analogTriggers == 0, false,
+                    () -> { analogTriggers = 0; saveChoices(); });
+            add(rect(846, 648, 540, 74), t("Activado", "On"), analogTriggers == 1, false,
+                    () -> { analogTriggers = 1; saveChoices(); });
+            line(c, p, t("Solo R2/L2 envían presión analógica; el resto son digitales.",
+                         "Only R2/L2 send analog pressure; the rest are digital."), 750, 22, dim, false);
         } else if (screen == Screen.MAPPING) {
             title(c, p, t("MANDO", "GAMEPAD"), later);
             for (int i = 0; i < pad.length; i++) {          /* cuatro columnas por cuatro filas */
