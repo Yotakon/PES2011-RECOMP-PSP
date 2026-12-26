@@ -1315,7 +1315,9 @@ GE_STAGE static void vertex_transform(const vformat *f, const uint8_t *p, const 
         }
         x = sx; y = sy; z = sz;
         if (sh->lit) { nx = tx; ny = ty; nz = tz; }
-        if (getenv("PES11_GBOX")) {              /* caja de los vertices skineados del propio juego */
+        static int gbox = -1;                    /* por vertice: getenv se lee una sola vez */
+        if (gbox < 0) gbox = getenv("PES11_GBOX") != NULL;
+        if (gbox) {              /* caja de los vertices skineados del propio juego */
             static float blo[3] = { 1e9f, 1e9f, 1e9f }, bhi[3] = { -1e9f, -1e9f, -1e9f };
             static uint32_t lastb;
             const uint32_t nowb = (uint32_t)psp_display_vblanks();

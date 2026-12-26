@@ -7,6 +7,7 @@
 #include <android/native_window.h>
 #include <android_native_app_glue.h>
 #include <psprecomp/hle.h>
+#include <psprecomp/vfpu.h>
 #include <fcntl.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -466,20 +467,41 @@ static void audio_start(void) {
     AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
     AAudioStreamBuilder_setDataCallback(b, on_audio, NULL);
     AAudioStreamBuilder_setErrorCallback(b, on_audio_error, NULL);
+    /* Ruta mmap de AAudio (API 28+, como PPSSPP): mismo búfer con menos latencia; se busca con
+     * dlsym para no exigirla en Android 11 y se apaga con PES11_AUDIO_MMAP=0. */
+    {
+        int (*set_mmap)(AAudioStreamBuilder *, int32_t) =
+            (int (*)(AAudioStreamBuilder *, int32_t))dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setMMapPolicy");
+        const char *mm = getenv("PES11_AUDIO_MMAP");
+        if (set_mmap && !(mm && *mm == '0')) {
+            if (set_mmap(b, 1) == AAUDIO_OK) LOG("[audio] AAudio mmap: auto");
+        }
+    }
     AAudioStream *stream = NULL;
     aaudio_result_t r = AAudioStreamBuilder_openStream(b, &stream);
     AAudioStreamBuilder_delete(b);
     if (r == AAUDIO_OK) {
+        /* Las ráfagas en cola protegen la callback del dispositivo de un cuadro lento (la cola del
+         * juego es la de audio.c); 2 por defecto y PES11_AUDIO_BURSTS=N las ajusta (2/4/8). */
         const int32_t burst = AAudioStream_getFramesPerBurst(stream);
-        if (burst > 0) AAudioStream_setBufferSizeInFrames(stream, burst * 2);
+        const int32_t cap = AAudioStream_getBufferCapacityInFrames(stream);
+        int mult = 2;
+        const char *bs = getenv("PES11_AUDIO_BURSTS");
+        if (bs && *bs && atoi(bs) > 0) mult = atoi(bs);
+        if (burst > 0) {
+            int32_t want = burst * mult;
+            if (cap > 0 && want > cap) want = cap;
+            AAudioStream_setBufferSizeInFrames(stream, want);
+        }
         const int32_t bufsz = AAudioStream_getBufferSizeInFrames(stream);
         pes11_audio_flush();
         r = AAudioStream_requestStart(stream);
         if (r == AAUDIO_OK) {
             g_audio = stream;
             pes11_audio_set_sink(1);
-            LOG("[audio] salida abierta: %d Hz, ráfaga %d, búfer %d (%.0f ms)",
-                AAudioStream_getSampleRate(stream), burst, bufsz, (double)bufsz * 1000.0 / 44100.0);
+            LOG("[audio] salida abierta: %d Hz, ráfaga %d, búfer %d (%.0f ms), capacidad %d, xruns %d",
+                AAudioStream_getSampleRate(stream), burst, bufsz, (double)bufsz * 1000.0 / 44100.0,
+                cap, AAudioStream_getXRunCount(stream));
             return;
         }
         AAudioStream_close(stream);
@@ -664,6 +686,32 @@ static void frame_pacing(void) {
     g_pace_ge_cpu0 = ge_cpu; g_pace_ge_wait0 = ge_wait;
 }
 
+/* PES11_VFPU_LOG=1: cada 60 cuadros, cuántas operaciones VFPU de cada tipo ejecuta el juego; es
+ * la medida para decidir la siguiente reescritura (NEON/copias) sin adivinar. */
+static void vfpu_log(void) {
+    static int on = -1;
+    static uint64_t last[PSP_VFPU_OP_KINDS], last_f;
+    if (on < 0) on = getenv("PES11_VFPU_LOG") != NULL;
+    if (!on) return;
+    const uint64_t f = psp_display_flips();
+    uint64_t now[PSP_VFPU_OP_KINDS];
+    psp_vfpu_op_counts(now);
+    if (f - last_f >= 60) {
+        static const char *const N[] = { "add", "sub", "mul", "dot", "scl", "vtfm", "vhtfm", "mmul",
+                                         "mscl", "v4", "lv.q", "sv.q" };
+        uint64_t total = 0;
+        for (int i = 0; i < PSP_VFPU_OP_KINDS; i++) total += now[i] - last[i];
+        const uint64_t per = f - last_f ? f - last_f : 1;
+        fprintf(stderr, "[vfpu] %llu ops/frame:", (unsigned long long)(total / per));
+        for (int i = 0; i < PSP_VFPU_OP_KINDS; i++)
+            if (now[i] != last[i])
+                fprintf(stderr, " %s %llu", N[i], (unsigned long long)((now[i] - last[i]) / per));
+        fputc('\n', stderr);
+        memcpy(last, now, sizeof last);
+        last_f = f;
+    }
+}
+
 /* Núcleo actual del hilo (syscall getcpu; bionic no declara sched_getcpu sin _GNU_SOURCE). */
 static int current_cpu(void) {
     unsigned cpu = 0;
@@ -674,6 +722,7 @@ static void on_flip(void) {
     atomic_store(&g_game_cpu, current_cpu());
     scene_audio_watch();
     frame_pacing();
+    vfpu_log();
     {
         static int hint = -1;
         if (hint < 0) { const char *h = getenv("PES11_HINT"); hint = !(h && *h == '0'); }
@@ -1201,11 +1250,55 @@ static void update_hidden(struct android_app *app) {
     atomic_store(&g_hide, g_controls_mode == 2 || (g_controls_mode == 0 && gamepad_connected(app)));
 }
 
+/* Optional <files>/env.txt: KEY=VALUE lines applied to the environment before the runtime reads
+ * its switches (PES11_SLOW_MS, PES11_AUDIO_MMAP, PES11_VFPU_LOG, ...), as in PES 6. */
+static void load_env(const char *dir) {
+    char path[768], line[2096];
+    snprintf(path, sizeof path, "%s/env.txt", dir);
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        f = fopen(path, "w");
+        if (f) {
+            fputs("# PES11Recomp: una CLAVE=VALOR por línea; quita # para activarla.\n"
+                  "#PES11_SLOW_MS=40\n#PES11_VFPU_LOG=1\n#PES11_AUDIO_MMAP=0\n"
+                  "#PES11_AUDIO_BURSTS=4\n#PES11_REFRESH=0\n#PES11_HINT=0\n"
+                  "#PES11_SPIN=1\n#PES11_GL_TIMING=1\n#PES11_SLOW_LOG=1\n", f);
+            fclose(f);
+        }
+        return;
+    }
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0] == '#' || !line[0]) continue;
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        setenv(line, eq + 1, 1);
+        fprintf(stderr, "env: %s\n", line);
+    }
+    fclose(f);
+}
+
+/* 60 Hz parejo en paneles de 90/120 Hz (API 30; PES11_REFRESH=0 lo deja al sistema). */
+static void set_window_refresh(ANativeWindow *w) {
+    if (!w) return;
+    const char *rf = getenv("PES11_REFRESH");
+    if (rf && *rf == '0') return;
+    typedef int32_t (*set_fr_t)(ANativeWindow *, float, int8_t);
+    set_fr_t set_fr = (set_fr_t)dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
+    if (set_fr) set_fr(w, 60.0f, 1 /* FIXED_SOURCE */);
+}
+
 static void start(struct android_app *app) {
     if (g_running || !g_want) return;
     mkdir(ROOT, 0775);
     static char logbuf[1 << 16];
     if (freopen(ROOT "/log.txt", "w", stderr)) setvbuf(stderr, logbuf, _IOFBF, sizeof logbuf);
+    static int env_loaded;
+    if (!env_loaded) {
+        env_loaded = 1;
+        if (app->activity->internalDataPath) load_env(app->activity->internalDataPath);
+    }
     menu_choices();
     if (access(g_iso, R_OK)) {
         show_message(NO_ISO);
@@ -1242,6 +1335,7 @@ static void start(struct android_app *app) {
 
 static void on_cmd(struct android_app *app, int32_t cmd) {
     if (cmd == APP_CMD_INIT_WINDOW && app->window) {
+        set_window_refresh(app->window);
         pthread_mutex_lock(&g_lock);
         g_want = app->window;
         pthread_cond_broadcast(&g_cond);
