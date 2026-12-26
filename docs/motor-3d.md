@@ -50,7 +50,11 @@ la iluminación horneada del GE.
 - Integrar el motor en los hosts Android/escritorio con swapchain y en el bucle del juego.
 - Skinning, morphs y animación en el motor; después 2D/UI/vídeo y retirada de GE.
 
-## Supuestos implementados (heredados de PES 6 o del conversor; pendientes de validar con PES 2011)
+## Supuestos heredados de PES 6 (NO son verdad establecida; prohibido usarlos como base)
+
+Regla del proyecto: nada se implementa por aproximación, heurística o invención. Esta lista
+son deudas de verificación: cada punto se contrasta con PES 2011 (binario/datos/PPSSPP o
+Ghidra) antes de darlo por bueno; lo que no se pueda verificar no se implementa.
 
 1. **El motor asume que PES 6 y PES 2011 comparten semántica de render Vulkan:** se copió
    `runtime/render` de PES 6 y solo se cambió el cargador a `.p11m`. Compila y dibuja el
