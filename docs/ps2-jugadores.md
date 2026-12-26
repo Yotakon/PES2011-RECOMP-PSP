@@ -76,6 +76,21 @@ python3 tools/anim_ps2_a_p11m.py ~/ps2work/0_text.afs --todos assets/players_ps2
   con las de `0_text.afs` en 124, 497, 742, 1174 y 1178.
 - Bloques del `.p11m`: `SKEL` (19 huesos de la entrada 1187), `ANIM v2` y `META`.
 
+### Verificación modelo + todas las animaciones (26/12/2026)
+
+`tools/verificar_ps2_jugador.py` comprueba el conjunto completo en
+`assets/players_ps2/`:
+
+- **73/73 cuerpos válidos**, todos con `GEOM vfmt 1`, 19 huesos y el **mismo bloque
+  `SKEL` byte a byte** (2668 B); todos los joints < 19.
+- **212/212 animaciones válidas** con el **mismo `SKEL`** que los cuerpos: no hace
+  falta retarget ni conversión; las pistas se hicieron para ese esqueleto.
+- **2860 pistas válidas**: se validan los 19 cuaterniones unitarios y la posición de
+  raíz de los **310 283 fotogramas**, y se evalúa la pose completa (raíz `q0·FLIP`,
+  posición `(x,−y,z)`, jerarquía de padres) en primer/medio/último fotograma: 0 errores.
+- El cuerpo de alta poligonía contiene todos sus trozos y categorías (67 trozos, 57
+  materiales en 1187); el LOD bajo (bloque 1) sigue fuera del `.p11m`.
+
 ## Pendiente
 
 - Texturas de kit/piel y estado de material PS2; LOD bajo de cuerpos (bloque 1).
