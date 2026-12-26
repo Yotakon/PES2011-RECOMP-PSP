@@ -583,3 +583,28 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - **60 fps nativos siempre activos** (sin opción en el menú): engancha `0x088FD868` para pedir el modo 0 (60 Hz) del propio juego, salta el limitador (`0x08810D44`, rama de `0x08810D48`) y deja la tabla de pasos `0x08AA92B4` = `{60, 50}`, como la de PS2 `0x003FD838`. Un paso de lógica y una lectura de mando por vblank, sin doble paso.
 - Referencia PS2 (`SLUS_219.42`, Ghidra): `0x0026E5B0` llama a `0x0026E4A0` con modo 0 = 60 Hz; el mando se actualiza una vez por bucle (`0x0014FA70` -> `0x00150150` -> `0x00150240`) y su tabla de repetición `0x003FEA20` coincide con la PSP `0x08AA9B04` (14/4 cuadros en el perfil 1); a 60 Hz el mando se lee una vez por cuadro (16,7 ms), como en PS2.
 - Probado en host: el arranque con savedata llama al reloj real y el hook registra `modo 2 -> modo 0`; llamada directa a `0x088FD868` con modo 2 -> `Hz=60`, factor `1.0`, divisor `256`; el site hook del limitador queda enlazado. Sin probar en partido (el arranque con savedata tiene un `bad write32` en 0x0 que también ocurre con el modo anterior de 30 Hz).
+
+## Avance 2026-12-26: control de partido PS2 (instantánea, R1, L2 y puertos)
+
+- **Instantánea de entrada**: localizadas las equivalentes PS2/PSP: PS2 `game.ovl` `0x00A113D0`
+  (instantánea 8 × 24 B en `0x00D2F580`, tabla de 28 bits en `0x00D11870`, llamada desde EBOOT
+  `0x00264E20`) y PSP `0x08FA5258` (instantánea en `0x092B58A0`, tabla en `0x09298F98`).
+  `tools/ovl_recomp.py` admite ahora ganchos versionados de overlay en `tools/hooks_ovl/`;
+  `game.ovl` engancha `0x08FA5258` (`ps2_snapshot`) y el sitio `0x08FA5B20` (`ps2_no_r1_convert`).
+- **L2**: la tabla PSP mapeaba el bit de acción 8 desde SELECT; la PS2 lo mapea desde L2 (bit 8).
+  El hook `ps2_snapshot` deja la tabla PS2 completa en `0x09298F98`, con lo que L2 recupera el
+  tratamiento de estrategia/nivel de las funciones de partido.
+- **R1 repetido**: PS2 `0x00A119E0` no convierte R1; el estado con balón PS2 `0x00B25E74` (PSP
+  `0x090B7B78`) sube `[+0x50]` con cada R1 pulsado (máx. 3) y ese contador entra en la velocidad
+  de avance. Se anula la conversión PSP R1→R2 del bloque `0x08FA5B0C..0x08FA5BE4` forzando `$t0=0`
+  en `0x08FA5B20`; el resto de la función queda igual.
+- **8 puertos y presiones**: HLE guarda estado y presiones por puerto (`psp_ctrl_set_ps2_port` /
+  `psp_ctrl_get_ps2_port`); el hook traduce `(a0=s4>>2, a1=s4&3)` con la inversa de `0x08AA9B1C`.
+  `0x088220EC` conserva las presiones de L1/R1/L2/R2 (bytes +16..+19 del paquete); el hook las
+  rellena. Android manda L2/R2 por eje con su presión 0..255 y la cruceta/gatillos por eje ya no
+  dependen de `mando.txt`.
+- **Pruebas**: `game.ovl` recompilado con los ganchos; `build/test_ps2pad` pasa (tabla PS2 en
+  `0x09298F98`, sitio `0x08FA5B20` deja `$t0=0`, puerto lógico 1 con botones/ejes/presiones
+  propios y puerto 2 sin pulsar, compatibilidad `psp_ctrl_set`); el binario headless arranca 8 s
+  sin errores y enlaza `psp_orig_ps2_snapshot` y los dos hooks. Queda pendiente la prueba en
+  partido/dispositivo y localizar la predicción del balón a 60 Hz de PS2 2011.

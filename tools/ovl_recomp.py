@@ -166,6 +166,9 @@ def emit(o):
     else:
         env.pop("ALLEGREX_TUNABLES", None)
     hk = os.path.join(ROOT, "build/names", "hooks_" + o["name"].replace(".ovl", ".txt"))
+    if not os.path.exists(hk):
+        # Ganchos versionados del port (funciones y sitios reemplazables).
+        hk = os.path.join(ROOT, "tools", "hooks_ovl", o["name"] + ".txt")
     if os.path.exists(hk):      # replaceable functions of this overlay (docs/25 §3)
         env["ALLEGREX_HOOKS"] = hk
     else:

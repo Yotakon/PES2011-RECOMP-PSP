@@ -93,3 +93,51 @@ El EBOOT de PSP conserva el mismo módulo de mando de PS2 (estado de 88 bytes en
 - [x] CI de Android (run `51817328910`, commit `431a42d`): compila el APK arm64 con Vulkan
   (`Recompilar a C`, `APK arm64-v8a` y publicación correctos).
 - [ ] Prueba en partido en dispositivo: L2/R2, stick derecho y tiempos de pulsación (pendiente).
+
+## 5. Sistema de control de partido PS2 frente a PSP (2026-12-26)
+
+- **Instantánea de entrada**: PS2 `game.ovl` (`ps2_over/031.bin`, base `0x0099C000`) construye en
+  `0x00A113D0` una instantánea por puerto en `0x00D2F580` (8 × 24 B): 4 palabras de máscaras
+  (pulsado, soltado, mantenido, repetición) y 8 bytes de direcciones de sticks en `+0x10..+0x17`.
+  La llama el paso de partido del EBOOT `0x00264E20` (tras `0x00264E10`). Su tabla de expansión de
+  28 bits está en `0x00D11870`. PSP es equivalente en `0x08FA5258` (instantánea en `0x092B58A0`,
+  tabla en `0x09298F98`, llamada desde `0x088F3E4C`).
+- **Diferencia de mapa de botones**: la tabla PS2 `0xD11870` es
+  `{0..15, 12,13,14,15, 13,14,15,12, 11,9,14,12}`; la PSP cambia el bit 8 para que salga de
+  SELECT (bit 0) en vez de L2 (bit 8), el 25 de L1 en vez de R2 y los alias 20..23 de botones de
+  acción a cruceta. El port escribe la tabla PS2 en `0x09298F98` mediante el hook de
+  `0x08FA5258` (`ps2pad.c`, `ps2_snapshot`), de modo que **L2 (0x100)** vuelve a ser el bit de
+  estrategia/nivel que comprueban las funciones de partido (p. ej. `0x08FA0910` y `0x08FA6250`).
+- **R1 repetido**: la actualización de entrada de jugador PS2 `0x00A119E0` (PSP `0x08FA5830`) copia
+  las máscaras de la instantánea en el objeto en `+0xB0` (mantenido) y `+0xB4` (pulsado), sin
+  convertir R1. El estado de jugador con balón (PS2 `0x00B25E74`, PSP `0x090B7B78`) lee
+  `[+0xB4] & 0x800` (R1 pulsado), incrementa `[+0x50]` y lo satura en 3; ese contador entra como
+  `+0x50 << 10` en el cálculo de velocidad/avance del balón, por lo que pulsar R1 repetidamente
+  acelera el avance sin cambiar de acción. La PSP añadió en `0x08FA5830` el bloque
+  `0x08FA5B0C..0x08FA5BE4` que, con 2 pulsaciones de R1 en 16 pasos, **borra R1 (0x800) y pone
+  R2 (0x200)**; por eso el port lo anula en el sitio `0x08FA5B20` (`ps2_no_r1_convert`, pone
+  `$t0=0` para que el bucle sólo cuente el cuadro actual y nunca llegue a 2).
+- **Puertos**: EBOOT PSP `0x088220EC` mapea el puerto lógico 0..7 a s4 con la tabla `0x08AA9B1C`
+  = `{0,4,1,2,3,5,6,7}` y llama a `0x08A3891C(a0=s4>>2, a1=s4&3, a2=paquete)`. El hook invierte
+  esa tabla para escribir el paquete de cada puerto lógico; HLE tiene 8 estados independientes
+  (`psp_ctrl_set_ps2_port` / `psp_ctrl_get_ps2_port`).
+- **Presiones**: `0x088220EC` sobrescribe las 8 presiones de RIGHT/LEFT/UP/DOWN/CÍRCULO/CUADRADO/
+  TRIÁNGULO/CRUZ con 0/255 a partir de los bits digitales, pero conserva las cuatro presiones de
+  L1/R1/L2/R2 en los bytes 16..19 del paquete de 32 B (`+16 L1, +17 R1, +18 L2, +19 R2`). El hook
+  escribe ahí las presiones 0..255 del puerto; `0x08821B8C` las traslada al estado procesado.
+- **Direcciones y sticks**: el paquete del puerto lleva `+4..5` stick derecho y `+6..7` izquierdo
+  (X/Y, centro 128); el procesado PS2 `0x08821B8C` genera 8 bytes de dirección en `+0x50..+0x57`
+  (izquierdo −/+, +, −/+, derecho −/+, +, −/+) con zona muerta 38 y bit analógico ≥97, y la
+  instantánea los copia a `+0x10..+0x17`. El procesado de ángulos PS2 `0x00A124F0` (PSP
+  `0x08FA6580`, llamado por el paso de partido) es el que consume esas direcciones por puerto.
+- **Android**: la cruceta y los gatillos que llegan como ejes usan directamente los bits PS2 y ya
+  no pasan por `mando.txt` (`key_bit`); los gatillos por eje (LTRIGGER/BRAKE y RTRIGGER/GAS) se
+  envían además como presión 0..255. `AXIS_Z/RZ` con respaldo por eje en `RX/RY` se mantiene.
+
+### Comprobado y pendiente
+- [x] Host (`build/test_ps2pad`): tabla PS2 en `0x09298F98` (28 palabras), sitio `0x08FA5B20`
+  deja `$t0=0`, puerto lógico 1 con botones/ejes/presiones propias, puerto lógico 2 sin pulsar,
+  compatibilidad `psp_ctrl_set`. `game.ovl` recompilado con `ps2_snapshot` y
+  `ps2_no_r1_convert`; arranque headless de 8 s sin errores.
+- [ ] Prueba en partido/dispositivo del avance con R1 repetido, L2 de estrategia/nivel, presiones
+  y stick derecho. La predicción del balón a 60 Hz de PS2 2011 sigue sin localizar/portar.

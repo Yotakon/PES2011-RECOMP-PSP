@@ -78,6 +78,7 @@ static int g_w, g_h, g_running, g_vk;
 static uint32_t g_frame[480 * 272];
 static atomic_uint g_touch, g_keys, g_hat;      /* botones PS2 pulsados por táctil, teclas y cruceta del mando */
 static uint8_t g_ax = 128, g_ay = 128, g_rx = 128, g_ry = 128;   /* sticks del mando físico */
+static atomic_uint g_axis_l2, g_axis_r2;        /* presión 0..255 de los gatillos analógicos */
 static atomic_int g_tap, g_back;                  /* toque y botón Atrás, para el menú de partidas */
 static _Atomic float g_tap_x, g_tap_y;
 static struct android_app *g_app;
@@ -251,7 +252,18 @@ static void update_pad(void) {
     const uint8_t ly = atomic_load(&g_nub_id[0]) >= 0 ? axis_u8(atomic_load(&g_nub_y[0])) : g_ay;
     const uint8_t rx = atomic_load(&g_nub_id[1]) >= 0 ? axis_u8(atomic_load(&g_nub_x[1])) : g_rx;
     const uint8_t ry = atomic_load(&g_nub_id[1]) >= 0 ? axis_u8(atomic_load(&g_nub_y[1])) : g_ry;
-    psp_ctrl_set_ps2(atomic_load(&g_touch) | atomic_load(&g_keys) | atomic_load(&g_hat), lx, ly, rx, ry);
+    const uint32_t buttons = atomic_load(&g_touch) | atomic_load(&g_keys) | atomic_load(&g_hat);
+    uint8_t press[16];
+    for (int i = 0; i < 16; i++) press[i] = 255;
+    if (!(atomic_load(&g_keys) & PAD_L2) && !(atomic_load(&g_touch) & PAD_L2)) {
+        const uint32_t p = atomic_load(&g_axis_l2);
+        if (p) press[8] = (uint8_t)p;
+    }
+    if (!(atomic_load(&g_keys) & PAD_R2) && !(atomic_load(&g_touch) & PAD_R2)) {
+        const uint32_t p = atomic_load(&g_axis_r2);
+        if (p) press[9] = (uint8_t)p;
+    }
+    psp_ctrl_set_ps2_port(0, buttons, lx, ly, rx, ry, press);
 }
 
 /* Se presenta una vez por fotograma entregado por el juego (cambio de framebuffer). */
@@ -1376,14 +1388,20 @@ static int32_t on_input(struct android_app *app, AInputEvent *ev) {
         g_ax = axis_u8(x); g_ay = axis_u8(y);
         g_rx = axis_u8(rx); g_ry = axis_u8(ry);
         /* La cruceta y los gatillos que llegan como ejes pasan por el mismo mapeo que las teclas. */
-        const float lt = fmaxf(AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_LTRIGGER, 0),
-                               AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_BRAKE, 0));
-        const float rt = fmaxf(AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_RTRIGGER, 0),
-                               AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_GAS, 0));
+        const float lt = fmaxf(0.0f, fminf(1.0f, fmaxf(
+                AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_LTRIGGER, 0),
+                AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_BRAKE, 0))));
+        const float rt = fmaxf(0.0f, fminf(1.0f, fmaxf(
+                AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_RTRIGGER, 0),
+                AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_GAS, 0))));
+        atomic_store(&g_axis_l2, (uint32_t)(lt * 255.0f + 0.5f));
+        atomic_store(&g_axis_r2, (uint32_t)(rt * 255.0f + 0.5f));
+        /* Cruceta y gatillos por ejes usan los bits PS2 directamente: mando.txt
+         * sólo remapea las teclas, no la cruceta ni los ejes analógicos. */
         atomic_store(&g_hat,
-                (uint32_t)((hx < -0.5f ? key_bit(AKEYCODE_DPAD_LEFT) : hx > 0.5f ? key_bit(AKEYCODE_DPAD_RIGHT) : 0) |
-                (hy < -0.5f ? key_bit(AKEYCODE_DPAD_UP) : hy > 0.5f ? key_bit(AKEYCODE_DPAD_DOWN) : 0) |
-                (lt > 0.5f ? key_bit(AKEYCODE_BUTTON_L2) : 0) | (rt > 0.5f ? key_bit(AKEYCODE_BUTTON_R2) : 0)));
+                (uint32_t)((hx < -0.5f ? PAD_LEFT : hx > 0.5f ? PAD_RIGHT : 0) |
+                (hy < -0.5f ? PAD_UP : hy > 0.5f ? PAD_DOWN : 0) |
+                (lt > 0.5f ? PAD_L2 : 0) | (rt > 0.5f ? PAD_R2 : 0)));
         update_pad();
         return 1;
     }

@@ -157,8 +157,14 @@ uint32_t psp_ctrl_buttons(void);                  /* what the last psp_ctrl_set 
 /* PS2 DualShock 2 state (pressed bits): 0 select, 1 L3, 2 R3, 3 start, 4 up,
  * 5 right, 6 down, 7 left, 8 L2, 9 R2, 10 L1, 11 R1, 12 triangle, 13 circle,
  * 14 cross, 15 square; both sticks centered at 128. */
+#define PSP_CTRL_PORTS 8
 void psp_ctrl_set_ps2(uint32_t buttons, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry);
 void psp_ctrl_get_ps2(uint16_t *buttons, uint8_t *lx, uint8_t *ly, uint8_t *rx, uint8_t *ry);
+/* Estado por puerto lógico (0..7) y presiones 0..255 de los 16 botones (NULL = 255). */
+void psp_ctrl_set_ps2_port(int port, uint32_t buttons, uint8_t lx, uint8_t ly,
+                           uint8_t rx, uint8_t ry, const uint8_t *pressures);
+void psp_ctrl_get_ps2_port(int port, uint16_t *buttons, uint8_t *lx, uint8_t *ly,
+                           uint8_t *rx, uint8_t *ry, uint8_t *pressures);
 uint64_t psp_audio_blocks(void);
 
 void psp_threadman_init(void);

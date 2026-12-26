@@ -133,7 +133,8 @@ static void hle_ModuleOk(void)             { psp_ret(SCE_KERNEL_ERROR_OK); }
 static _Atomic uint32_t g_buttons;
 static _Atomic uint8_t  g_analog_x = 128, g_analog_y = 128;
 static uint32_t g_ctrl_frame;
-static _Atomic uint64_t g_ps2_state = 0x8080808000000000ull;   /* buttons, lx, ly, rx, ry */
+static _Atomic uint64_t g_ps2_state[PSP_CTRL_PORTS];   /* 8 puertos: botones, lx, ly, rx, ry */
+static _Atomic uint8_t  g_ps2_press[PSP_CTRL_PORTS][16];
 
 static uint64_t ps2_pack(uint32_t b, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry) {
     return (uint64_t)(b & 0xFFFFu) | (uint64_t)lx << 16 | (uint64_t)ly << 24 |
@@ -156,27 +157,48 @@ static uint32_t psp_from_ps2(uint32_t b) {
 
 uint32_t psp_ctrl_buttons(void) { return (uint32_t)atomic_load(&g_buttons); }
 
-void psp_ctrl_set(uint32_t buttons, uint8_t ax, uint8_t ay) {
-    atomic_store(&g_buttons, buttons & 0xFFFFu);
-    atomic_store(&g_analog_x, ax);
-    atomic_store(&g_analog_y, ay);
-    atomic_store(&g_ps2_state, ps2_pack(ps2_from_psp(buttons), ax, ay, 128, 128));
+static int ps2_port(int port) { return port < 0 ? 0 : port >= PSP_CTRL_PORTS ? PSP_CTRL_PORTS - 1 : port; }
+
+void psp_ctrl_set_ps2_port(int port, uint32_t buttons, uint8_t lx, uint8_t ly,
+                           uint8_t rx, uint8_t ry, const uint8_t *pressures) {
+    port = ps2_port(port);
+    atomic_store(&g_ps2_state[port], ps2_pack(buttons, lx, ly, rx, ry));
+    for (int i = 0; i < 16; i++)
+        atomic_store(&g_ps2_press[port][i], pressures ? pressures[i] : 255u);
+    if (port == 0) {
+        atomic_store(&g_buttons, psp_from_ps2(buttons));
+        atomic_store(&g_analog_x, lx);
+        atomic_store(&g_analog_y, ly);
+    }
 }
 
 void psp_ctrl_set_ps2(uint32_t buttons, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry) {
-    atomic_store(&g_ps2_state, ps2_pack(buttons, lx, ly, rx, ry));
-    atomic_store(&g_buttons, psp_from_ps2(buttons));
-    atomic_store(&g_analog_x, lx);
-    atomic_store(&g_analog_y, ly);
+    psp_ctrl_set_ps2_port(0, buttons, lx, ly, rx, ry, NULL);
 }
 
-void psp_ctrl_get_ps2(uint16_t *buttons, uint8_t *lx, uint8_t *ly, uint8_t *rx, uint8_t *ry) {
-    const uint64_t s = atomic_load(&g_ps2_state);
+void psp_ctrl_get_ps2_port(int port, uint16_t *buttons, uint8_t *lx, uint8_t *ly,
+                           uint8_t *rx, uint8_t *ry, uint8_t *pressures) {
+    port = ps2_port(port);
+    const uint64_t s = atomic_load(&g_ps2_state[port]);
     if (buttons) *buttons = (uint16_t)(s & 0xFFFFu);
     if (lx) *lx = (uint8_t)(s >> 16);
     if (ly) *ly = (uint8_t)(s >> 24);
     if (rx) *rx = (uint8_t)(s >> 32);
     if (ry) *ry = (uint8_t)(s >> 40);
+    if (pressures)
+        for (int i = 0; i < 16; i++) pressures[i] = atomic_load(&g_ps2_press[port][i]);
+}
+
+void psp_ctrl_get_ps2(uint16_t *buttons, uint8_t *lx, uint8_t *ly, uint8_t *rx, uint8_t *ry) {
+    psp_ctrl_get_ps2_port(0, buttons, lx, ly, rx, ry, NULL);
+}
+
+void psp_ctrl_set(uint32_t buttons, uint8_t ax, uint8_t ay) {
+    atomic_store(&g_buttons, buttons & 0xFFFFu);
+    atomic_store(&g_analog_x, ax);
+    atomic_store(&g_analog_y, ay);
+    /* El paquete PS2 de los puertos 1..7 sigue aparte; PSP L/R -> L1/R1 en el 0. */
+    psp_ctrl_set_ps2_port(0, ps2_from_psp(buttons), ax, ay, 128, 128, NULL);
 }
 
 static void hle_CtrlSet(void) { psp_ret(SCE_KERNEL_ERROR_OK); }
@@ -262,7 +284,10 @@ void psp_misc_reset(void) {
     atomic_store(&g_buttons, 0);
     atomic_store(&g_analog_x, 128);
     atomic_store(&g_analog_y, 128);
-    atomic_store(&g_ps2_state, ps2_pack(0, 128, 128, 128, 128));
+    for (int p = 0; p < PSP_CTRL_PORTS; p++) {
+        atomic_store(&g_ps2_state[p], ps2_pack(0, 128, 128, 128, 128));
+        for (int i = 0; i < 16; i++) atomic_store(&g_ps2_press[p][i], 255u);
+    }
     g_ctrl_frame = 0;
     memset(g_audio, 0, sizeof g_audio);
     g_audio_blocks = 0;

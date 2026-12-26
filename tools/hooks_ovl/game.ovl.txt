@@ -1,0 +1,4 @@
+# game.ovl: paridad con el sistema de control de PS2 2011.
+# Tabla de expansión de entrada (0x09298F98) y R1 repetido (sin conversión a R2).
+08FA5258 ps2_snapshot
+08FA5B20 ps2_no_r1_convert site
