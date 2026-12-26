@@ -35,8 +35,22 @@ keys = keys.ljust((len(keys) + 3) & ~3, b'\0'); kt = 20 + len(ix)
 open(sys.argv[1], 'wb').write(struct.pack('<4sIIII', b'\0PSF', 0x101, kt, kt + len(keys), len(items)) + ix + keys + data)
 P
     printf '[General]\nEncryptSave = False\n' > ms/PSP/SYSTEM/ppsspp.ini; cp ms/PSP/SYSTEM/ppsspp.ini extra.ini
-    timeout 1200 "$bin" --graphics=software --memstick "$PWD/ms" --appendconfig="$PWD/extra.ini" --press "$press" \
-        --screenshot-at "${shots%,}" --timeout-emulated $(( ${FIN:-300} + 1 )) --timeout-wall 1180 "$ISO" > log 2>&1 || true
+    # PP_DUMP_AUDIO=out.wav graba la mezcla final del emulador. PP_LOG=d|v guarda en log solo las líneas
+    # de audio/ATRAC del emulador (--log -d/-v) y los avisos de captura, en vez de todo su registro.
+    # PP_REALTIME=1 emula a velocidad PSP (sin él, los hilos de audio se desacoplan del reloj real).
+    extra=(); rt=()
+    [ -n "${PP_DUMP_AUDIO:-}" ] && extra+=("--dump-audio" "$PP_DUMP_AUDIO")
+    [ -n "${PP_REALTIME:-}" ] && rt+=("--realtime")
+    if [ -n "${PP_LOG:-}" ]; then
+        timeout 1200 "$bin" --log "-${PP_LOG}" --graphics=software --memstick "$PWD/ms" "${rt[@]}" "${extra[@]}" \
+            --appendconfig="$PWD/extra.ini" --press "$press" --screenshot-at "${shots%,}" \
+            --timeout-emulated $(( ${FIN:-300} + 1 )) --timeout-wall 1180 "$ISO" 2>&1 \
+            | grep --line-buffered -E '\[(Atrac|sceAtrac|sceAudio)\]|Screenshot saved|TIMEOUT' > log || true
+    else
+        timeout 1200 "$bin" --graphics=software --memstick "$PWD/ms" "${rt[@]}" "${extra[@]}" \
+            --appendconfig="$PWD/extra.ini" --press "$press" --screenshot-at "${shots%,}" \
+            --timeout-emulated $(( ${FIN:-300} + 1 )) --timeout-wall 1180 "$ISO" > log 2>&1 || true
+    fi
 else
     # Vblanks de la recompilación: X, X, START y luego una X cada 1800.
     # Secuencia con la que se entro a un amistoso y se capturaron comentarios (docs/comentarios_msound.md):

@@ -171,6 +171,14 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   de juego), acompasada por `sceAudioOutputBlocking`; el `Release` del ATRA llega 0,03–1,35 s
   después de `fin`, sin pérdida. El PAD de `tools/partido.sh` está en vblancos de 30 Hz: con el
   reloj de 60 Hz se pasa por `PAD=...`.
+- **Verificación en PPSSPPHeadless** (`tools/partido.sh original` con `PP_REALTIME=1 PP_LOG=d
+  PP_DUMP_AUDIO=out.wav` y `tools/pp_atrac_report.py`), partido de 301 s emulados: 20 streams
+  ATRAC, de ellos 14 voces MSOUND; 14/14 con `finish=1` y todas las muestras decodificadas, 0
+  liberadas antes de acabar y 0 solapes entre voces (ids 4414, 4426, 4402, 4470, 4524, 4006, 4053,
+  1621, 1520, 1164, 1549 y dos duraciones repetidas). El original se comporta igual que el recomp:
+  las frases se decodifican enteras y una tras otra; las pistas estéreo de `0SOUND` son las que
+  se cortan al cambiar de música/escena. Sin `--realtime` los hilos de audio de PPSSPP se
+  desacoplan del reloj y el registro no sirve para medir cortes.
 
 ## Avance 2026-12-25: subidas y draws unificados, menos esperas de GPU
 

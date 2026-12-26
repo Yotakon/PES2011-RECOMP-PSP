@@ -46,7 +46,33 @@ del EBOOT (hilos CRI ADXATR) y se mezcla en la salida por `audio.c`.
   marca terminada y el hash resuelve `id=0`.
 - `build/test_audio_latency` comprueba el colchón de 1536 muestras del mezclador.
 
-## Medición en partido
+## Verificación en PPSSPPHeadless (juego original)
+
+`PP_REALTIME=1 PP_LOG=d PP_DUMP_AUDIO=out.wav tools/partido.sh original DATA.BIN SALIDA
+PPSSPPHeadless` guarda en `log` las líneas `[Atrac]`, `[sceAtrac]` y `[sceAudio]` del emulador y
+la mezcla en `out.wav`. `tools/pp_atrac_report.py pp.log --index build/msound_index.tsv
+[--verbose]` reconstruye cada stream ATRAC (`SetDataAndGetID`, `GetSoundSample` =
+`end_sample - 1`, `GetChannel`, `GetBitrate`, `DecodeData`, `AddStreamData`, `Release`) y empareja
+cada voz (canal 1, bloque 192) con los IDs de MSOUND por su total de muestras.
+
+Captura de 301 s emulados (amistoso Austria–Austria, PAD de `partido.sh` original):
+
+- 20 streams ATRAC: 14 voces MSOUND y 6 pistas estéreo de `0SOUND` (música/ambiente).
+  **14/14 voces con `finish=1`** y muestras decodificadas = declaradas (+1 por la convención de
+  `soundSample`), 0 liberadas antes de acabar y **0 pares de voces abiertas a la vez** (0 solapes).
+- IDs resueltos por duración: 4414 (4,89 s), 4426 (2,79 s), 4402 (7,69 s), 4470 (6,92 s),
+  4524 (1,72 s), 4006 (2,62 s), 4053 (0,98 s), 1621 (1,08 s), 1520 (4,78 s), 1164 (5,32 s),
+  1549 (8,06 s); ambiguos por duración repetida: 2896/4389 (8,24 s) y 7 candidatos para 1,58 s
+  (el hash del recomp sí desempata). Las pistas estéreo sí se liberan sin `finish` al cambiar de
+  música o escena, como es normal.
+- Sin `--realtime`, PPSSPP desacopla los hilos de audio (decodifica en ráfagas y no completa las
+  voces), así que ese registro no sirve para medir cortes. Con `--realtime`, aunque el render
+  software del dispositivo no dé 60 fps, el audio va a ~1x (una voz de 1,72 s tardó 2,07 s en
+  decodificarse) y el resultado coincide con el recomp: voces completas y en serie.
+- `out.wav`: 301,03 s, 44,1 kHz, estéreo, 16 bits; es la mezcla completa (no se usó para separar
+  voces).
+
+## Medición en partido (recomp, host)
 
 Captura de host (`build/partido_msound`, 900 s de alarma, PAD que entra a un
 amistoso Austria–Austria y lo pausa a los ~180 s de juego; `PES11_MSOUND_LOG=1`,
