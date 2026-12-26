@@ -312,6 +312,25 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   `[dibujo]` baja a 4,8+10,8 ms frente a 6,1+14,0 ms. Falta probar en el Adreno 610 y confirmar los
   fps del dispositivo con el APK nuevo.
 
+## Avance 2026-12-26: modo High LOD (de PES-PSP)
+
+- En la rama `PES2011PSP` de PES-PSP (kitserver11, `EBOOT_Ultimate.BIN`) el modo High LOD es un
+  parche de datos del EBOOT: la tabla de 6 punteros de nivel de detalle en `0x08AD67A0` (seguida
+  del float `0x3D656042`) pasa de `0884F140 0884EFD0 0884EE60 0884ED0C 0884EBC8 0884EA84` a las
+  6 entradas en `0x0884F140` (`tools/patch_camara_pes2011.py --lod`). Con eso todos los jugadores
+  usan siempre la malla y la piel 256x128 (comprobado en `kitserver11/HALLAZGOS.md`: todos los PRIM
+  de cuerpo con la textura de LOD alto).
+- `runtime/common/highlod.c` aplica ese parche en la memoria del EBOOT al arrancar, después de
+  `pes2011_boot` (en Android y en escritorio, junto a `mode60` y `ps2pad`). Antes de tocar nada
+  comprueba que la tabla sea la del EBOOT original (md5 `c10b048b923d95a5ef9c0b90116cd400`) o que ya
+  esté aplicada; si es otra, avisa y no la modifica. En el log deja
+  `[highlod] activo: 6/6 entradas de 0x08AD67A0 al LOD alto (0x0884F140)`.
+- Pruebas en host: `build/test_highlod` con el `ULUS10553_EBOOT.BIN` real (segmentos ELF cargados
+  en la memoria emulada) lee la tabla original, la deja en 6/6 `0x0884F140`, la segunda llamada la
+  reconoce y con una entrada ajena avisa y no toca nada; el binario de escritorio arranca con
+  `[highlod] activo` seguido de `[mando]` y llega al `SIGALRM` sin errores. Falta probarlo en
+  partido/dispositivo.
+
 ## Tercer log del dispositivo (v0.41 Alfa, Adreno 610, 3x original)
 
 - **Entorno**: `Adreno (TM) 610`, Vulkan 1.1 (driver 1.1), resolución 3x (1440x816) en formato

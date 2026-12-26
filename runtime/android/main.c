@@ -27,6 +27,7 @@
 #include "ge.h"
 #include "iso_eboot.h"
 #include "mode60.h"
+#include "highlod.h"
 #include "ps2pad.h"
 #include "mpeg.h"
 #include "no_iso.h"
@@ -1048,6 +1049,7 @@ static void *game_thread(void *arg) {
         return NULL;
     }
     pes11_mode60_enable();
+    pes11_highlod_enable();
     pes11_ps2pad_enable();
     pthread_mutex_lock(&g_lock);
     apply_window();
