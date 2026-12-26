@@ -1,0 +1,128 @@
+name: Prueba headless
+
+# Compila solo en CI el binario de escritorio con PSP_MEM_FAST y lo ejecuta sin ventana con el
+# GE en Vulkan (lavapipe): debe arrancar, dibujar con el GE y dejar captura. Los registros van
+# a la release "registros". No compila en local ni publica APK.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/headless.yml', 'runtime/**', 'tools/**', 'third_party/**']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: headless
+  cancel-in-progress: true
+
+jobs:
+  headless:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      DATOS: Yotakon/PES-PSP
+    steps:
+      - name: Comprobar secreto
+        env:
+          T: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: '[ -n "$T" ] || { echo "::error::falta el secreto PRIVATE_REPO_TOKEN en este repo"; exit 1; }'
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Yotakon/PES-PSP
+          ref: PES2011PSP
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: build/datos
+          sparse-checkout: |
+            ULUS10553_EBOOT.BIN
+            OVER.cpk
+          sparse-checkout-cone-mode: false
+
+      - name: Herramientas
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake make clang zlib1g-dev python3-pil glslang-tools libvulkan-dev mesa-vulkan-drivers
+
+      - name: ISO
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: gh release download 2011 --pattern ULUS10553.iso --dir "$RUNNER_TEMP" -R $DATOS
+
+      - name: Recompilar a C (PSP_MEM_FAST)
+        run: |
+          mkdir -p build/prueba
+          tools/gen.sh build/datos/ULUS10553_EBOOT.BIN build/datos/OVER.cpk > build/prueba/headless-gen.log 2>&1 || { tail -40 build/prueba/headless-gen.log; exit 1; }
+
+      - name: Compilar y ejecutar headless (Vulkan/lavapipe)
+        run: |
+          set -euo pipefail
+          mkdir -p build/prueba build/spv build/obj build/run
+          S=runtime/common/shaders
+          for f in ge.vert ge.frag ov.vert ov.frag ge_pull.vert ge_tex.comp; do
+            glslangValidator -V --target-env vulkan1.1 -o "build/spv/$f.spv" "$S/$f" >/dev/null
+          done
+          python3 tools/spv2c.py build/spv/ge.vert.spv build/spv/ge.frag.spv build/spv/ov.vert.spv build/spv/ov.frag.spv build/spv/ge_pull.vert.spv build/spv/ge_tex.comp.spv build/spv/ge_vk_spv.h
+          INC="-DPSP_MEM_FAST -DPES11_USE_VK -DPES11_VK_HEADLESS -Ithird_party/psprecomp/include -Iruntime/desktop -Iruntime/common -Ibuild/gen -Ibuild/spv"
+          export INC
+          ls build/gen/*.c build/gen_ovl/*.c | xargs -P"$(nproc)" -I{} sh -c \
+              'clang -c -O0 -w $INC -Ibuild/gen_ovl "$1" -o "build/obj/$(basename "$1" .c).o"' _ {}
+          for f in ge boot mpeg h264 osk at3 audio atrac camera mode60 ps2pad; do
+            clang -c -O2 -w $INC "runtime/common/$f.c" -o "build/obj/$f.o"
+          done
+          clang -O1 -g $INC runtime/desktop/main.c runtime/desktop/overlays.c build/obj/*.o build/tk/libpsprecomp.a \
+              -lm -lpthread -lz -ldl -o build/run/pes2011-vk
+          nm build/run/pes2011-vk > "$RUNNER_TEMP/headless-symbols.txt"
+          grep -q ' psp_mem_base$' "$RUNNER_TEMP/headless-symbols.txt"
+          EBOOT=$PWD/build/datos/ULUS10553_EBOOT.BIN
+          ISO=$RUNNER_TEMP/ULUS10553.iso
+          if [ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]; then
+            export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          fi
+          set +e
+          ( cd build && PES11_DISC_ISO="$ISO" PES11_GPU=1 PES11_GE_SCALE=1 \
+              PES2011_BENCH_VBLANK=3000 PES2011_SHOTS=3000 \
+              timeout 600 run/pes2011-vk "$EBOOT" 60 ) > build/prueba/headless.log 2>&1
+          rc=$?
+          set -e
+          echo "exit=$rc" > build/prueba/headless-estado.txt
+          python3 - <<'PY'
+          from PIL import Image
+          im = Image.open("build/run/shot-03000.ppm")
+          im.save("build/prueba/headless-03000.png")
+          px = im.convert("L").getdata()
+          lit = sum(v > 40 for v in px) / len(px)
+          print(f"captura {im.size} iluminación {lit:.4f}")
+          assert lit > 0.005, "captura oscura"
+          PY
+          grep -q '\[60fps\] modo nativo activo' build/prueba/headless.log
+          grep -q 'ge_vk: .*Vulkan 1.1' build/prueba/headless.log
+          grep -q '\[bench\] vblanks=3000' build/prueba/headless.log
+          ! grep -Eiq 'bad access|scheduler deadlock|load failed|SIGSEGV' build/prueba/headless.log
+          python3 - <<'PY'
+          import re
+          s = open("build/prueba/headless.log", errors="replace").read()
+          m = re.search(r"ge gpu \(vulkan\): (\d+) primitives in (\d+) draw calls", s)
+          assert m, "falta el informe de Vulkan"
+          prims, draws = map(int, m.groups())
+          print(f"ge gpu: {prims} primitivas, {draws} draws")
+          assert prims > 0 and draws > 0, "el GE no dibujó en Vulkan"
+          PY
+          test "$rc" -eq 0
+
+      - name: Subir registros y captura
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build/prueba
+          echo "${{ job.status }} ${GITHUB_SHA::7} run ${{ github.run_id }}" > build/prueba/headless-run.txt
+          gh release view registros >/dev/null 2>&1 ||
+            gh release create registros --prerelease --latest=false --target "$GITHUB_SHA" --title "Registros de la última compilación" --notes "Capturas y registros de la prueba automática. No es una versión del juego." || true
+          find build/prueba -type f -size +0 | sort | while read -r f; do
+            gh release upload registros "$f" --clobber || echo "::warning::no se subió $f"
+          done
