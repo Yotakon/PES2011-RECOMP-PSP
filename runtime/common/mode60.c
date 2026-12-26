@@ -36,9 +36,6 @@ extern void psp_orig_frame_rate60(void);
 void (*psp_hook_frame_rate60)(void);
 void (*psp_site_limiter_skip)(void);
 
-/* Lo usan algunas lecturas con desplazamiento escalado del generador (ALLEGREX_MEM_SCALE). */
-int pes11_match_at_60;
-
 static int g_rate_logged;
 static int g_limiter_logged;
 
@@ -75,7 +72,6 @@ void pes11_mode60_enable(void) {
         fprintf(stderr, "[60fps] tabla 0x%08X inesperada: {%u, %u} (se esperaba {30, 25} o {60, 50})\n",
                 PSP_STEP_TABLE, (unsigned)now0, (unsigned)now1);
     }
-    pes11_match_at_60 = 1;
     psp_hook_frame_rate60 = frame_rate60_hook;
     psp_site_limiter_skip = limiter_skip_hook;
     fprintf(stderr, "[60fps] modo nativo activo (60 pasos/s, sin doble paso)\n");

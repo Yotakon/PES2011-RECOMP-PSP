@@ -1,4 +1,5 @@
 - Rendimiento: se lee `PES11_GBOX` una sola vez fuera del bucle por vértice y la APK queda no depurable con `profileable` explícito.
 - Audio: AAudio usa la ruta mmap cuando el dispositivo la ofrece (`PES11_AUDIO_MMAP=0` la desactiva) y ráfagas configurables con `PES11_AUDIO_BURSTS` (2 por defecto), registrando capacidad y xruns al abrir la salida.
 - Diagnóstico: `env.txt` en la carpeta interna aplica variables `PES11_*` al arrancar; `PES11_VFPU_LOG=1` imprime cada 60 cuadros las operaciones VFPU por tipo; `[slow]` e informe del GE incluyen el desglose de esperas Vulkan del hilo GE (flush, pic, fence, acquire, present, submit).
+- Actualizaciones: se retira la mecánica de escalado de desplazamientos de predicción ajena a PES 2011; la recompilación emite los desplazamientos originales del juego.
 - Controles: mapa de entrada de PS2 2011 para L2 de estrategia/nivel, R1 repetido para avanzar el balón (sin convertirlo en R2), 8 puertos con estado y presiones independientes 0..255 y gatillos analógicos en Android; la cruceta y los gatillos por eje ya no dependen de `mando.txt`.

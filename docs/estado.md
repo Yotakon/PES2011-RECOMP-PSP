@@ -632,11 +632,12 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   En total el `game.ovl` PSP tiene 145 lecturas `lwc1` no-stack con desplazamiento fijo en x/y/z
   (57 x[1], 48 z[1], 10 y[1], y 20 con índices 2/6/8/10/16/32 y -1/-2).
 - **Conclusión**: a 60 Hz con modo 0 la PSP ya usa el mismo `dt` (1/60 s) y los mismos índices
-  fijos que PES 2011 PS2. No se debe activar la lista `tools/names/pred_scale_game.txt` ni el
-  escalado `ALLEGREX_MEM_SCALE` heredado de PES 6: duplicaría el índice fijo (2/60 s) y daría
-  el doble de horizonte que PS2. Los accesos con base precalculada (`addiu base,balón,0x47C/
-  0x7FC/0xB7C` + índice dinámico, `lwc1` con desplazamiento 0) no se tocan. Queda pendiente la
-  confirmación en partido/dispositivo.
+  fijos que PES 2011 PS2; no necesita escalado. Se eliminó la mecánica heredada de PES 6
+  (`ALLEGREX_MEM_SCALE` en `emit.c`, variable `pes11_match_at_60` en `mode60.c` y su variable de
+  entorno en `ovl_recomp.py`): duplicaría el índice fijo (2/60 s) y daría el doble de horizonte
+  que PS2. Los accesos con base precalculada (`addiu base,balón,0x47C/0x7FC/0xB7C` + índice
+  dinámico, `lwc1` con desplazamiento 0) no se tocan. Queda pendiente la confirmación en
+  partido/dispositivo.
 
 ## 2026-12-26: objetivo motor nativo propio y Fase 0 (juego base)
 
