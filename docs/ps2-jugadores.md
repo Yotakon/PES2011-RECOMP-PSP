@@ -112,3 +112,20 @@ python3 tools/anim_ps2_a_p11m.py ~/ps2work/0_text.afs --todos assets/players_ps2
   124 sale la pose de brazos arriba (captura
   `assets/reference/render_ps2_body_1187_anim124.png`); el PPM del estadio 8885 sigue
   siendo idéntico bit a bit.
+
+## Previa de animacion (26/12/2026)
+
+`tools/previa_anim_ps2.py` genera hoja de contactos PNG y GIF usando `render_test`
+(modelo + pista de animacion). Probado con el modelo 0 de cuerpo PS2 (entrada 1185)
+y la pista 0 de la animacion 124 (181 fotogramas, 6 s):
+
+```sh
+VK_ICD_FILENAMES=$PREFIX/share/vulkan/icd.d/lvp_icd.aarch64.json \
+python3 tools/previa_anim_ps2.py --model assets/players_ps2/bodies/1185.p11m \
+  --anim assets/players_ps2/animations/124.p11m --track 0 \
+  --out assets/reference/previa_ps2_model0_anim124_t0
+```
+
+Salidas: `assets/reference/previa_ps2_model0_anim124_t0.png` (hoja 4x2) y `.gif`
+(61 fotogramas a 10 fps). El cuerpo se dibuja sin texto de kit/piel (blanco) porque
+esas texturas aun no estan empaquetadas; la deformacion es la animacion PS2 original.
