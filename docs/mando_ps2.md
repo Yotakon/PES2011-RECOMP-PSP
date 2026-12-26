@@ -139,6 +139,13 @@ El EBOOT de PSP conserva el mismo módulo de mando de PS2 (estado de 88 bytes en
   deja `$t0=0`, puerto lógico 1 con botones/ejes/presiones propias, puerto lógico 2 sin pulsar,
   compatibilidad `psp_ctrl_set`. `game.ovl` recompilado con `ps2_snapshot` y
   `ps2_no_r1_convert`; arranque headless de 8 s sin errores.
-- [ ] Prueba en partido/dispositivo del avance con R1 repetido, L2 de estrategia/nivel, presiones
-  y stick derecho. La predicción del balón PS2 2011 está verificada en binario: mismo predictor
-  y factor `1.0` a 60 Hz que la PSP en modo 0, con índices fijos sin escalar (ver `docs/estado.md`).
+- [x] Partido real en host headless (`PES11_GE_NODRAW=1`, savedata de `tools/partido.sh`):
+  la instantánea `0x08FA5258` se ejecuta desde el vblank 48317 y, tras pulsar X en el 49200 para
+  entrar en juego, la actualización de jugador `0x08FA5830` recibe R1+ARRIBA en `+0xB0`/`+0xB4`
+  como `0x01000810` (bit R1 `0x800`; `0x01000000` lo añade el remapeo `0x089328B4`). El contador
+  `+0x50` de `0x090B7B78` pasa por 0,1,2 y 3 con R1 pulsado. Doble pulsación de R1 a 9 vblancos:
+  con el hook `ps2_no_r1_convert` activo `+0xB0`/`+0xB4` siguen en `0x800`; en el harness con el
+  hook desactivado el bloque PSP los convierte a `0x200`. Ningún valor del partido contiene `0x200`.
+- [ ] Prueba en dispositivo del avance con R1 repetido, L2 de estrategia/nivel, presiones y stick
+  derecho. La predicción del balón PS2 2011 está verificada en binario: mismo predictor y factor
+  `1.0` a 60 Hz que la PSP en modo 0, con índices fijos sin escalar (ver `docs/estado.md`).

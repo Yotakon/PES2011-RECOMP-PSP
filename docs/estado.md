@@ -606,8 +606,8 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - **Pruebas**: `game.ovl` recompilado con los ganchos; `build/test_ps2pad` pasa (tabla PS2 en
   `0x09298F98`, sitio `0x08FA5B20` deja `$t0=0`, puerto lógico 1 con botones/ejes/presiones
   propios y puerto 2 sin pulsar, compatibilidad `psp_ctrl_set`); el binario headless arranca 8 s
-  sin errores y enlaza `psp_orig_ps2_snapshot` y los dos hooks. Queda pendiente la prueba en
-  partido/dispositivo.
+  sin errores y enlaza `psp_orig_ps2_snapshot` y los dos hooks. R1 confirmado en partido headless
+  el 2026-12-26 (ver la sección siguiente); queda pendiente la prueba en dispositivo.
 
 ## 2026-12-26: predicción del balón de PES 2011 PS2 verificada (no se escala a 60 Hz)
 
@@ -670,3 +670,23 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - **`.p11m` universal y pack `.p11p` (2026-12-26):** `tools/p11m.py` añade bloques SKEL(4), MORPH(5), ANIM(6) y LOD(7) con construccion/parseo/validacion; `tools/p11p.py` empaqueta/valida/extrae packs nativos y genera `assets/packs/base.p11p` con los 52 estadios (IDs `0x02000000|ID`, 108 MB, valido). Falta lector C de `.p11p` en el motor y convertir los demas modelos (cuerpos/caras/pelo/manos/balones) a `.p11m`.
 
 - **Motor 3D lee `.p11p` (2026-12-26):** `runtime/render/asset.c` detecta packs P11P (entrada tipo 2, zlib/CRC) además de `.p11m` sueltos; `render_test assets/packs/base.p11p ... --entry 0x020022B5` produce un PPM idéntico bit a bit al de `assets/stadiums/8885.p11m`. Probado en Termux/lavapipe.
+
+
+## 2026-12-26: R1 confirmado en partido headless y ventana de mapeo
+
+- **R1 en partido real (host headless, `PES11_GE_NODRAW=1`, savedata y PAD de `tools/partido.sh`)**:
+  la instantánea `0x08FA5258` empieza en el vblank 48317; tras pulsar X en el 49200 para entrar
+  en juego, la actualización de jugador `0x08FA5830` escribe `+0xB0`/`+0xB4` con `0x01000810`
+  para R1+ARRIBA (bit R1 `0x800`; el `0x01000000` extra lo añade el remapeo `0x089328B4`). El
+  contador `+0x50` leído en `0x090B7B78` toma los valores 0,1,2 y 3 con R1 pulsado. En las
+  pulsaciones dobles a 9 vblancos no aparece el bit R2 `0x200` en ningún registro de partida.
+- **Bypass R1→R2 comprobado en aislado**: con el hook `ps2_no_r1_convert` desactivado, dos
+  pulsaciones de R1 dentro de la ventana convierten `+0xB0`/`+0xB4` de `0x800` a `0x200` en el
+  frame de la segunda pulsación; con el hook activo (`$t0=0` en `0x08FA5B20`) se quedan en
+  `0x800`. Método: llamada directa a `0x08FA5830` con la instantánea preparada y la tabla de
+  jugador en cero. El PAD del host usa `psp_ctrl_set` (PSP R `0x200` -> PS2 R1 `0x800`), el mismo
+  camino que el mando táctil/físico de Android (`PAD_R1=0x800`).
+- **Ventana de mapeo**: `LauncherActivity.java` dibuja el panel de `MAPPING` en `x=140..1540`
+  (las demás pantallas conservan `236..1436`) para contener la rejilla 4×4 de botones
+  (`x=178..1504`, columnas de 318 px); comprobado con `javac` contra `android-34`. El APK se
+  compila en CI al subir el cambio.

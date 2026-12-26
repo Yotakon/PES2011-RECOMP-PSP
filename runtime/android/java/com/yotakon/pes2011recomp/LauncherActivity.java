@@ -476,7 +476,9 @@ public final class LauncherActivity extends Activity {
         items.clear();
         p.setStyle(Paint.Style.FILL);
         p.setColor(0xFF212121);
-        c.drawRoundRect(236, 60, 1436, 881, 22, 22, p);
+        /* El mapeo tiene cuatro columnas de 318 px (178..1504): su ventana es más ancha. */
+        final boolean map = screen == Screen.MAPPING;
+        c.drawRoundRect(map ? 140 : 236, 60, map ? 1540 : 1436, 881, 22, 22, p);
         p.setColor(GREEN);
         c.drawRect(286, 178, 1386, 182, p);
         if (screen == Screen.UPDATE) {
