@@ -92,8 +92,8 @@ banderas tienen su color correcto (vista previa `assets/reference/textures/check
   - `09C1DA50`: textura de fondo/menú, no es emblema.
   - `09DA42C0`: escudo licenciado del **Arsenal** (texto «Arsenal», rojo/dorado).
   - `09DA1610`: escudo licenciado del **Chelsea**.
-  El juego carga esos dos escudos de otra fuente (pendiente localizar su entrada);
-  570 tiene 207 escudos frente a los 209 de 566.
+  El juego carga esos dos escudos de otra fuente (indicado por el usuario: **option
+  file y UI**, no del banco 566/570); 570 tiene 207 escudos frente a los 209 de 566.
 - **Escala y alfa:** el juego usa las texturas de **64×64** también para los iconos de
   ~32 px de las listas y las reduce con **varias pasadas alfa** (en la captura las
   transiciones de la bandera de Austria tienen filas mezcladas). El PNG de 64×64 es
