@@ -607,7 +607,36 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   `0x09298F98`, sitio `0x08FA5B20` deja `$t0=0`, puerto lógico 1 con botones/ejes/presiones
   propios y puerto 2 sin pulsar, compatibilidad `psp_ctrl_set`); el binario headless arranca 8 s
   sin errores y enlaza `psp_orig_ps2_snapshot` y los dos hooks. Queda pendiente la prueba en
-  partido/dispositivo y localizar la predicción del balón a 60 Hz de PS2 2011.
+  partido/dispositivo.
+
+## 2026-12-26: predicción del balón de PES 2011 PS2 verificada (no se escala a 60 Hz)
+
+- **Modo 60 Hz**: en PS2 (`SLUS_219.42`) `0x0026E4A0` escribe el factor `60/Hz` en
+  `*(gp-0x7f0c)`: para el modo 0 (60 Hz) queda `1.0` (`0x0026E530..0x0026E55C`). En PSP
+  `0x088FD868` hace lo mismo en `0x08AE7A08`; el hook de `mode60.c` traduce la petición 2 (30 Hz)
+  a modo 0, así que en partido el factor es también `1.0` y la tabla de pasos es `{60, 50}`.
+- **Predictor**: PSP `0x08905A18`/`0x08905B14` recorre las 224 muestras de `ball+0x47C`
+  (x), `ball+0x7FC` (y) y `ball+0xB7C` (z) con `dt = factor/60` (`mul.s $f12,$f1,$f0` en
+  `0x08905B60`, factor leído en `0x08905B44..0x08905B54`); `0x08929DFC` divide el número de
+  pasos por el factor: 112 pasos a 30 Hz (factor 2) o 224 a 60 Hz (factor 1), de modo que el
+  horizonte total (112·2/60 = 224·1/60 = 3,73 s) no cambia. PS2 tiene el mismo predictor:
+  `0x002764F0..0x00276508` fija las bases `ball+0x47C/0x7FC/0xB7C`, `0x00276550..0x0027656C`
+  lee `*(gp-0x7f0c)` y multiplica `dt` por ese factor, y el llamador `0x002782A4` pasa 224 a
+  `0x0029BFA0`, que solo divide por el factor si no es `1.0` (igual que `0x08929DFC`).
+- **Índices fijos**: en `game.ovl` PS2 (`031.bin`, base `0x0099C000`) las lecturas fijas usan
+  los mismos desplazamientos que PSP, sin duplicar: p. ej. `0x00A8A230..0x00A8A238` carga el
+  puntero del balón con `lw $v0,-0x7e60($gp)` y lee `0x480($v0)` (x[1]) y `0xB80($v0)` (z[1]);
+  `0x00A3B0B4..0x00A3B0C8` hace lo mismo con índice dinámico `y[0]` (`lw` del puntero, `addu`,
+  `lwc1 0x7FC`). El recuento bruto de `lwc1` PS2 en `0x480` es 57 (x[1]), igual que las 57
+  lecturas fijas x[1] del `game.ovl` PSP; PS2 no tiene un conjunto equivalente en `0x488` (x[2]).
+  En total el `game.ovl` PSP tiene 145 lecturas `lwc1` no-stack con desplazamiento fijo en x/y/z
+  (57 x[1], 48 z[1], 10 y[1], y 20 con índices 2/6/8/10/16/32 y -1/-2).
+- **Conclusión**: a 60 Hz con modo 0 la PSP ya usa el mismo `dt` (1/60 s) y los mismos índices
+  fijos que PES 2011 PS2. No se debe activar la lista `tools/names/pred_scale_game.txt` ni el
+  escalado `ALLEGREX_MEM_SCALE` heredado de PES 6: duplicaría el índice fijo (2/60 s) y daría
+  el doble de horizonte que PS2. Los accesos con base precalculada (`addiu base,balón,0x47C/
+  0x7FC/0xB7C` + índice dinámico, `lwc1` con desplazamiento 0) no se tocan. Queda pendiente la
+  confirmación en partido/dispositivo.
 
 ## 2026-12-26: objetivo motor nativo propio y Fase 0 (juego base)
 

@@ -140,4 +140,5 @@ El EBOOT de PSP conserva el mismo módulo de mando de PS2 (estado de 88 bytes en
   compatibilidad `psp_ctrl_set`. `game.ovl` recompilado con `ps2_snapshot` y
   `ps2_no_r1_convert`; arranque headless de 8 s sin errores.
 - [ ] Prueba en partido/dispositivo del avance con R1 repetido, L2 de estrategia/nivel, presiones
-  y stick derecho. La predicción del balón a 60 Hz de PS2 2011 sigue sin localizar/portar.
+  y stick derecho. La predicción del balón PS2 2011 está verificada en binario: mismo predictor
+  y factor `1.0` a 60 Hz que la PSP en modo 0, con índices fijos sin escalar (ver `docs/estado.md`).
