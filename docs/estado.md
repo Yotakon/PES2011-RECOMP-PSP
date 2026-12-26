@@ -726,3 +726,5 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - **CI Ghidra game.ovl ok (2026-12-26):** workflow `ghidra_ps2.yml` run 51980317128 (3m13s), 4272 funciones; callgraph descargado en `build/ci_ghidra/game_callgraph.tsv`. No hay llamada directa a 0x1B1140/0x1B1BA0 desde game.ovl; exportado tambien callgraph EBOOT (`build/eboot_callgraph.tsv`, 9402 funciones) para cruzar APIs graficas. Detalle en `docs/ps2-jugadores.md`.
 
 - **Ghidra local tras CI (2026-12-26):** decompilados 0x395EA0/0x1F9850/0x1B19F0/0x1B1AE0: gestores de ranuras de textura/GS, no montaje de malla; siguiente busqueda en game.ovl por xrefs a 0x5613F0/0x5CCB74. Detalle en docs/ps2-jugadores.md.
+
+- **EBOOT local (2026-12-26):** `0x1F9FA0` = escena/partido (camara 0x1A5400/0x1A56E0 + callbacks game.ovl 0xA09430/0xA1D990/0xBA82A0/0xBD5F40/0xBF2500); `0x1F9C50` usa las ranuras de textura 0x1F9850. Candidatos a montaje en game.ovl. Detalle en docs/ps2-jugadores.md.

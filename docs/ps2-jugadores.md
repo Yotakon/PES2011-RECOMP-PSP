@@ -185,3 +185,5 @@ están en `0_text.afs` (1185-1335) y los kits en entradas K (6427+).
   siguiente candidato es el codigo del jugador en `game.ovl` que usa las ranuras
   de textura y la camara PS2 (`0x1A55F0/0x1A5670` documentadas en PES6), buscando
   referencias al slot de textura `0x5613F0` y a la estructura de huesos `0x5CCB74`.
+
+- **Siguiente capa EBOOT (local):** `0x1F9FA0` (1164 B) es la funcion de escena/partido: llama a camara `0x1A5400/0x1A56E0`, actualiza `0x1A1100/0x1ACE90/0x1F9E20/0x1F5990` y llama a `game.ovl` (`0xA09430`, `0xA1D990`, `0xBA82A0`, `0xBD5F40`, `0xBF2500`, etc.). `0x1F9850` (texturas/kit) lo usa `0x1F9C50`. Candidatos para el jugador en `game.ovl`: `0xA09430`, `0xA1D990`, `0xBA82A0`, `0xBD5F40`, `0xBF2500` (decompilar en el proyecto CI/local).
