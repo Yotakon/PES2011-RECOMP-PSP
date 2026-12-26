@@ -6,7 +6,7 @@ por git); aquí quedan los resultados y las herramientas.
 
 ## 0TEXT.cpk base
 
-- Origen: `PSP_GAME/USRDIR/0TEXT.cpk` de `ULUS10553.iso` (extraído a `assets/game/0TEXT.cpk`).
+- Origen: `PSP_GAME/USRDIR/0TEXT.cpk` de `ULUS10553.iso` (extraído a `assets/source/cpk/0TEXT.cpk`).
 - Tamaño: **232 660 802 B**; SHA-256 `39432edc0e3f07ff814d9d0580e40d4c83c5d80a74a0d0a75d51b1f10dce6cef`.
 - Contenedor: CPK con **ITOC** (sin TOC con nombres): 9110 entradas indexadas por ID.
   `tools/cpk.py` ahora soporta ITOC además de TOC; `tools/inventario_0text.py` mide cada
@@ -15,9 +15,9 @@ por git); aquí quedan los resultados y las herramientas.
 Comando:
 
 ```sh
-python3 tools/cpk.py list assets/game/0TEXT.cpk > assets/game/0text_list.txt
-python3 tools/inventario_0text.py assets/game/0TEXT.cpk \
-    --tsv assets/game/inventario_0text.tsv --resumen
+python3 tools/cpk.py list assets/source/cpk/0TEXT.cpk > assets/source/inventory/0text_list.txt
+python3 tools/inventario_0text.py assets/source/cpk/0TEXT.cpk \
+    --tsv assets/source/inventory/inventario_0text.tsv --resumen
 ```
 
 Resultado real (2026-12-26):
@@ -67,7 +67,7 @@ botines, y qué cuerpo usa cada jugador.
 ## Referencias visuales del GE actual
 
 - Captura base existente: `build/run/fb.ppm` (480x272, arranque/18xx vblancos; copia en
-  `assets/f0/ref_fb_20251225.ppm`).
+  `assets/reference/ge/ref_fb_20251225.ppm`).
 - Procedimiento para nuevas referencias por escena con el binario de escritorio:
   `PES2011_SHOTS=N` guarda `build/run/shot-<vblank>.ppm`, y `tools/partido.sh` /
   `tools/editar.sh` generan recorridos de partido y edición contra PPSSPPHeadless.

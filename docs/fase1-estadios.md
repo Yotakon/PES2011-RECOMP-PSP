@@ -11,9 +11,9 @@ Conversor inicial de estadios de PES 2011 PSP (`0TEXT.cpk`) a nuestro formato
   Probado con `0TEXT.cpk` real; `--bin` y CPK dan el mismo archivo byte a byte.
 
 ```sh
-python3 tools/estadio_a_p11m.py assets/game/0TEXT.cpk 8885 assets/p11m/estadios/8885.p11m
-python3 tools/p11m.py validate assets/p11m/estadios/8885.p11m
-python3 tools/estadio_a_p11m.py assets/game/0TEXT.cpk --todos assets/p11m/estadios --resumen
+python3 tools/estadio_a_p11m.py assets/source/cpk/0TEXT.cpk 8885 assets/stadiums/8885.p11m
+python3 tools/p11m.py validate assets/stadiums/8885.p11m
+python3 tools/estadio_a_p11m.py assets/source/cpk/0TEXT.cpk --todos assets/stadiums --resumen
 ```
 
 ## Contenedor de estadio PSP (medido)
