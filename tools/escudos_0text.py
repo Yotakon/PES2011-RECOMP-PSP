@@ -11,14 +11,17 @@ Formato medido: cabecera; +0x24 = lado (32/64); +0x30 = n banderas; +0x38 = n es
 +0x40 = n plantillas (12). Los datos son flujos zlib consecutivos que descomprimen a
 lado*lado bytes de indices de 8 bits; al final de la entrada hay 3 paletas RGBA de
 256 colores (1024 B cada una): paleta 0 banderas, paleta 1 escudos, paleta 2 plantillas
-(patrones de estilo de bandera en gris). 569/573 son 12 mascaras binarias de estilo
-(1/2) sin paleta y se exportan como PNG en gris (0/255). Los indices van en orden
-lineal (el primer byte es el pixel (0,0)).
+(patrones de estilo de bandera en gris); 567/568/571/572 traen una sola paleta final.
+Las paletas van en orden CSM1 (se deshace: bloques 8..15 <-> 16..23 por grupo de 32)
+y el alfa es de 7 bits (0x80 = opaco) que se escala x2. 569/573 son 12 mascaras
+binarias de estilo (1/2) sin paleta y se exportan como PNG en gris (0/255). Los
+indices van en orden lineal (el primer byte es el pixel (0,0)).
 
 Uso:
   escudos_0text.py info 0TEXT.cpk
   escudos_0text.py extract 0TEXT.cpk DIR [--id 566|570|...]
   escudos_0text.py extract 0TEXT.cpk DIR --todos
+  escudos_0text.py preview 0TEXT.cpk DIR   # hojas 32/64 y 64->32 en 4 pasadas alfa
 """
 import argparse
 import os
@@ -172,6 +175,92 @@ def extract_one(b, rid, outdir):
     return h, total
 
 
+def _rgba_img(idx, pal, side):
+    from PIL import Image
+    im = Image.new("RGBA", (side, side))
+    im.putdata([tuple(pal[i * 4:i * 4 + 4][:3]) + (min(255, pal[i * 4 + 3] * 2),)
+                for i in idx])
+    return im
+
+
+def _down_alpha_4passes(im, lado):
+    """Baja 2x con 4 pasadas alfa (promedio 2x2 ponderado por alfa)."""
+    from PIL import Image
+    src = im.load()
+    px = []
+    for y in range(lado):
+        for x in range(lado):
+            sa = sr = sg = sb = 0
+            for dy in (0, 1):
+                for dx in (0, 1):
+                    r, g, b, a = src[2 * x + dx, 2 * y + dy]
+                    sa += a
+                    sr += r * a
+                    sg += g * a
+                    sb += b * a
+            if sa:
+                px.append((sr // sa, sg // sa, sb // sa, sa // 4))
+            else:
+                px.append((0, 0, 0, 0))
+    out = Image.new("RGBA", (lado, lado))
+    out.putdata(px)
+    return out
+
+
+def preview(cpk_path, outdir):
+    """Hojas de vista previa a tamaño nativo y comparativa 64->32 en 4 pasadas alfa."""
+    from PIL import Image
+    os.makedirs(outdir, exist_ok=True)
+    datos = {}
+    for rid in (566, 570):
+        b = load_entry(cpk_path, rid)
+        h = parse_header(b)
+        side = h["side"]
+        pal = palettes(b)
+        st = find_streams(b, side * side)
+        grupos = {}
+        k = 0
+        for name, pi, n in (("flags", 0, h["nflags"]), ("emblems", 1, h["nemblems"]),
+                            ("templates", 2, h["ntemplates"])):
+            grupos[name] = [_rgba_img(st[k + i][1], pal[pi], side) for i in range(n)]
+            k += n
+        datos[side] = grupos
+
+    def hoja(imgs, cols=12, cell=68, lado=64):
+        rows = (len(imgs) + cols - 1) // cols
+        sh = Image.new("RGB", (cols * cell, rows * cell), (28, 28, 28))
+        for i, im in enumerate(imgs):
+            bg = Image.new("RGBA", (lado, lado), (28, 28, 28, 255))
+            bg.alpha_composite(im)
+            sh.paste(bg.convert("RGB"), ((i % cols) * cell + 2, (i // cols) * cell + 2))
+        return sh
+
+    for lado, grupos in datos.items():
+        for g in ("flags", "emblems"):
+            if grupos[g]:
+                hoja(grupos[g], lado=64 if lado == 64 else 48).save(
+                    os.path.join(outdir, "prev_%d_%s.png" % (lado, g)))
+    # comparativa: 8 escudos 64 nativo | 64->32 4 pasadas | 32 nativo (todo a 64 px de celda)
+    sel = range(min(8, len(datos[64]["emblems"])))
+    comp = Image.new("RGB", (8 * 70, 3 * 70), (28, 28, 28))
+    for i in sel:
+        e64 = datos[64]["emblems"][i]
+        e64_32 = _down_alpha_4passes(e64, 32)
+        e32 = datos[32]["emblems"][i]
+        for row, (im, esc) in enumerate(((e64, 1.0), (e64_32, 1.0), (e32, 1.0))):
+            if im.width == 64:
+                bg = Image.new("RGBA", (64, 64), (28, 28, 28, 255))
+                bg.alpha_composite(im)
+                comp.paste(bg.convert("RGB"), (i * 70 + 3, row * 70 + 3))
+            else:
+                im2 = im.resize((64, 64), Image.NEAREST)
+                bg = Image.new("RGBA", (64, 64), (28, 28, 28, 255))
+                bg.alpha_composite(im2)
+                comp.paste(bg.convert("RGB"), (i * 70 + 3, row * 70 + 3))
+    comp.save(os.path.join(outdir, "prev_comparativa_emblemas_64_4pasadas_32.png"))
+    print("vistas previas en", outdir)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -183,9 +272,15 @@ def main():
     p.add_argument("dir")
     p.add_argument("--id", action="append", type=int, default=[], help="entrada (repetible)")
     p.add_argument("--todos", action="store_true", help="las 8 entradas 566-573")
+    p = sub.add_parser("preview", help="hojas de vista previa 32/64 y comparativa 4 pasadas")
+    p.add_argument("cpk")
+    p.add_argument("dir")
     a = ap.parse_args()
     if a.cmd == "info":
         info(a.cpk)
+        return 0
+    if a.cmd == "preview":
+        preview(a.cpk, a.dir)
         return 0
     ids = IDS if a.todos else (a.id or [566, 570])
     for rid in ids:

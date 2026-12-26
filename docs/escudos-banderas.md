@@ -79,3 +79,25 @@ La paleta de 566/570/567/571/568/572 está reordenada en CSM1: en cada grupo de 
 entradas se intercambian las posiciones 8..15 con 16..23. `escudos_0text.py` lo
 deshace antes de aplicar el alfa ×2. Con ello North London sale rojo, los escudos y
 banderas tienen su color correcto (vista previa `assets/reference/textures/check_64_emblems.png`).
+
+## Oráculo PPSSPP: comparación con lo que carga el juego (2026-12-26)
+
+- **Método:** `PPSSPPHeadless --record-dump-at=84.5:teamselect.ppdmp` (sin `--realtime`)
+  con la secuencia de pulsaciones hasta el selector de equipos (liga inglesa);
+  `PES-PSP/pes2011-ramdump/tools/analisis/texturas_ge.py` extrae las texturas que el
+  juego subió a VRAM (41 texturas 64×64 T8 en el volcado).
+- **Resultado:** **38 de las 41** texturas 64×64 coinciden **píxel a píxel** con
+  nuestros `64_flags`/`64_emblems` de la entrada 570 (mismos colores, alfa y forma).
+  Las 3 restantes no salen de 570:
+  - `09C1DA50`: textura de fondo/menú, no es emblema.
+  - `09DA42C0`: escudo licenciado del **Arsenal** (texto «Arsenal», rojo/dorado).
+  - `09DA1610`: escudo licenciado del **Chelsea**.
+  El juego carga esos dos escudos de otra fuente (pendiente localizar su entrada);
+  570 tiene 207 escudos frente a los 209 de 566.
+- **Escala y alfa:** el juego usa las texturas de **64×64** también para los iconos de
+  ~32 px de las listas y las reduce con **varias pasadas alfa** (en la captura las
+  transiciones de la bandera de Austria tienen filas mezcladas). El PNG de 64×64 es
+  fiel; verlo "mal" era escalarlo con vecino más cercano o sin filtrar alfa. La
+  herramienta genera vistas previas aplicando un promedio 2×2 de 4 pasadas alfa:
+  `tools/escudos_0text.py preview 0TEXT.cpk DIR` (`prev_64_*`, `prev_32_*`,
+  `prev_comparativa_emblemas_64_4pasadas_32.png`).
