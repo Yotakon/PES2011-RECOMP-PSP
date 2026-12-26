@@ -76,10 +76,21 @@ def find_streams(b, outlen):
     return out
 
 
+def csm1(pal):
+    """Deshace el reordenamiento CSM1 de paleta (grupos de 32: intercambia los
+    bloques 8..15 y 16..23), el mismo de las texturas de PES."""
+    out = bytearray(len(pal))
+    for g in range(0, 256, 32):
+        for i in range(32):
+            j = i + 8 if 8 <= i < 16 else i - 8 if 16 <= i < 24 else i
+            out[(g + i) * 4:(g + i) * 4 + 4] = pal[(g + j) * 4:(g + j) * 4 + 4]
+    return bytes(out)
+
+
 def palettes(b):
     if len(b) < 3 * PAL_SIZE:
         raise ValueError("sin las 3 paletas finales")
-    return [b[len(b) - 3 * PAL_SIZE + i * PAL_SIZE:len(b) - (2 - i) * PAL_SIZE]
+    return [csm1(b[len(b) - 3 * PAL_SIZE + i * PAL_SIZE:len(b) - (2 - i) * PAL_SIZE])
             for i in range(3)]
 
 
@@ -126,7 +137,7 @@ def extract_one(b, rid, outdir):
         pal = palettes(b)
     elif h["nflags"] or h["nemblems"]:
         # 567/568/571/572: una sola paleta al final, la del grupo presente.
-        one = b[-PAL_SIZE:]
+        one = csm1(b[-PAL_SIZE:])
         pal = [one if h["nflags"] else None, one if h["nemblems"] else None, None]
     else:
         # 569/573: 12 mascaras de estilo de bandera sin paleta (indices 1/2).

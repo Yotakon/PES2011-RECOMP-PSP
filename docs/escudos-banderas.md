@@ -44,9 +44,10 @@ Medido en el `0TEXT.cpk` base (`assets/source/cpk/0TEXT.cpk`):
   (en 567/568/571/572 solo hay una paleta al final, la del grupo presente);
   paleta 0 = **banderas**, paleta 1 = **escudos**, paleta 2 = **plantillas** (los 12
   estilos de bandera en gris). Aplicar la paleta 0 a los escudos produce la imagen
-  distorsionada: cada grupo usa su paleta. **El alfa es de 7 bits (0x80 = opaco)** y
-  se escala x2 al exportar (0x80→0xFF); sin eso los PNG salen semitransparentes y
-  el color se ve lavado.
+  distorsionada: cada grupo usa su paleta. La paleta está en orden **CSM1** (hay que
+  intercambiar los bloques 8..15 y 16..23 de cada grupo de 32) y **el alfa es de
+  7 bits (0x80 = opaco)**, escalándose x2 al exportar (0x80→0xFF). Sin CSM1 los
+  colores salen lavados/arcoíris (North London salía morado en vez de rojo).
 - Orden de los flujos: `nflags` banderas, `nemblems` escudos y `ntemplates` (12)
   plantillas. Total 566: 142+209+12 = 363; 570: 142+207+12 = 361.
 - `569`/`573` (solo plantillas) no traen las 3 paletas: contienen 12 flujos de valores
@@ -70,3 +71,11 @@ paleta final); (2) las paletas usan alfa de 7 bits (máximo 0x80 = opaco) y se
 exportaban con alfa 128, dejando las imágenes al 50 %. El extractor escala el alfa
 x2 y las 748 imágenes regeneradas en `assets/textures/escudos/` salen opacas y con
 el color correcto.
+
+
+## Orden CSM1 de la paleta (2026-12-26)
+
+La paleta de 566/570/567/571/568/572 está reordenada en CSM1: en cada grupo de 32
+entradas se intercambian las posiciones 8..15 con 16..23. `escudos_0text.py` lo
+deshace antes de aplicar el alfa ×2. Con ello North London sale rojo, los escudos y
+banderas tienen su color correcto (vista previa `assets/reference/textures/check_64_emblems.png`).
