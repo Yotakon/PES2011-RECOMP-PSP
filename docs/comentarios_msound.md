@@ -72,6 +72,21 @@ Captura de 301 s emulados (amistoso Austria–Austria, PAD de `partido.sh` origi
 - `out.wav`: 301,03 s, 44,1 kHz, estéreo, 16 bits; es la mezcla completa (no se usó para separar
   voces).
 
+## Dispositivo (port v0.40)
+
+Segundo `log.txt` de partido (mismo Retroid, 3x, 110 s):
+
+- **MSOUND**: 6 frases, 5 completas (IDs 4526, 1886, 1770, 4286 y 1614) y la 6.ª (ID 1518,
+  10,48 s, 462 256 muestras) en curso al cortarse el log (dos `ev=carga`, 153 416 muestras
+  decodificadas); 0 cortadas y 0 solapes.
+- **Rendimiento**: 47,3 / 37,8 / 34,7 / 51,6 / 54,7 / 55,6 / 45,3 fps por bloques de 15 s; el
+  partido sube a 51,6–55,6 fps (v0.39: 31,7–51,0), con juego 9,9–12,6 ms y GE 8,3–10,5 ms.
+  Vídeo (37,8 fps, juego 12,2 ms) y previa (34,7 fps, GE 11,6 + espera 10,4 + presentación 8,4 ms)
+  siguen por debajo de 60.
+- **Audio**: 33 underruns (ch8 14/135 ms, ch4 11/106 ms, ch5 6/60 ms, ch6 2/10 ms); 24 en
+  t=15–45 (vídeo/menús) y 8 en partido. A t=104–106 s la mezcla llega al 150 % del fondo de
+  escala y el limitador comprime el 100 % de las muestras ~2 s (sin clipping duro).
+
 ## Dispositivo (port v0.39)
 
 `log.txt` de un partido en el Retroid (Adreno 610, 2278x1080, cuadro 480 a 3x, 105 s),

@@ -216,6 +216,17 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
     13 ms de la previa), pero no el coste CPU de preparar los draws del GE ni el del hilo del
     juego; para 60 fps estables hay que bajar el trabajo por cuadro de `juego` (10–12 ms) y del
     GE (10–16 ms) o el número de draws (249–346 por cuadro).
+- **Segundo registro del dispositivo (port v0.40, 110 s)**: 6 frases MSOUND (5 completas: IDs
+  4526, 1886, 1770, 4286 y 1614; la 6.ª, ID 1518 de 10,48 s, en curso con dos `ev=carga` al cortarse
+  el log), 0 cortadas y 0 solapes. Rendimiento: 47,3 / 37,8 / 34,7 / **51,6 / 54,7 / 55,6** / 45,3
+  fps por bloques de 15 s (el partido sube de 31,7–51,0 a 51,6–55,6 fps frente a v0.39; CPU en el
+  partido: juego 9,9–12,6 ms, GE 8,3–10,5 ms, espera 1,0–3,5 ms). Siguen lentos el vídeo (37,8 fps,
+  juego 12,2 ms) y la previa (34,7 fps, GE 11,6 ms, espera 10,4 ms, presentación 8,4 ms) y el
+  tramo final (45,3 fps, juego 12,6 ms). Underruns: 33 (ch8 14 = 135 ms, ch4 11 = 106 ms, ch5 6 =
+  60 ms, ch6 2 = 10 ms), 24 antes del partido (t=15–45, vídeo/menús) y 8 en partido; el margen del
+  partido es corto (11,7–11,9 ms de juego + 8,3–8,4 de GE + 1,0–1,3 de espera). A t=104–106 s la
+  mezcla supera el fondo de escala (pico 150 %) y el limitador comprime el 100 % de las muestras
+  ~2 s (ch5 al 100 %, ch8 al 86 %), sin clipping duro (`over full scale 0`).
 
 ## Avance 2026-12-25: subidas y draws unificados, menos esperas de GPU
 
