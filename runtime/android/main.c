@@ -9,7 +9,7 @@
 #include <psprecomp/hle.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <sched.h>
+#include <sys/syscall.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -389,8 +389,14 @@ static atomic_int g_game_cpu = -1;        /* último núcleo en el que corrió e
 static clockid_t g_game_clock;
 static int g_have_game_clock;
 
+/* Núcleo actual del hilo (syscall getcpu; bionic no declara sched_getcpu sin _GNU_SOURCE). */
+static int current_cpu(void) {
+    unsigned cpu = 0;
+    return syscall(SYS_getcpu, &cpu, NULL, NULL) == 0 ? (int)cpu : -1;
+}
+
 static void on_flip(void) {
-    atomic_store(&g_game_cpu, sched_getcpu());
+    atomic_store(&g_game_cpu, current_cpu());
     pes11_ge_pump();
     audio_watch();
     wait_window();
@@ -402,7 +408,7 @@ static void on_flip(void) {
 /* Sin fotogramas nuevos (pantalla fija) solo se refresca cada 0,1 s: presentar en cada espera de
  * vblank, con varios hilos esperando, deja al juego sin tiempo en una GPU lenta. */
 static void on_vblank(void) {
-    atomic_store(&g_game_cpu, sched_getcpu());
+    atomic_store(&g_game_cpu, current_cpu());
     pes11_ge_pump();
     audio_watch();
     wait_window();
@@ -744,19 +750,18 @@ static void pin_big_cores(void) {
         if (cap[c] > 0) { ncpu = c + 1; if (cap[c] > maxc) maxc = cap[c]; }
     }
     if (ncpu < 2 || maxc <= 0) return;
-    cpu_set_t set;
-    CPU_ZERO(&set);
+    unsigned long mask[2] = { 0, 0 };               /* hasta 128 núcleos */
     int nbig = 0;
     char list[64] = "", *q = list;
-    for (int c = 0; c < ncpu; c++) {
+    for (int c = 0; c < ncpu && c < 128; c++) {
         if (cap[c] * 4 >= maxc * 3) {                /* dentro del 75 % del núcleo más rápido */
-            CPU_SET(c, &set);
+            mask[c / 64] |= 1UL << (c % 64);
             q += snprintf(q, sizeof list - (size_t)(q - list), "%s%d", nbig ? "," : "", c);
             nbig++;
         }
     }
     if (nbig == 0 || nbig == ncpu) return;
-    if (sched_setaffinity(0, sizeof set, &set) == 0)
+    if (syscall(SYS_sched_setaffinity, 0, sizeof mask, mask) == 0)
         fprintf(stderr, "[cpu] hilos del juego y del GE en los %d núcleos grandes (%s) de %d\n", nbig, list, ncpu);
     else
         fprintf(stderr, "[cpu] no se pudo fijar la afinidad a %s (errno %d)\n", list, errno);
