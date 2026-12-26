@@ -70,6 +70,13 @@ jobs:
             > build/ghidra.log 2>&1 || { tail -60 build/ghidra.log; exit 1; }
           tail -30 build/ghidra.log
           wc -l build/game_callgraph.tsv
+          mkdir -p build/decomp
+          "$GH" build/proj GAME031 -process 031.bin -noanalysis \
+            -scriptPath "$PWD/build/pes6tools/tools/ghidra" \
+            -postScript DecompileMany.py "$PWD/build/decomp" \
+              0xA09430 0xA1D990 0xBA82A0 0xBD5F40 0xBF2500 0xA15D20 0xA12B10 0xBA5A10 \
+            > build/decomp.log 2>&1 || { tail -40 build/decomp.log; exit 1; }
+          tail -5 build/decomp.log
 
       - uses: actions/upload-artifact@v4
         with:
@@ -77,4 +84,6 @@ jobs:
           path: |
             build/game_callgraph.tsv
             build/ghidra.log
+            build/decomp
+            build/decomp.log
           if-no-files-found: error
