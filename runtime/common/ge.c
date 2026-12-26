@@ -86,6 +86,7 @@ static pes11_ge_stats g_stats;
 static atomic_uint g_lists_posted;
 static uint32_t g_clut_gen;      /* bumped when a CLUT load changes the palette */
 static uint32_t g_tex_epoch;     /* bumped when texels may have changed under the GE (texture_setup) */
+static uint32_t g_state_ver;     /* bumped when a GE register or matrix really changes value */
 static uint64_t g_tex_memo_hits, g_tex_memo_miss;
 static uint64_t g_ophist[256];   /* commands executed, by opcode */
 static int g_cull_mode;          /* PES11_GE_CULL: 0 off, 1 / 2 the two senses */
@@ -1730,6 +1731,25 @@ GE_STAGE static void draw_prim(uint32_t arg) {
     g_stats.prims_by_type[type]++;
     g_stats.vertices += count;
 
+#ifdef PES11_USE_VK
+    /* Consecutive PRIMs usually repeat the same GE state (the log shows ~10 per draw): reuse the
+     * decode, texture, state and transform block of the last pull primitive when the version
+     * counters say no register/matrix changed and the geometry is still a pull candidate. */
+    if (G.on && count && !g_nodraw && g_debug_prims <= 0 && pull_wanted() &&
+        (type == 3 || type == 4 || type == 5) && pull_cache_ok(type)) {
+        const int idx = g_pullc.f.idx;
+        if (g_pullc.c.textured) g_stats.textured_prims++;
+        if (gl_draw_pull_from_cache(type, count)) {
+            if (idx) S.iaddr += count * ISZ[idx];
+            else     S.vaddr += count * stride;
+            return;
+        }
+        pull_cache_drop();
+    } else if (G.on) {
+        pull_cache_drop();
+    }
+#endif
+
     draw_ctx c;
     int drawable = !g_nodraw && count && stride && f.pos && draw_setup(&c);
     if (drawable && !(type == 3 || type == 4 || type == 5 || type == 6)) {
@@ -1749,6 +1769,11 @@ GE_STAGE static void draw_prim(uint32_t arg) {
         sh.fog = c.fog;
         sh.lit = (int)(S.cmd[C_LIGHTING] & 1) && !f.through && !c.clear;
         if (sh.lit) vshared_lights(&sh);
+        else {
+            sh.nlights = 0; sh.mat_update = 0; sh.alpha = 0.0f; sh.nsign = 1.0f;
+            for (int k = 0; k < 3; k++)
+                sh.emissive[k] = sh.ambient_g[k] = sh.mat_amb[k] = sh.mat_dif[k] = 0.0f;
+        }
         if (c.fog) {
             for (int k = 0; k < 4; k++)
                 sh.fog_z[k] = S.view[2] * S.world[k * 3] + S.view[5] * S.world[k * 3 + 1] +
@@ -1784,10 +1809,18 @@ GE_STAGE static void draw_prim(uint32_t arg) {
             if (!f.wt || skin) xf_mode = skin ? 2 : 1;
         }
         /* GPU vertex pull: the vertex shader decodes the raw PSP vertices and the primitive is
-         * drawn indexed from the GPU buffers (ge_vk.c gl_draw_pull). Falls back to the CPU decode
-         * path below if the raw range cannot be copied or the draw state does not fit. */
-        if (xf_mode && pull_wanted() && (type == 3 || type == 4 || type == 5) && g_debug_prims <= 0) {
-            if (gl_draw_pull(&c, type, count, &f, &sh, xf_mode, ip)) {
+         * drawn indexed from the GPU buffers (ge_vk.c gl_draw_pull). Through/2D primitives use
+         * pull mode 0 (raw screen coordinates and texture coordinates; no transform). Wide 2D
+         * stretching still goes through the CPU path. Falls back to CPU if the raw range cannot
+         * be copied or the draw state does not fit. */
+        int pull_mode = -1;
+        if (xf > 0 && G.on && pull_wanted() && (type == 3 || type == 4 || type == 5) &&
+            !c.clear && g_debug_prims <= 0) {
+            if (f.through) { if (G.wide <= 480) pull_mode = 0; }
+            else if (xf_mode) pull_mode = xf_mode;
+        }
+        if (pull_mode >= 0) {
+            if (gl_draw_pull(&c, type, count, &f, &sh, pull_mode, ip)) {
                 if (f.idx) S.iaddr += count * ISZ[f.idx];
                 else       S.vaddr += count * stride;
                 return;
@@ -1937,7 +1970,13 @@ static uint32_t g_next_id = 1;
 static uint32_t rel_addr(uint32_t arg) { return ((S.base | arg) + S.offset) & 0x0FFFFFFFu; }
 
 static void matrix_data(float *m, uint32_t *n, uint32_t count, uint32_t arg) {
-    if (*n < count) m[*n] = f24(arg);
+    if (*n < count) {
+        const float v = f24(arg);
+        if (memcmp(&m[*n], &v, sizeof v) != 0) {      /* state cache: only a real change counts */
+            m[*n] = v;
+            g_state_ver++;
+        }
+    }
     (*n)++;
 }
 
@@ -2109,14 +2148,15 @@ static void run_list(ge_list *l) {
             if (p && bytes && memcmp(S.clut, p, bytes) != 0) {
                 memcpy(S.clut, p, bytes);
                 g_clut_gen++;
+                g_state_ver++;
             }
-            S.cmd[cmd] = arg;
+            if (S.cmd[cmd] != arg) { S.cmd[cmd] = arg; g_state_ver++; }
             break;
         }
         case C_TRKICK: block_transfer(arg); g_tex_epoch++; break;
 
         default:
-            S.cmd[cmd] = arg;
+            if (S.cmd[cmd] != arg) { S.cmd[cmd] = arg; g_state_ver++; }
             break;
         }
     }
@@ -2219,6 +2259,10 @@ static void hle_GetCmd(void) {
 
 void pes11_ge_init(void) {
     memset(&S, 0, sizeof S);
+    g_state_ver++;
+#ifdef PES11_USE_VK
+    pull_cache_drop();
+#endif
     memset(g_list, 0, sizeof g_list);
     memset(&g_stats, 0, sizeof g_stats);
     /* Power-on state a game may rely on without setting it. */

@@ -14,7 +14,7 @@ layout(push_constant) uniform PC {
     ivec4 at;       // alpha test: enabled, function, reference, mask
     vec4 env2;      // env colour b (x), fog colour (yzw)
     uvec4 dither;   // a row each: 4 signed nibbles, bit 16 = on, 17 = opaque pixels only, bits 24.. = internal scale
-    uvec4 raw;      // x: byte offset of this draw's raw vertex base in the storage buffer
+    uvec4 raw;      // x: raw vertex byte base, y: 0, z: through flag (screen coords/raw uv), w: 0
 } pc;
 layout(set = 1, binding = 0) uniform DrawData {
     vec4 bone[32];
@@ -47,6 +47,7 @@ int i8at(uint o)  { uint v = u8at(o); return v >= 128u ? int(v) - 256 : int(v); 
 int i16at(uint o) { uint v = u16at(o); return v >= 32768u ? int(v) - 65536 : int(v); }
 void main() {
     const uint voff = pc.raw.x + uint(gl_VertexIndex);
+    const bool through = (pc.raw.z & 1u) != 0u;
     const uint packed = dd.vfmt1.z;
     const uint ptype = packed & 15u, ttype = (packed >> 4) & 15u,
                ctype = (packed >> 8) & 15u, ntype = (packed >> 12) & 15u, wtype = (packed >> 16) & 15u;
@@ -54,9 +55,14 @@ void main() {
     float x = 0.0, y = 0.0, z = 0.0;
     const uint po = voff + dd.vfmt0.x;
     if (ptype == 1u) {
-        x = float(i8at(po)) / 128.0; y = float(i8at(po + 1u)) / 128.0; z = float(i8at(po + 2u)) / 128.0;
+        x = float(i8at(po)); y = float(i8at(po + 1u)); z = float(i8at(po + 2u));
+        if (!through) { x /= 128.0; y /= 128.0; z /= 128.0; }
     } else if (ptype == 2u) {
-        x = float(i16at(po)) / 32768.0; y = float(i16at(po + 2u)) / 32768.0; z = float(i16at(po + 4u)) / 32768.0;
+        if (through) {
+            x = float(i16at(po)); y = float(i16at(po + 2u)); z = float(u16at(po + 4u));
+        } else {
+            x = float(i16at(po)) / 32768.0; y = float(i16at(po + 2u)) / 32768.0; z = float(i16at(po + 4u)) / 32768.0;
+        }
     } else if (ptype == 3u) {
         x = f32at(po); y = f32at(po + 4u); z = f32at(po + 8u);
     }
@@ -64,9 +70,11 @@ void main() {
     float u = 0.0, v = 0.0;
     const uint to = voff + dd.vfmt0.y;
     if (ttype == 1u) {
-        u = float(u8at(to)) / 128.0; v = float(u8at(to + 1u)) / 128.0;
+        u = float(u8at(to)); v = float(u8at(to + 1u));
+        if (!through) { u /= 128.0; v /= 128.0; }
     } else if (ttype == 2u) {
-        u = float(u16at(to)) / 32768.0; v = float(u16at(to + 2u)) / 32768.0;
+        u = float(u16at(to)); v = float(u16at(to + 2u));
+        if (!through) { u /= 32768.0; v /= 32768.0; }
     } else if (ttype == 3u) {
         u = f32at(to); v = f32at(to + 4u);
     }
@@ -114,7 +122,7 @@ void main() {
     vec3 sn = max(vec3(float(qx), float(qy), float(qz)) / 32767.0, vec3(-1.0));
     float w[8] = float[8](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     vec3 sp = vec3(x, y, z);
-    if (dd.mode.x == 2.0) {
+    if (!through && dd.mode.x == 2.0) {
         const uint nw = dd.vfmt1.y;
         const uint wo = voff + dd.vfmt1.x;
         for (int i = 0; i < 8; i++) {
@@ -137,11 +145,11 @@ void main() {
             sn += wi * (qn.x * c0.xyz + qn.y * c1.xyz + qn.z * c2.xyz);
         }
     }
-    vec4 p = mat4(dd.xm[0], dd.xm[1], dd.xm[2], dd.xm[3]) * vec4(sp, 1.0);
+    vec4 p = through ? vec4(x, y, z, 1.0) : mat4(dd.xm[0], dd.xm[1], dd.xm[2], dd.xm[3]) * vec4(sp, 1.0);
     vec4 col = acol;
     float fog = 1.0;
     // Light the vertex exactly as ge.vert does.
-    if (dd.fog2.w != 0.0) {
+    if (!through && dd.fog2.w != 0.0) {
         vec3 vc = acol.rgb;
         int mu = int(dd.m1.w + 0.5);
         bool has = dd.m4.x != 0.0;
@@ -174,7 +182,7 @@ void main() {
         col = vec4(floor(clamp(out3, 0.0, 1.0) * 255.0) / 255.0,
                    floor(clamp(a, 0.0, 1.0) * 255.0 + 0.5) / 255.0);
     }
-    if (dd.fog2.z != 0.0) {
+    if (!through && dd.fog2.z != 0.0) {
         float vz = dot(sp, dd.fogz.xyz) + dd.fogz.w;
         fog = clamp((vz + dd.fog2.x) * dd.fog2.y, 0.0, 1.0);
     }
@@ -183,7 +191,9 @@ void main() {
     float sz = p.z * pc.zw.x + pc.zw.y * p.w;
     gl_Position = vec4((sx + pc.zw.z * p.w) / pc.zw.w - p.w, sy / 136.0 - p.w, sz / 65535.0, p.w);
     float uu = 0.0, vv = 0.0;
-    if (dd.vfmt1.w != 0u) {
+    if (through) {
+        uu = u; vv = v;
+    } else if (dd.vfmt1.w != 0u) {
         uu = (u * dd.uvx.x + dd.uvx.y) * dd.uvt.x;
         vv = (v * dd.uvx.z + dd.uvx.w) * dd.uvt.y;
     }

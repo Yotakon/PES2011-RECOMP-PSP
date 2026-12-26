@@ -360,6 +360,62 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   v0.44-alfa compiló en CI (run `51893163398`). Falta probar en dispositivo el efecto de la
   caché/warm-up, los tirones, los underruns y que la música de selección de uniforme no se corte.
 
+## Avance 2026-12-26: through/2D en vertex pull, topologías nativas y reutilización del estado de dibujo
+
+- **Through/2D por vertex pull** (`ge_pull.vert`, `gl_draw_pull`): el bit `through` del `VTYPE` y el
+  modo 0 del bloque hacen que el shader dé por buenas las coordenadas de pantalla y las UV en
+  téxeles, sin transformación, piel, luces ni niebla (igual que la ruta CPU de 2D). El 2D ancho
+  (`G.wide > 480`, que estira paneles) sigue por la ruta CPU; el resto de 2D/menús/marcador se
+  decodifica ya en GPU. En la pasada de 22000 vblancos eso pasa ~256.000 primitivas más al pull.
+- **Topologías nativas para tiras y abanicos** (`ge_vk.c`): las tiras (`type 4`) y abanicos
+  (`type 5`) van como `TRIANGLE_STRIP`/`TRIANGLE_FAN` con el orden de vértices tal cual; ya no se
+  expanden en triángulos en la CPU (n índices en vez de 3·(n-2)). Al fusionar primitivas del
+  mismo estado se inserta el índice de reinicio (`0xFFFF` con UINT16 —el pull solo elige UINT16 si
+  el desplazamiento máximo es ≤ 65534— o `0xFFFFFFFF` con UINT32), con `primitiveRestartEnable`.
+  Con sombreado plano se conserva la expansión antigua en lista porque el provoker `flat` de la
+  lista no es el de la tira; el sombreado normal del partido sí usa la topología nativa. Culling y
+  winding se validaron en el banco sintético (tira no-through con culling) y en las capturas.
+- **Reutilización exacta del estado entre PRIM consecutivas** (`ge.c`, `ge_vk.c`): en una lista, ~10
+  PRIM seguidas comparten estado GE (el log de `draws` lo refleja). `g_state_ver` sube solo cuando
+  un registro `S.cmd` o una matriz cambia de valor de verdad (comparación antes de escribir), y
+  junto a `clut_gen`, `tex_epoch`, `flush_seq`, `G.tick`, ancho/escala/tipo y el destino válido
+  decide si la primitiva puede reutilizar el `draw_ctx`, `vformat`, estado `vsh` y bloque de
+  transformación de la anterior. No guarda fotogramas, píxeles ni texturas: se invalida en cada
+  lista (`tex_epoch`), flush, cambio de destino o cualquier cambio real de registro/matriz. Guarda
+  el estado ya resuelto para `vopaque=0/1` y, si la primitiva anterior dejó el mismo comando y
+  variante, fusiona sin `memcmp`; el resto de primitivas sigue haciendo la ruta normal. En la
+  pasada de 22000 vblancos: 6.184.655 aciertos frente a 773.959 frescas (88,9 %).
+- **Copia e índices**: con `morph == 1` los vértices son contiguos también cuando la primitiva es
+  indexada, así que se copian con un solo `memcpy` (antes iban vértice a vértice); los morfos
+  siguen con la copia compacta por vértice. El pull indexado usa un bucle u16 cerrado y el relleno
+  de índices evita multiplicar cuando no hay lista de esquinas. Contadores nuevos en el informe:
+  `ge gpu pull2` (indexadas, morph1, morph-muchos) y aciertos/frescas en `ge gpu pull`.
+- **Herramientas locales**: `tools/split_funcs.py` divide `build/gen/pes2011_funcs.c` (90 MB, un
+  solo TU) por funciones en trozos con la tabla de despacho aparte; `tools/build_vk_headless.sh`
+  compila shaders Vulkan 1.1, trozos y overlays en caché `build/vkobj` (con `--gen-only`,
+  `--force-gen`, `--jobs`, `--parts`, `--obj`, `--out`, `--no-pin`, `--help`) con nice 19 y
+  `taskset -c 0-3`. La compilación local de las 98 fuentes recompiladas bajó a ~13 min en los
+  núcleos pequeños; reconstruir sólo el runtime es cuestión de segundos.
+- **Pruebas sintéticas (llvmpipe, Vulkan 1.1)**: un mismo cuadro con tiras planas y Gouraud, dos
+  tiras fusionadas con reinicio, abanico, lista, textura, cambio de estado, tira no-through con
+  culling, traslación por matriz e índice u16; `PES11_GPU_PULL=1` frente a `0` y UINT16 frente a
+  UINT32 idénticos salvo 3 píxeles con diferencia máxima 1 en un borde interior de tira indexada
+  (redondeo de interpolación de llvmpipe); `PES11_PULL_CHECK=1` sin errores.
+- **A/B real en Adreno 650** (sin ventana, 480x272, escala 1, 22000 vblancos, mismo guardado/PAD,
+  tareas en 0-3, nice 19, `PES11_SLOW_LOG=1`): base = `50eebb4` (HEAD con High LOD/caché de
+  pipelines) y nuestra pasada, mismo estado de juego. Ambas: 7.254.919 primitivas; base 725.735
+  draws, 6.702.289 por pull, 138.113.406 índices, 3.641.241.938 B de vértices; nuestra 737.842
+  draws (+1,7 % por separar tiras/abanicos), 6.958.614 por pull, **67.937.558 índices (−50,8 %)**,
+  3.663.427.682 B. Base: `ge_cpu` 27,013 s, `proc_cpu` 77,744 s, `ge_wait` 21,604 s, pared 84,160 s;
+  última ventana de partido `[dibujo]` jugadores 5,0 ms + escenario 11,9 ms = 16,9 ms. Nuestra:
+  `ge_cpu` **18,224 s (−32,5 %)**, `proc_cpu` 71,284 s (−8,3 %), `ge_wait` 13,715 s (−36,5 %),
+  pared 79,366 s (−5,7 %); última ventana 3,0 + 6,6 = **9,6 ms (−43 %)**. Capturas en 3000–21000:
+  **7/7 idénticas píxel a píxel** (máx. 0, 0 píxeles distintos). Desglose interno medido con
+  contador de ciclos: copia de vértices ~2,4 ms/cuadro (el mayor coste restante), índice/preparación
+  ~2,2 ms, estado fresco ~2 ms; el `morph` era 1 en el 100 % de las primitivas y el 86 % eran
+  indexadas. Falta probar en el Adreno 610 y medir con el APK; el pull de sprites `type 6` sigue
+  en la ruta CPU.
+
 ## Tercer log del dispositivo (v0.41 Alfa, Adreno 610, 3x original)
 
 - **Entorno**: `Adreno (TM) 610`, Vulkan 1.1 (driver 1.1), resolución 3x (1440x816) en formato
