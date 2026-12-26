@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zlib.h>
 
 static int fail(char *err, size_t errlen, const char *fmt, ...) {
     if (err && errlen) {
@@ -47,23 +48,10 @@ void p11m_model_free(p11m_model *m) {
 
 typedef struct { uint32_t type, size, ver; const uint8_t *data; } blk_t;
 
-int render_asset_load_p11m(const char *path, long entry_id, p11m_model *M,
-                           char *err, size_t errlen) {
-    (void)entry_id;
+static int load_raw(uint8_t *raw, size_t flen, const char *path, p11m_model *M,
+                    char *err, size_t errlen) {
     memset(M, 0, sizeof *M);
-    FILE *f = fopen(path, "rb");
-    if (!f) return fail(err, errlen, "no puedo abrir %s", path);
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return fail(err, errlen, "%s: seek", path); }
-    long flen = ftell(f);
-    if (flen < 16 || flen > (64L << 20)) { fclose(f); return fail(err, errlen, "%s: tamano invalido", path); }
-    uint8_t *raw = (uint8_t *)malloc((size_t)flen);
-    if (!raw) { fclose(f); return fail(err, errlen, "sin memoria"); }
-    if (fseek(f, 0, SEEK_SET) != 0 || fread(raw, 1, (size_t)flen, f) != (size_t)flen) {
-        free(raw); fclose(f); return fail(err, errlen, "%s: lectura", path);
-    }
-    fclose(f);
-
-    if (memcmp(raw, "P11M", 4) != 0 || rd32(raw + 4) != 1u) {
+    if (flen < 16 || memcmp(raw, "P11M", 4) != 0 || rd32(raw + 4) != 1u) {
         free(raw); return fail(err, errlen, "%s: no es P11M v1", path);
     }
     const uint32_t nblocks = rd32(raw + 12);
@@ -207,4 +195,63 @@ int render_asset_load_p11m(const char *path, long entry_id, p11m_model *M,
     snprintf(M->source, sizeof M->source, "%s", path);
     free(raw);
     return 0;
+}
+
+/* Carga un .p11m suelto o una entrada type=2 (modelo) de un pack .p11p v1. */
+int render_asset_load_p11m(const char *path, long entry_id, p11m_model *M,
+                           char *err, size_t errlen) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return fail(err, errlen, "no puedo abrir %s", path);
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return fail(err, errlen, "%s: seek", path); }
+    long flen = ftell(f);
+    if (flen < 16 || flen > (512L << 20)) { fclose(f); return fail(err, errlen, "%s: tamano invalido", path); }
+    uint8_t *raw = (uint8_t *)malloc((size_t)flen);
+    if (!raw) { fclose(f); return fail(err, errlen, "sin memoria"); }
+    if (fseek(f, 0, SEEK_SET) != 0 || fread(raw, 1, (size_t)flen, f) != (size_t)flen) {
+        free(raw); fclose(f); return fail(err, errlen, "%s: lectura", path);
+    }
+    fclose(f);
+    if (flen >= 16 && memcmp(raw, "P11P", 4) == 0) {
+        if (rd32(raw + 4) != 1u) { free(raw); return fail(err, errlen, "%s: P11P version no soportada", path); }
+        uint32_t n = rd32(raw + 8);
+        if (n > 65536u || 16u + (uint64_t)n * 32u > (uint64_t)flen) {
+            free(raw); return fail(err, errlen, "%s: indice P11P invalido", path);
+        }
+        const uint8_t *found = NULL;
+        for (uint32_t i = 0; i < n; i++) {
+            const uint8_t *e = raw + 16 + (size_t)i * 32u;
+            uint32_t id = rd32(e), type = rd32(e + 4), off = rd32(e + 12), size = rd32(e + 16);
+            if (type != 2u) continue;
+            if (entry_id >= 0 && (long)id != entry_id) continue;
+            if ((uint64_t)off + size > (uint64_t)flen) continue;
+            found = e;
+            break;
+        }
+        if (!found) { free(raw); return fail(err, errlen, "%s: sin modelo P11P%s", path, entry_id >= 0 ? " con ese ID" : ""); }
+        uint32_t flags = rd32(found + 8), off = rd32(found + 12), size = rd32(found + 16);
+        uint32_t crc = rd32(found + 20), reserved = rd32(found + 28);
+        uint8_t *payload;
+        size_t plen;
+        if (flags & 1u) {
+            if (!reserved || reserved > (64u << 20)) { free(raw); return fail(err, errlen, "%s: zlib P11P sin tamano", path); }
+            payload = (uint8_t *)malloc(reserved);
+            if (!payload) { free(raw); return fail(err, errlen, "sin memoria"); }
+            uLongf dlen = reserved;
+            if (uncompress(payload, &dlen, raw + off, size) != Z_OK) {
+                free(payload); free(raw); return fail(err, errlen, "%s: zlib P11P malo", path);
+            }
+            plen = dlen;
+        } else {
+            payload = (uint8_t *)malloc(size);
+            if (!payload) { free(raw); return fail(err, errlen, "sin memoria"); }
+            memcpy(payload, raw + off, size);
+            plen = size;
+        }
+        if (crc && (uint32_t)crc32(0L, payload, (uInt)plen) != crc) {
+            free(payload); free(raw); return fail(err, errlen, "%s: CRC P11P malo", path);
+        }
+        free(raw);
+        return load_raw(payload, plen, path, M, err, errlen);
+    }
+    return load_raw(raw, (size_t)flen, path, M, err, errlen);
 }

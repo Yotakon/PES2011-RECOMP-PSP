@@ -13,8 +13,10 @@ el estado del partido quedan para los siguientes pasos.
   `--light 0` porque el color viene horneado en los vértices), alpha test y lectura a
   píxeles/PPM; incluye el inicio de swapchain Android y de la capa 2D (quads) heredados
   de PES 6, sin integrar aún en el host.
-- `runtime/render/asset.c|h`: lector `.p11m` v1 (GEOM/MATL/TEX) que llena el modelo en
-  memoria para el motor. No lee formatos originales del juego. `model.h` conserva las
+- `runtime/render/asset.c|h`: lector `.p11m` v1 (GEOM/MATL/TEX) y de packs `.p11p` v1
+  (entrada tipo 2, zlib opcional y CRC); llena el modelo en memoria para el motor. No
+  lee formatos originales del juego. Probado que renderizar `base.p11p --entry
+  0x020022B5` da un PPM idéntico bit a bit al de `8885.p11m`. `model.h` conserva las
   estructuras comunes del motor (portadas de P6M, renombradas a p11m).
 - `runtime/render/shaders/`: `mesh.vert|frag` (malla) y `quad.vert|frag` (2D inicial);
   compilados a SPIR-V con `tools/spv2c_pairs.py` y CMake.
