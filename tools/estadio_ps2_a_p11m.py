@@ -2,9 +2,10 @@
 """Convierte un estadio de PES 2011 PS2 (`0_text.afs` release 2011PS2) a `.p11m`.
 
 Uso:
-  estadio_ps2_a_p11m.py 0_text.afs ENTRADA SALIDA.p11m [--aux-entries 9817,9818] [--strict]
+  estadio_ps2_a_p11m.py 0_text.afs ENTRADA SALIDA.p11m [--aux-entries 9817,9818,8907] [--strict]
+  estadio_ps2_a_p11m.py 0_text.afs ENTRADA SALIDA.p11m --tex-de DIR_TEX
   estadio_ps2_a_p11m.py 0_text.afs --lista
-  estadio_ps2_a_p11m.py 0_text.afs --todos DIR [--resumen] [--strict]
+  estadio_ps2_a_p11m.py 0_text.afs --todos DIR [--resumen] [--strict] [--tex-de DIR_TEX]
   estadio_ps2_a_p11m.py --help
 
 Estructura medida (ver PES-PSP/kitserver11/docs/mapa_0text_ps2.md y
@@ -17,10 +18,12 @@ PES-PSP/estadios/README.md):
   - Geometria: contenedor `{n, 8, offsets}` de ranuras; cada ranura empieza con
     03 00 FF FF 08 00 00 00 80 00 00 00; +0x18 = lista de IDs de textura (n en
     +0x38), +0x24 = primer trozo, +0x20 = numero de trozos.
-  - Trozo PS2: +0x00 tamano, +0x34 indice de textura, +0x40 flags crudos; cadena
-    VIF1 desde +0xB0 con posicion V3-32 (int32, 4096 = 1,0), normal V3-16, UV V2-16
-    (4096 = 1,0), tabla de luz V4-8 e indices V4-16 (u16 = direccion de vertice,
-    bit 15 = ADC: 1 = no dibuja el triangulo que cierra).
+  - Trozo PS2: +0x00 tamano, +0x34 indice de textura, +0x40 flags crudos (byte +0x43
+    = categoria); cadena VIF1 desde +0xB0 con posicion V3-32 (int32, 4096 = 1,0),
+    normal V3-16, UV V2-16 (4096 = 1,0), V1-16 (punteros por vertice a la tabla V4-8
+    de colores RGBA; STMASK 0x20 ocupa 8 B, no 20), V4-8 (tabla de colores por
+    direccion addr+i), V1-32 auxiliar en addr 0 (1..5, sin interpretar) e indices
+    V4-16 (u16 = direccion de vertice, bit 15 = ADC: 1 = no dibuja el triangulo).
   - Triangulos: regla GS/PES6 comprobada en PES6: para j>=2 con ADC(j)==0 se forma
     (idx[j-2], idx[j-1], idx[j]) y se invierte el giro si j es impar; se descartan
     degenerados y los que tocan vertices sin posicion/UV. Paridad de la tira = la del
@@ -32,12 +35,14 @@ PES-PSP/estadios/README.md):
     indices lineales en +0x480; alfa 0x80 = opaco -> x2. 4 bits: paleta de 16 en +0x40,
     nibbles lineales en +0x80 (nibble bajo primero), alfa x2.
   - Entradas auxiliares de texturas por defecto: 9817,9818 (0x2748 y 0x2745), como las
-    auxiliares de PSP (8837/8838/9038/9039).
-  - Color de vertice: el VIF de PS2 no guarda color por vertice (la luz la calcula la
-    VU1 y la tabla V4-8 no es un color por vertice); se emite blanco opaco y la deuda
-    queda anotada en META. Normales: V3-16 del VIF (ejes (x,-y,z), /32767) guardadas en
-    GEOM vfmt 2 (`<3f4h2f4B`, 32 B: pos, normal i16x4, uv, rgba), igual que el prefijo
-    de vfmt 1 sin skin.
+    auxiliares de PSP (8837/8838/9038/9039), y 8907 (compartidas 0x2af8..0x2b03; su slot
+    0x2afb es un marcador con tamano 128 que no se referencia ni decodifica). Las
+    texturas auxiliares se decodifican de forma perezosa solo para los IDs pedidos.
+  - Color de vertice: RGBA8 por vertice = tabla V4-8[puntero V1-16], canales x2
+    (PS2 0x80 = 1,0/opaco); si algun vertice del trozo tiene alfa PS2 < 0x80 se marca
+    el material con blend=1 (capas translucidas/sombras). Normales: V3-16 del VIF
+    (ejes (x,-y,z), /32767) en GEOM vfmt 2 (`<3f4h2f4B`, 32 B: pos, normal i16x4, uv,
+    rgba); los VIF reales pueden traer alguna normal (0,0,0) y se conserva tal cual.
   - Las 8 entradas auxiliares de cada grupo (cesped y gradas) no se incluyen en este
     hito: referencian texturas ausentes en `0_text.afs` (p. ej. 0x2774..0x2778,
     0x27d8..0x27da, 0x283c..0x2869) y quedan pendientes de resolver.
@@ -61,7 +66,7 @@ from estadio_a_p11m import make_mips  # noqa: E402
 
 SIG = b"\x03\x00\xff\xff\x08\x00\x00\x00\x80\x00\x00\x00"
 TEX_MAGIC = 0x29857294
-AUX_DEFAULT = "9817,9818"
+AUX_DEFAULT = "9817,9818,8907"
 
 
 # ------------------------------------------------------------------ AFS
@@ -208,8 +213,12 @@ def vif_walk(m, p, end):
             sz = ((bits * vn * (num or 256) + 31) // 32) * 4
             out.append((imm & 0x3FF, vn, bits, num, (imm >> 14) & 1, m[p + 4:p + 4 + sz]))
             p += 4 + sz
-        elif cmd in (0x20, 0x30, 0x31):
+        elif cmd == 0x20:              # STMASK: cmd + mascara (8 B, no 20)
+            p += 8
+        elif cmd in (0x30, 0x31):      # STROW/STCOL: cmd + 4 palabras
             p += 20
+        elif cmd == 0x4A:              # MPG: cmd + num*8 B
+            p += 4 + (num or 256) * 8
         elif cmd in (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
                      0x10, 0x11, 0x13, 0x14, 0x15, 0x17):
             p += 4
@@ -219,13 +228,16 @@ def vif_walk(m, p, end):
 
 
 def parse_slice(m, c, s):
-    """(pos, nor, uv, idx, tabla_luz) de un trozo PS2.
+    """(pos, nor, uv, idx, vcol) de un trozo PS2.
 
     pos/nor/uv van indexados por direccion VIF (pos: 4+4i, nor: pos+1, uv: pos+3);
-    idx = [(direccion_vertice, adc), ...]; tabla_luz = bytes RGBA8 del UNPACK V4-8.
+    idx = [(direccion_vertice, adc), ...]. vcol = {direccion_pos: RGBA8} leido de la
+    tabla V4-8 (addr+i) mediante los punteros V1-16 en orden de V3-32, con la escala
+    PS2 x2 en cada canal (0x80 = opaco/blanco, 0xFF = opaco en RGBA8).
     """
     ops = vif_walk(m, c + 0xB0, c + s)
-    pos, nor, uv, idx, luz = {}, {}, {}, [], None
+    pos, nor, uv, idx = {}, {}, {}, []
+    colors_raw, vptrs, vorder = {}, [], []
     ini_idx = None
     for addr, vn, bits, n, usn, data in ops:
         if addr == 0 and (vn, bits, n) == (4, 16, 2):
@@ -236,20 +248,36 @@ def parse_slice(m, c, s):
     for addr, vn, bits, n, usn, data in ops:
         if (vn, bits) == (3, 32) and addr >= 4 and n >= 1:
             for i in range(n):
-                pos[addr + 4 * i] = struct.unpack_from("<3i", data, 12 * i)
+                k = addr + 4 * i
+                pos[k] = struct.unpack_from("<3i", data, 12 * i)
+                vorder.append(k)
         elif (vn, bits) == (3, 16) and addr >= 4 and n >= 1:
             for i in range(n):
                 nor[addr + 4 * i] = struct.unpack_from("<3h", data, 6 * i)
         elif (vn, bits) == (2, 16) and addr >= 4 and n >= 1:
             for i in range(n):
                 uv[addr + 4 * i] = struct.unpack_from("<2H", data, 4 * i)
+        elif (vn, bits) == (1, 16) and n >= 1:
+            for i in range(n):
+                vptrs.append(struct.unpack_from("<H", data, 2 * i)[0])
         elif (vn, bits) == (4, 8) and n > 0:
-            luz = data[:4 * n]
+            for i in range(n):
+                colors_raw[addr + i] = struct.unpack_from("<4B", data, 4 * i)
         elif (vn, bits) == (4, 16) and addr >= ini_idx and usn == 1 and addr != 0:
             for i in range(n):
                 for x in struct.unpack_from("<4H", data, 8 * i):
                     idx.append((x & 0x7FFF, x >> 15))
-    return pos, nor, uv, idx, luz
+    vcol = {}
+    if vptrs or vorder:
+        if len(vptrs) != len(vorder):
+            raise ValueError("trozo: %d punteros V1-16 != %d vertices V3-32" % (
+                len(vptrs), len(vorder)))
+        for k, p in zip(vorder, vptrs):
+            col = colors_raw.get(p)
+            if col is None:
+                raise ValueError("trozo: vertice %d apunta a color %#x inexistente" % (k, p))
+            vcol[k] = tuple(min(255, ch * 2) for ch in col)
+    return pos, nor, uv, idx, vcol
 
 
 def triangulos(idx):
@@ -301,7 +329,7 @@ def parse_model(m, slot_idx, metas):
         try:
             tex_i = struct.unpack_from("<I", m, c + 0x34)[0]
             flags = struct.unpack_from("<I", m, c + 0x40)[0]
-            pos, nor, uv, idx, luz = parse_slice(m, c, s)
+            pos, nor, uv, idx, vcol = parse_slice(m, c, s)
         except Exception as e:
             metas.append(("omitido", "slot%d trozo%d: %s" % (slot_idx, ci, e)))
             c += s
@@ -324,8 +352,12 @@ def parse_model(m, slot_idx, metas):
             else:
                 u = v = 0
                 metas.append(("omitido", "slot%d trozo%d vert %d sin UV" % (slot_idx, ci, k)))
+            col = vcol.get(k)
+            if col is None:
+                col = (255, 255, 255, 255)
+                metas.append(("omitido", "slot%d trozo%d vert %d sin color" % (slot_idx, ci, k)))
             verts.append((px / 4096.0, -py / 4096.0, pz / 4096.0,
-                          u / 4096.0, v / 4096.0, 255, 255, 255, 255))
+                          u / 4096.0, v / 4096.0, col[0], col[1], col[2], col[3]))
         ntri = 0
         hue = 0
         for a, b, cc in triangulos(idx):
@@ -384,6 +416,10 @@ def vif_clase(addr, vn, bits, n, usn, data):
         return "normal"
     if (vn, bits) == (2, 16):
         return "uv"
+    if (vn, bits) == (1, 16):
+        return "color_idx"
+    if (vn, bits) == (1, 32) and addr == 0:
+        return "aux32_TODO_VERIFICAR"
     if (vn, bits) == (4, 8):
         return "luz"
     if (vn, bits) == (4, 16) and usn == 1 and addr != 0:
@@ -427,7 +463,7 @@ def vif_resumen_slot(m, slot_idx):
                 cl = vif_clase(addr, vn, bits, n, usn, data)
                 ch["packets"][cl] = ch["packets"].get(cl, 0) + 1
                 out["packets"][cl] = out["packets"].get(cl, 0) + 1
-            pos, nor, uv, idx, luz = parse_slice(m, c, s)
+            pos, nor, uv, idx, _vcol = parse_slice(m, c, s)
             tri = triangulos(idx)
             deg = 0
             good = 0
@@ -546,7 +582,19 @@ def inspeccionar_vif(afs, rid, slot=None, chunk=None, detalle=False, hex_path=No
 
 # ------------------------------------------------------------------ conversion
 
-def collect_textures(blocks_payload, origin_prefix):
+def ids_texturas(blocks_payload):
+    """IDs de textura presentes en los bloques, sin decodificar ni generar mips."""
+    ids = set()
+    for bi, p in blocks_payload:
+        slots = [p] if p[:4] == b"\x94\x72\x85\x29" else container_slots(p)
+        for sl in slots:
+            info = tex_slot_info(sl)
+            if info:
+                ids.add(info[0])
+    return ids
+
+
+def collect_textures(blocks_payload, origin_prefix, ignorar_errores=False):
     """Texturas PS2 de los bloques que son contenedor de slots con magic 0x29857294."""
     out = {}
     for bi, p in blocks_payload:
@@ -559,9 +607,16 @@ def collect_textures(blocks_payload, origin_prefix):
             if not info:
                 continue
             ident, w, h, fmt, stored = info
-            if len(sl) < stored:
-                raise ValueError("textura %#x truncada (%d < %d)" % (ident, len(sl), stored))
-            w, h, rgba, desc = decode_ps2_texture(sl[:stored])
+            try:
+                if len(sl) < stored:
+                    raise ValueError("textura %#x truncada (%d < %d)" % (ident, len(sl), stored))
+                w, h, rgba, desc = decode_ps2_texture(sl[:stored])
+            except Exception as e:
+                if ignorar_errores:
+                    print("aviso: textura %#x omitida en %s: %s" % (
+                        ident, origin_prefix, e), file=sys.stderr)
+                    continue
+                raise
             out.setdefault(ident, []).append(("%s_b%d" % (origin_prefix, bi), w, h,
                                               make_mips(w, h, rgba), desc))
     return out
@@ -571,7 +626,8 @@ class Fuente:
     def __init__(self, afs_path, aux_ids):
         self.afs = Afs(afs_path)
         self.aux_ids = aux_ids
-        self.aux_tex = None
+        self.aux_idx = None
+        self.aux_tex = {}
 
     def main_blocks(self, rid):
         ent = self.afs.raw(rid)
@@ -580,30 +636,56 @@ class Fuente:
                 if o] if len(c) >= 8 else []
         return [(bi, block_payload(c[o:])) for bi, o in enumerate(offs)]
 
-    def cargar_aux(self):
-        if self.aux_tex is not None:
-            return self.aux_tex
-        self.aux_tex = {}
+    def _indexar_aux(self):
+        if self.aux_idx is not None:
+            return
+        self.aux_idx = {}
         for rid in self.aux_ids:
             try:
-                ent = self.afs.raw(rid)
-                body = entry_payload(ent)
-                texs = collect_textures([(0, body)], "aux%d" % rid)
-                for k, v in texs.items():
-                    self.aux_tex.setdefault(k, []).extend(v)
+                body = entry_payload(self.afs.raw(rid))
+                slots = [body] if body[:4] == b"\x94\x72\x85\x29" else container_slots(body)
+                for sl in slots:
+                    info = tex_slot_info(sl)
+                    if not info:
+                        continue
+                    self.aux_idx.setdefault(info[0], []).append((rid, sl, info))
             except Exception as e:
                 print("aviso: entrada auxiliar %d: %s" % (rid, e), file=sys.stderr)
+
+    def cargar_aux(self, solo_ids=None):
+        """Decodifica solo las texturas auxiliares pedidas (o todas si solo_ids=None)."""
+        self._indexar_aux()
+        ids = list(self.aux_idx) if solo_ids is None else [
+            tid for tid in solo_ids if tid in self.aux_idx]
+        for ident in ids:
+            if ident in self.aux_tex:
+                continue
+            for rid, sl, info in self.aux_idx[ident]:
+                _ident, _w, _h, _fmt, stored = info
+                try:
+                    if len(sl) < stored:
+                        raise ValueError("textura %#x truncada (%d < %d)" % (
+                            ident, len(sl), stored))
+                    w, h, rgba, desc = decode_ps2_texture(sl[:stored])
+                except Exception as e:
+                    print("aviso: textura %#x omitida en aux%d: %s" % (
+                        ident, rid, e), file=sys.stderr)
+                    continue
+                self.aux_tex.setdefault(ident, []).append(
+                    ("aux%d_b0" % rid, w, h, make_mips(w, h, rgba), desc))
         return self.aux_tex
 
 
-def convertir(fuente, rid, strict=False):
+def convertir(fuente, rid, strict=False, tex_cache=None):
     bloques = fuente.main_blocks(rid)
     # geometria = bloque que contiene modelos 03 00 FF FF
     gidx = next((bi for bi, p in bloques if p.find(SIG) >= 0), None)
     if gidx is None:
         raise ValueError("bloque de geometria (03 00 FF FF) no encontrado")
     geom = next(p for bi, p in bloques if bi == gidx)
-    tex_por_id = collect_textures([(bi, p) for bi, p in bloques if bi != gidx], "blk%d")
+    bloques_tex = [(bi, p) for bi, p in bloques if bi != gidx]
+    ids_bloques = ids_texturas(bloques_tex)
+    tex_por_id = None
 
     all_verts, all_indices, sections = [], [], []
     submeshes, stats, metas = _reconstruir_geom(geom)
@@ -612,47 +694,78 @@ def convertir(fuente, rid, strict=False):
     if stats["sin_normal"]:
         raise ValueError("%d vertices sin normal V3-16: no se puede escribir vfmt 2" %
                          stats["sin_normal"])
+    if stats["sin_color"]:
+        raise ValueError("%d vertices sin color V4-8/V1-16" % stats["sin_color"])
     for sm in submeshes:
         bv, bi = len(all_verts), len(all_indices)
-        for pos, uv, nrm in sm["verts"]:
+        for pos, uv, nrm, col in sm["verts"]:
             ni = _normal_i16(nrm)
             all_verts.append((pos[0], pos[1], pos[2], ni[0], ni[1], ni[2], ni[3],
-                              uv[0], uv[1], 255, 255, 255, 255))
+                              uv[0], uv[1], col[0], col[1], col[2], col[3]))
         for a, b, c in sm["tris"]:
             all_indices.extend((bv + a, bv + b, bv + c))
+        min_alpha = min(v[3][3] for v in sm["verts"])
         sections.append(dict(tex_id=sm["tid"], flags=sm["flags"],
+                             blend=1 if min_alpha < 255 else 0,
                              first_i=bi, count_i=3 * len(sm["tris"]),
                              first_v=bv, count_v=len(sm["verts"]),
                              slot=sm["slot"], chunk=sm["chunk"]))
 
     ref_ids = sorted({s["tex_id"] for s in sections})
-    aux = fuente.cargar_aux()
+    aux = fuente.cargar_aux(ref_ids)
     texs = []
     tex_index_id = {}
     variantes = {}
-    for tid in ref_ids:
-        lst = tex_por_id.get(tid, [])
-        if not lst and tid in aux:
-            lst = list(aux[tid])
-        if not lst:
-            continue
-        variantes[tid] = len(lst)
-        for vi, (org, w, h, mips, desc) in enumerate(lst):
-            if tid not in tex_index_id:
-                tex_index_id[tid] = len(texs)
-            texs.append((tid, w, h, 0, vi, mips))
+    esperados = sorted(tid for tid in ref_ids if tid in ids_bloques or tid in aux)
+    cache_ok = False
+    if tex_cache is not None:
+        ruta_cache = os.path.join(tex_cache, "%d.p11m" % rid)
+        if os.path.exists(ruta_cache):
+            try:
+                viejo = P.read_p11m(ruta_cache)
+                viejas = P.parse_tex(P.block_of(viejo, P.T_TEX))
+                por_id = {}
+                for t in viejas:
+                    por_id.setdefault(t["tex_id"], []).append(t)
+                if set(por_id) != set(esperados):
+                    raise ValueError("conjunto de texturas distinto")
+                for tid in esperados:
+                    lst = por_id[tid]
+                    variantes[tid] = len(lst)
+                    for t in lst:
+                        if tid not in tex_index_id:
+                            tex_index_id[tid] = len(texs)
+                        texs.append((tid, t["w"], t["h"], t["format"],
+                                     t["variant"], t["mips"]))
+                cache_ok = True
+            except Exception as e:
+                print("aviso: TEX en cache %s no vale (%s); se decodifica de AFS" % (
+                    ruta_cache, e), file=sys.stderr)
+    if not cache_ok:
+        tex_por_id = collect_textures(bloques_tex, "blk%d")
+        for tid in ref_ids:
+            lst = tex_por_id.get(tid, [])
+            if not lst and tid in aux:
+                lst = list(aux[tid])
+            if not lst:
+                continue
+            variantes[tid] = len(lst)
+            for vi, (org, w, h, mips, desc) in enumerate(lst):
+                if tid not in tex_index_id:
+                    tex_index_id[tid] = len(texs)
+                texs.append((tid, w, h, 0, vi, mips))
 
     mat_idx, mats, p11m_secs = {}, [], []
     for s in sections:
-        key = (s["tex_id"], s["flags"])
+        key = (s["tex_id"], s["flags"], s["blend"])
         mi = mat_idx.get(key)
         if mi is None:
             mi = len(mats)
             mat_idx[key] = mi
             ti = tex_index_id.get(s["tex_id"], 0xFFFFFFFF)
             mats.append(("s%d_c%d_tex%04x" % (s["slot"], s["chunk"], s["tex_id"]),
-                         0, 0, 0, 1, ti, s["flags"], s["tex_id"], s["slot"], s["chunk"],
-                         (1.0, 1.0, 1.0, 1.0)))
+                         0, s["blend"], 0, 1, ti, s["flags"], s["tex_id"],
+                         s["slot"], s["chunk"], (1.0, 1.0, 1.0, 1.0)))
         p11m_secs.append((mi, s["first_i"], s["count_i"], s["first_v"], s["count_v"],
                           3, s["slot"], s["chunk"]))
 
@@ -680,13 +793,15 @@ def convertir(fuente, rid, strict=False):
         ("texturas", len(texs)),
         ("variantes_textura", ",".join("%#x:%d" % (k, variantes[k]) for k in sorted(variantes))),
         ("texturas_sin_resolver", ",".join("%#x" % x for x in unresolved) or "ninguna"),
-        ("flags_crudos_trozo", "pendiente de descifrar (+0x40 de PS2; se conserva en MATL.flags)"),
+        ("flags_crudos_trozo", "se conserva u32 +0x40 en MATL.flags; byte +0x43 = categoria; resto TODO: VERIFICAR"),
         ("variante_usada", "primera aparicion del ID (bloques de la entrada, luego auxiliar)"),
-        ("color_vertice", "blanco opaco: el VIF de PS2 no trae color por vertice; luz VU1 pendiente"),
+        ("color_vertice", "RGBA por vertice de V4-8 indexado por V1-16, canales x2 (PS2 0x80=1.0)"),
+        ("blend_alfa", "MATL.blend=1 en secciones con algun vertice con alfa PS2 < 0x80; resto opaco"),
         ("normales", "V3-16 del VIF en GEOM vfmt 2 (i16 /32767, ejes (x,-y,z)); "
                      "verificadas contra OBJ"),
-        ("geometria_reconstruida", "sin_uv=%d sin_normal=%d degenerados=%d omitidos=%d" % (
-            stats["sin_uv"], stats["sin_normal"], stats["deg"], stats["omitidos"])),
+        ("geometria_reconstruida", "sin_uv=%d sin_normal=%d normal_cero=%d sin_color=%d degenerados=%d omitidos=%d" % (
+            stats["sin_uv"], stats["sin_normal"], stats["normal_cero"],
+            stats["sin_color"], stats["deg"], stats["omitidos"])),
         ("auxiliares", ",".join(str(x) for x in fuente.aux_ids)),
         ("nota_aux", "los 8 bloques auxiliares del grupo (cesped/gradas) no se incluyen: texturas ausentes"),
     ]
@@ -734,6 +849,7 @@ def verificar_p11m(raw, submeshes, stats, nmats, ntexs):
     if res.get("ntextures") != ntexs or res.get("nmaterials") != nmats:
         raise AssertionError("P11M: materiales/texturas no coinciden")
     ci = cv = 0
+    mats = P.parse_matl(P.block_of(model, P.T_MATL))
     for si, sm in enumerate(submeshes):
         mat, fi, ic, fv, vc, topo, slot, chunk = geom["sections"][si]
         exp = (ci, 3 * len(sm["tris"]), cv, len(sm["verts"]), 3,
@@ -741,16 +857,19 @@ def verificar_p11m(raw, submeshes, stats, nmats, ntexs):
         got = (fi, ic, fv, vc, topo, slot, chunk)
         if got != exp:
             raise AssertionError("P11M: seccion %d %s != %s" % (si, got, exp))
+        min_alpha = min(v[3][3] for v in sm["verts"])
+        if mats[mat]["blend"] != (1 if min_alpha < 255 else 0):
+            raise AssertionError("P11M: blend del material %d no coincide con alfa" % mat)
         exp_idx = []
         for a, b, c in sm["tris"]:
             exp_idx.extend((fv + a, fv + b, fv + c))
         if geom["indices"][fi:fi + ic] != exp_idx:
             raise AssertionError("P11M: indices distintos en seccion %d" % si)
-        for vi, (pos, uv, nrm) in enumerate(sm["verts"]):
+        for vi, (pos, uv, nrm, col) in enumerate(sm["verts"]):
             v = geom["verts"][fv + vi]
             ni = _normal_i16(nrm)
             exp_v = (pos[0], pos[1], pos[2], ni[0], ni[1], ni[2], ni[3],
-                     uv[0], uv[1], 255, 255, 255, 255)
+                     uv[0], uv[1], col[0], col[1], col[2], col[3])
             if v != exp_v:
                 raise AssertionError("P11M: vertice %d distinto en seccion %d" % (vi, si))
         ci += ic
@@ -810,7 +929,7 @@ def _reconstruir_geom(geom):
     """Reconstruye submeshes desde el bloque de geometria ya extraido."""
     submeshes, metas = [], []
     stats = dict(slots=0, chunks=0, submeshes=0, verts=0, tris=0, deg=0,
-                 sin_uv=0, sin_normal=0, omitidos=0)
+                 sin_uv=0, sin_normal=0, sin_color=0, normal_cero=0, omitidos=0)
     for slot, m in sorted(modelos(geom).items()):
         if len(m) < 0x40 or m[:12] != SIG:
             metas.append(("omitido", "slot%d sin cabecera 03 00 FF FF" % slot))
@@ -834,7 +953,7 @@ def _reconstruir_geom(geom):
                 raise ValueError("slot %d trozo %d: tex_i %d >= %d" % (slot, ci, tex_i, len(tids)))
             tid = tids[tex_i]
             try:
-                pos, nor, uv, idx, _luz = parse_slice(m, c, s)
+                pos, nor, uv, idx, vcol = parse_slice(m, c, s)
             except Exception as e:
                 metas.append(("omitido", "slot%d trozo%d: %s" % (slot, ci, e)))
                 stats["omitidos"] += 1
@@ -848,6 +967,8 @@ def _reconstruir_geom(geom):
                 px, py, pz = pos[k]
                 if (k + 1) in nor:
                     nx, ny, nz = nor[k + 1]
+                    if (nx, ny, nz) == (0, 0, 0):
+                        stats["normal_cero"] += 1
                     n = (nx / 32767.0, -ny / 32767.0, nz / 32767.0)
                 else:
                     n = (0.0, 0.0, 0.0)
@@ -858,7 +979,11 @@ def _reconstruir_geom(geom):
                 else:
                     t = (0.0, 0.0)
                     stats["sin_uv"] += 1
-                verts.append(((px / 4096.0, -py / 4096.0, pz / 4096.0), t, n))
+                col = vcol.get(k)
+                if col is None:
+                    col = (255, 255, 255, 255)
+                    stats["sin_color"] += 1
+                verts.append(((px / 4096.0, -py / 4096.0, pz / 4096.0), t, n, col))
             tris = []
             deg = 0
             for a, b, cc in triangulos(idx):
@@ -912,12 +1037,12 @@ def exportar_obj_estadio(afs, rid, path):
     out = []
     out.append("# PES 2011 PS2 estadio %d reconstruido (Etapa 3)" % rid)
     out.append("# ejes=(x,-y,z) pos/4096 normal V3-16/32767 UV V2-16/4096")
-    out.append("# normales: TODO VERIFICAR signo/orden contra PSP")
+    out.append("# normales: signo conservado, ejes (x,-y,z); alineacion con winding comprobada")
     for sm in submeshes:
         name = "s%d_c%d_tex%04x" % (sm["slot"], sm["chunk"], sm["tid"])
         out.append("o %s" % name)
         out.append("g %s" % name)
-        for pos, uv, n in sm["verts"]:
+        for pos, uv, n, _col in sm["verts"]:
             out.append("v %.6f %.6f %.6f" % pos)
             out.append("vt %.6f %.6f" % uv)
             out.append("vn %.6f %.6f %.6f" % n)
@@ -927,9 +1052,10 @@ def exportar_obj_estadio(afs, rid, path):
                 ia, ia, ia, ib, ib, ib, ic, ic, ic))
     open(path, "w").write("\n".join(out) + "\n")
     mn, mx = stats["bounds"]
-    print("estadio %d: submeshes=%d verts=%d tris=%d deg=%d sin_uv=%d sin_normal=%d omitidos=%d" % (
+    print("estadio %d: submeshes=%d verts=%d tris=%d deg=%d sin_uv=%d sin_normal=%d normal_cero=%d sin_color=%d omitidos=%d" % (
         rid, stats["submeshes"], stats["verts"], stats["tris"], stats["deg"],
-        stats["sin_uv"], stats["sin_normal"], stats["omitidos"]))
+        stats["sin_uv"], stats["sin_normal"], stats["normal_cero"],
+        stats["sin_color"], stats["omitidos"]))
     print("bbox min=(%.4f,%.4f,%.4f) max=(%.4f,%.4f,%.4f)" % (
         mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]))
     for k, v in metas[:8]:
@@ -964,6 +1090,8 @@ def main():
                     help="con --vif-hex: limita bytes por trozo (por defecto completo)")
     ap.add_argument("--obj", metavar="ARCHIVO", default=None,
                     help="Etapa 3: reconstruye geometria y escribe OBJ (opcionalmente convierte si hay SALIDA)")
+    ap.add_argument("--tex-de", metavar="DIR", default=None,
+                    help="reutiliza el bloque TEX ya convertido de DIR/<ID>.p11m si sus tex_id coinciden (acelera reconvertir)")
     a = ap.parse_args()
     if not a.afs:
         ap.error("hace falta 0_text.afs")
@@ -992,7 +1120,7 @@ def main():
         ids = stadium_ids(f.afs)
         for rid in ids:
             try:
-                raw, info = convertir(f, rid, a.strict)
+                raw, info = convertir(f, rid, a.strict, tex_cache=a.tex_de)
                 ruta = os.path.join(a.todos, "%d.p11m" % rid)
                 escribir_p11m(ruta, raw)
                 m = P.read_p11m(ruta)
@@ -1012,7 +1140,7 @@ def main():
         return 1 if errores else 0
     if not a.id or not a.salida:
         ap.error("hacen falta ID y SALIDA (o --lista / --todos DIR)")
-    raw, info = convertir(f, int(a.id), a.strict)
+    raw, info = convertir(f, int(a.id), a.strict, tex_cache=a.tex_de)
     escribir_p11m(a.salida, raw)
     print("ID %d -> %s: %d verts, %d tris, %d secs, %d mats, %d texs, %d B,"
           " sin resolver=%s, verificado=%s" % (

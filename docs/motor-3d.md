@@ -90,13 +90,15 @@ heredado o sin comprobar no se da por bueno hasta contrastarlo con PES 2011
    con normales), índices u16/u32 y topología triángulos. Desde 26/12/2026 sube la cadena
    completa de mips de TEX y muestrea trilineal. En un `.p11m` suelto ignora `entry_id`.
 3. **Materiales:** `blend=0` opaco; `blend=1` se asume alfa normal (`SRC_ALPHA /
-   ONE_MINUS_SRC_ALPHA / ADD`); alpha test y depth-write quedan desactivados; `cull`,
-   `flags`, `shader` y `src_*` de MATL se leen pero no se aplican; se asume
-   `textura × color de vértice × color base`, sin iluminación de escena.
+   ONE_MINUS_SRC_ALPHA / ADD`); en estadios PS2 el conversor pone `blend=1` si algun
+   vertice tiene alfa VIF < 0x80. Alpha test y depth-write quedan desactivados; `cull`,
+   `flags`, `shader` y `src_*` de MATL se leen pero no se aplican; se usa
+   `textura × color RGBA real del vértice × color base`, sin iluminación de escena.
 4. **Normales/luz:** vfmt 2 (estadios PS2) y vfmt 1 (cuerpos PS2) traen normales i16 y el
-   cargador las usa; vfmt 0 (PSP) las deja a cero y usa `--light 0`. `--light` es una luz
-   direccional de prueba del motor, no la luz/color VU1 de PES 2011; falta comprobar que
-   el color horneado del GE de PES 2011 equivalga a `color_vértice × textura`.
+   cargador las usa; vfmt 0 (PSP) las deja a cero y usa `--light 0`. El color por vértice
+   de estadios PS2 ya sale de la tabla VIF V4-8 indexada por V1-16 (x2); `--light` sigue
+   siendo una luz direccional de prueba del motor, no la del GE; falta comparar el render
+   contra PES 2011/GS para validar la composición final (`color_vértice × textura`).
 5. **Geometría/culling/UV:** back-face culling desactivado (`VK_CULL_MODE_NONE`); winding,
    culling real y orientación/volteo de UV del GE de PES 2011 sin verificar.
 6. **Cámara de `render_test`:** encuadre automático de prueba; no es la cámara ni la
@@ -183,3 +185,20 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
 - **Sigue pendiente:** luz/color VU1 de PES 2011 (no confundir con `--light` de prueba),
   flags crudos `+0x40` de MATL, alpha test/cull/blend reales, LOD/BOUNDS, cámara real,
   2D/swapchain en el host, texturas PS2 ausentes y bloques auxiliares de estadios.
+
+## Fase de motor: color por vertice y alfa de estadios PS2 (26/12/2026)
+
+- Los estadios PS2 ya no salen blancos: `tools/estadio_ps2_a_p11m.py` escribe el RGBA8
+  por vertice del VIF (tabla V4-8 indexada por V1-16, canales x2) en `GEOM vfmt 2`, y
+  marca `MATL.blend=1` en los trozos con alfa PS2 < 0x80. El motor ya usaba `v_col` en
+  `mesh.vert`/`mesh.frag` y la pipeline `blend=1` (SRC_ALPHA/ONE_MINUS_SRC_ALPHA), por lo
+  que las sombras/decales y capas translucidas se mezclan; el resto sigue opaco.
+- Prueba lavapipe con 8914 convertido: 35 materiales/grupos (antes 27), 27 texturas,
+  17 004 vertices, 10 893 triangulos; PPM 640x480 con luminancia media 31,5 frente a
+  32,06 del render blanco anterior (sha256 de pixeles `30d042aaad76`). 8923 y 9814
+  convierten con `verificado=True` y `p11m validate` VALIDO (9814 conserva normales
+  `(0,0,0)` reales).
+- `--vif` actualizado: los paquetes incluyen `color_idx=447`, `luz=299` y
+  `aux32_TODO_VERIFICAR=299` en 8914; V3-32/V3-16/V2-16/V4-16 no cambian.
+- Sigue pendiente: flags `+0x40` (solo se conoce el byte de categoria), alpha test y
+  cull reales, LOD/BOUNDS, camara del juego, texturas ausentes y bloques auxiliares.

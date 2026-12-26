@@ -139,9 +139,10 @@ Modelos `tipo=animacion` en `META`: solo `SKEL`+`ANIM`+`META` (sin `GEOM/MATL/TE
 
 Layout `<3f4h2f4B` (32 B): mismo prefijo que vfmt 1 sin skin (`pos` f32x3, `normal`
 i16x4 con xyz /32767 y w=0, `uv` f32x2, `rgba` u8x4). No requiere `SKEL`. El validador
-exige normal no nula. Usado por los estadios PS2 (VIF `V3-16` con ejes `(x,-y,z)`);
-vfmt 0 (24 B) se conserva para los estadios PSP y assets ya convertidos, y vfmt 1
-(44 B) para cuerpos PS2 con skin.
+admite normal `(0,0,0)` en vfmt 2 (aparece en VIF PS2 reales y se conserva tal cual;
+vfmt 1 la exige no nula). Usado por los estadios PS2 (VIF `V3-16` con ejes `(x,-y,z)`
+y color V4-8/V1-16 con alfa); vfmt 0 (24 B) se conserva para los estadios PSP y
+assets ya convertidos, y vfmt 1 (44 B) para cuerpos PS2 con skin.
 
 ## Bloques universales añadidos (v1, 2026-12-26)
 

@@ -159,3 +159,55 @@ python3 tools/estadio_ps2_a_p11m.py ~/ps2work/0_text.afs 8914 --obj 8914.obj
   19 752/21 885 positivos; en 9814: 20 284/24 564 positivos. Se conserva el signo del
   VIF con ejes `(x,-y,z)`. La luz/color VU1 del juego sigue pendiente; el flag `--light`
   del motor es una luz direccional de prueba.
+
+## Etapa 6: colores por vertice, alfa y correccion de STMASK (26/12/2026)
+
+- **Bug de VIF corregido:** `vif_walk` saltaba 20 B para el comando `0x20` (STMASK),
+  pero STMASK ocupa 8 B (comando + mascara). Al saltar de mas se tragaba el `UNPACK V1-16`
+  oculto justo despues y las tablas V4-8 se leian como un unico bloque sin mapeo. Ahora
+  STMASK salta 8 B y se leen los `UNPACK` V1-16 (punteros `u16` por vertice, mismo orden
+  que V3-32) y V4-8 (tabla RGBA por direccion `addr+i`).
+- **Color por vertice:** `parse_slice` devuelve `vcol = {direccion_pos: RGBA8}` con
+  `color = V4-8[V1-16[i]]` y cada canal x2 (PS2 0x80 = 1,0/opaco). Comprobado en 8914:
+  299/299 trozos con `n_vptr == n_pos` y 0 punteros sin color (447 grupos V3-32/V1-16 y
+  447 normales/UV); se escriben en `GEOM vfmt 2` (rgba u8x4) y `verificar_p11m()` los
+  compara. Ejemplo: 17 004 vertices con 79 colores RGBA distintos.
+- **Alfa/blend:** si algun vertice del trozo tiene alfa PS2 < 0x80 (RGBA < 255) el
+  material se marca `MATL.blend=1` (alfa normal en el motor); el resto `blend=0`. En 8914:
+  35 materiales (23 opacos, 12 con blend), 1 916/17 004 vertices con alfa < 255;
+  incluye capas de sombra/decal negras con alfa y capas transparentes (alfa 0).
+- **Normales nulas reales:** 9814 trae normales `(0,0,0)` en algunos vertices (p. ej.
+  slot5 trozo9 vertice 262, referenciado); `p11m` vfmt 2 las admite y conserva, el shader
+  usa su fallback para `length(n)==0`. META anota `normal_cero`.
+- **V1-32 auxiliar:** cada trozo trae un `UNPACK V1-32` en direccion 0 con un valor
+  1..5 por trozo (299 en 8914); queda clasificado `aux32_TODO_VERIFICAR` y sin usar.
+- **Flags `+0x40`:** se confirma que el byte `+0x43` es la categoria (0..9 observado);
+  el byte bajo es `0x06` en todos los trozos y el resto sigue `TODO: VERIFICAR`; se
+  conserva el u32 crudo en `MATL.flags`.
+
+### Texturas compartidas 8907 y cache TEX (26/12/2026)
+
+- `0x2b03` no estaba ausente del disco: vive en la entrada **8907** (contenedor de 12
+  texturas `0x2af8..0x2b03`, 128x128 8/4 bits y `0x2b03` 16x16 8 bits). Se anade 8907 a
+  las auxiliares por defecto (`9817,9818,8907`); su slot `0x2afb` declara tamano 128 en
+  cabecera (marcador invalido) y no se decodifica (no lo referencia ningun estadio;
+  en el indice auxiliar se guarda y solo se omite con aviso si se pide expresamente).
+  Las texturas auxiliares se decodifican de forma perezosa solo para los IDs que pide
+  el estadio. Los 4 estadios `8959,8968,8977,8986` quedan sin `0x2b03` (solo sigue
+  faltando `0x2747`).
+- `--tex-de DIR`: reutiliza el bloque `TEX` ya convertido de `DIR/<ID>.p11m` si el
+  conjunto de `tex_id` coincide con el esperado; si no, decodifica de AFS con aviso.
+  Prueba 8914: salida con cache byte a byte identica a la conversion fresca
+  (`4 119 368 B`) y ~2,7 s frente a ~14 s. Permite reconvertir los 101 estadios sin
+  regenerar mips.
+- `--vif` incluye ya los paquetes ocultos tras STMASK: en 8914
+  `color_idx=447 aux32_TODO_VERIFICAR=299 luz=299` ademas de los anteriores.
+
+### Reconversion final de los 101 estadios (26/12/2026)
+
+`--todos assets/stadiums_ps2 --tex-de assets/stadiums_ps2` (EXIT=0, 0 fallos): 101/101
+`.p11m` regenerados en `GEOM vfmt 2`, 101/101 validos con `p11m validate`,
+1 568 908 vertices, 918 829 triangulos, 4 077 materiales (772 con `blend=1`), 3 308
+texturas. 136 vertices conservan normal `(0,0,0)` real, 148 379 tienen alfa < 255 y
+1 388 223 color distinto de blanco. Sin textura quedan `0x2747` (96 estadios),
+`0x4266`/`0x4267` (4); `0x2b03` ya esta resuelto en los 4 estadios que lo usaban.

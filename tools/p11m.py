@@ -554,9 +554,7 @@ def validate(model):
             elif vfmt == 2:
                 floats = (v[0], v[1], v[2], v[7], v[8])
                 cols = v[9:13]
-                if v[3] == 0 and v[4] == 0 and v[5] == 0:
-                    errs.append("GEOM: vertice %d con normal nula" % i)
-                    break
+                # normal (0,0,0) es valida en vfmt 2: aparece en datos VIF PS2 reales
             else:
                 floats = (v[0], v[1], v[2], v[7], v[8])
                 cols = v[9:13]
