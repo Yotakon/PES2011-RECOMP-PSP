@@ -1261,7 +1261,7 @@ static void load_env(const char *dir) {
         if (f) {
             fputs("# PES11Recomp: una CLAVE=VALOR por línea; quita # para activarla.\n"
                   "#PES11_SLOW_MS=40\n#PES11_VFPU_LOG=1\n#PES11_AUDIO_MMAP=0\n"
-                  "#PES11_AUDIO_BURSTS=4\n#PES11_REFRESH=0\n#PES11_HINT=0\n"
+                  "#PES11_AUDIO_BURSTS=4\n#PES11_HINT=0\n"
                   "#PES11_SPIN=1\n#PES11_GL_TIMING=1\n#PES11_SLOW_LOG=1\n", f);
             fclose(f);
         }
@@ -1277,16 +1277,6 @@ static void load_env(const char *dir) {
         fprintf(stderr, "env: %s\n", line);
     }
     fclose(f);
-}
-
-/* 60 Hz parejo en paneles de 90/120 Hz (API 30; PES11_REFRESH=0 lo deja al sistema). */
-static void set_window_refresh(ANativeWindow *w) {
-    if (!w) return;
-    const char *rf = getenv("PES11_REFRESH");
-    if (rf && *rf == '0') return;
-    typedef int32_t (*set_fr_t)(ANativeWindow *, float, int8_t);
-    set_fr_t set_fr = (set_fr_t)dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
-    if (set_fr) set_fr(w, 60.0f, 1 /* FIXED_SOURCE */);
 }
 
 static void start(struct android_app *app) {
@@ -1335,7 +1325,6 @@ static void start(struct android_app *app) {
 
 static void on_cmd(struct android_app *app, int32_t cmd) {
     if (cmd == APP_CMD_INIT_WINDOW && app->window) {
-        set_window_refresh(app->window);
         pthread_mutex_lock(&g_lock);
         g_want = app->window;
         pthread_cond_broadcast(&g_cond);

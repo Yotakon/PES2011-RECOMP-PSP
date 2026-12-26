@@ -1,3 +1,3 @@
-- Rendimiento: se fija el refresco de la ventana a 60 Hz en paneles de 90/120 Hz (API 30; `PES11_REFRESH=0` lo omite), se lee `PES11_GBOX` una sola vez fuera del bucle por vértice y la APK queda no depurable con `profileable` explícito.
+- Rendimiento: se lee `PES11_GBOX` una sola vez fuera del bucle por vértice y la APK queda no depurable con `profileable` explícito.
 - Audio: AAudio usa la ruta mmap cuando el dispositivo la ofrece (`PES11_AUDIO_MMAP=0` la desactiva) y ráfagas configurables con `PES11_AUDIO_BURSTS` (2 por defecto), registrando capacidad y xruns al abrir la salida.
 - Diagnóstico: `env.txt` en la carpeta interna aplica variables `PES11_*` al arrancar; `PES11_VFPU_LOG=1` imprime cada 60 cuadros las operaciones VFPU por tipo; `[slow]` e informe del GE incluyen el desglose de esperas Vulkan del hilo GE (flush, pic, fence, acquire, present, submit).

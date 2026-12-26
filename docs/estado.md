@@ -456,11 +456,11 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   falta reproducir el bajón con esta versión para distinguir espera de GPU (`fence`), de compositor
   (`acq`/`pres`) o de otro bloqueo del hilo del GE.
 
-## Avance 2026-12-26: mejoras portables de Android (env.txt, refresco, AAudio, perfilado)
+## Avance 2026-12-26: mejoras portables de Android (env.txt, AAudio, perfilado)
 
-- **Pantalla**: en `APP_CMD_INIT_WINDOW` se fija `ANativeWindow_setFrameRate(60, FIXED_SOURCE)` por
-  `dlsym` (API 30) para que los paneles de 90/120 Hz presenten 60 Hz parejo; `PES11_REFRESH=0` lo
-  omite. La APK queda no depurable y con `<profileable android:shell="true"/>` para ART/simpleperf.
+- **Perfilado/pantalla**: la APK queda no depurable y con `<profileable android:shell="true"/>` para
+  ART/simpleperf; el refresco de 60 Hz sigue siendo el modo 0 nativo de `mode60.c`, tomado de PS2
+  (no se usa `ANativeWindow_setFrameRate`).
 - **Audio**: AAudio pide la ruta mmap (`AAudioStreamBuilder_setMMapPolicy`, por `dlsym`,
   `PES11_AUDIO_MMAP=0` la apaga) y el número de ráfagas en cola es configurable con
   `PES11_AUDIO_BURSTS` (2 por defecto, como la latencia reducida de v0.42); al abrir se registran
@@ -473,8 +473,8 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   `a0f233a`.
 - **Prueba headless CI**: run `51897689468` (`e8bec81`, 3m7s) OK con `[highlod]`,
   `ge_vk: pipeline cache on (0 bytes loaded)` y 3.000 vblancos en 2,108 s (`proc_cpu` 4,574 s,
-  `ge_cpu` 0,111 s, `ge_wait` 0,029 s). Falta probar en dispositivo el refresco de 60 Hz, env.txt,
-  mmap/ráfagas y el perfilado VFPU.
+  `ge_cpu` 0,111 s, `ge_wait` 0,029 s). Falta probar en dispositivo `env.txt`, mmap/ráfagas y el
+  perfilado VFPU.
 
 ## Tercer log del dispositivo (v0.41 Alfa, Adreno 610, 3x original)
 
