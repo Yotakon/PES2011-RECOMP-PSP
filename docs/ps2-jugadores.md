@@ -97,4 +97,18 @@ python3 tools/anim_ps2_a_p11m.py ~/ps2work/0_text.afs --todos assets/players_ps2
 - Caras, pelo, manos y otros modelos PS2 (el segundo modelo de la cara sigue sin
   decodificar).
 - 1176/1177/1179/1180 (sin pistas de este formato) y decodificar las 42 pistas RAW.
-- El motor 3D aún no lee `vertex_format=1`, `SKEL` ni `ANIM` (sí `p11m.py` y assets).
+
+
+## Lectura nativa en el motor (26/12/2026)
+
+- `runtime/render` lee directamente el cuerpo `.p11m` (`vfmt 1`, `SKEL`) y el `.p11m`
+  de animación (`ANIM v2` original) y aplica la pose en GPU:
+  ```sh
+  ./build/render/render_test assets/players_ps2/bodies/1187.p11m salida.ppm \
+    --anim-file assets/players_ps2/animations/124.p11m --anim-track 0 --anim-time 0 \
+    --width 400 --height 400 --yaw 20 --pitch 0 --fov 50 --dist 2.2 --light 0
+  ```
+- Verificado en lavapipe: en reposo sale la T-pose del cuerpo 1187 y con la pista 0 de
+  124 sale la pose de brazos arriba (captura
+  `assets/reference/render_ps2_body_1187_anim124.png`); el PPM del estadio 8885 sigue
+  siendo idéntico bit a bit.

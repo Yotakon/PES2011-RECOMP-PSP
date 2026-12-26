@@ -66,6 +66,9 @@ static void usage(FILE *f) {
             "  --fov GRADOS    campo de vision (55)\n"
             "  --dist FACTOR   distancia / tamano del modelo (2.4)\n"
             "  --light 0..1    fuerza de la luz direccional (0 por defecto; color horneado)\n"
+            "  --anim-file P   .p11m de animacion (ANIM v2) a aplicar a la malla\n"
+            "  --anim-track N  clip/pista a aplicar (0)\n"
+            "  --anim-time S   tiempo del clip en segundos (0)\n"
             "  --quad          dibuja dos quads 2D encima (prueba de la capa 2D)\n"
             "  --frames N      repite el cuadro N veces y mide ms/cuadro (1)\n"
             "  --no-readback   no copia pixeles a CPU (prueba de rendimiento; no guarda PPM)\n"
@@ -80,6 +83,9 @@ int main(int argc, char **argv) {
     int width = 640, height = 480, frames = 1;
     float yaw = 35.0f, pitch = -20.0f, fov = 55.0f, dist = 2.4f, light = 0.0f;
     int add_quads = 0, no_readback = 0;
+    const char *anim_file = NULL;
+    int anim_track = 0;
+    float anim_time = 0.0f;
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "--entry") && i + 1 < argc) entry = strtol(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--width") && i + 1 < argc) width = atoi(argv[++i]);
@@ -89,6 +95,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--fov") && i + 1 < argc) fov = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--dist") && i + 1 < argc) dist = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--light") && i + 1 < argc) light = (float)atof(argv[++i]);
+        else if (!strcmp(argv[i], "--anim-file") && i + 1 < argc) anim_file = argv[++i];
+        else if (!strcmp(argv[i], "--anim-track") && i + 1 < argc) anim_track = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--anim-time") && i + 1 < argc) anim_time = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--quad")) add_quads = 1;
         else if (!strcmp(argv[i], "--no-readback")) no_readback = 1;
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
@@ -104,6 +113,23 @@ int main(int argc, char **argv) {
     if (no_readback) render_engine_set_readback(e, 0);
     render_mesh *m = render_mesh_load(e, asset, entry, err, sizeof err);
     if (!m) { fprintf(stderr, "render_test: %s\n", err); render_engine_destroy(e); return 1; }
+    if (anim_file) {
+        if (render_mesh_load_animation(m, anim_file, err, sizeof err) != 0) {
+            fprintf(stderr, "render_test: %s\n", err);
+            render_mesh_destroy(e, m); render_engine_destroy(e); return 1;
+        }
+        uint32_t nc = render_mesh_anim_count(m);
+        if (anim_track < 0 || (uint32_t)anim_track >= nc) {
+            fprintf(stderr, "render_test: pista %d fuera (hay %u)\n", anim_track, nc);
+            render_mesh_destroy(e, m); render_engine_destroy(e); return 1;
+        }
+        if (render_mesh_pose_animation(m, (uint32_t)anim_track, anim_time, err, sizeof err) != 0) {
+            fprintf(stderr, "render_test: %s\n", err);
+            render_mesh_destroy(e, m); render_engine_destroy(e); return 1;
+        }
+        fprintf(stderr, "render_test: anim %s pista %d (%s) t=%.3f\n", anim_file, anim_track,
+                render_mesh_anim_name(m, (uint32_t)anim_track), anim_time);
+    }
     float lo[3], hi[3], center[3];
     render_mesh_bounds(m, lo, hi);
     float rad = 0.0f;

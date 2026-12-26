@@ -120,3 +120,22 @@ heredado o sin comprobar no se da por bueno hasta contrastarlo con PES 2011
     recurso nativo de textura/UI dentro de `.p11p` está pendiente.
 11. **Modelos no estadio:** cuerpos, caras, pelo, manos, balones, botines, árbitros y sus
     bloques SKEL/MORPH/ANIM/LOD no están convertidos ni cargados por el motor.
+
+
+## Modelos de jugador y animaciones PS2 en el motor nativo (26/12/2026)
+
+- `runtime/render/asset.c` lee ya `.p11m` con `GEOM vertex_format=1` (normales,
+  joints, pesos), `SKEL` (19 huesos), `ANIM v2` (pistas PS2 originales), `TEX` vacío
+  y archivos solo-animación. `render.c` recupera el UBO de huesos (64 mat4) y el
+  skinning en GPU (`mesh.vert` con joints/pesos, weight normalizado); las mallas
+  estáticas `vfmt 0` siguen igual (PPM de 8885 idéntico bit a bit).
+- `ANIM v2` se interpreta en el runtime con la convención PS2 original (sin tocar los
+  datos): fotograma de 164 B, raíz `q0*FLIP(0,0,1,0)`, posición `(x,-y,z)`, slerp
+  entre fotogramas y `skin = world_anim * inv_bind` del `SKEL`.
+- API nueva: `render_mesh_anim_count/name`, `render_mesh_load_animation`,
+  `render_mesh_pose_animation`; `render_test` añade `--anim-file`, `--anim-track` y
+  `--anim-time`.
+- Probado en lavapipe: `assets/players_ps2/bodies/1187.p11m` en reposo (T-pose) y con
+  `--anim-file assets/players_ps2/animations/124.p11m --anim-track 0 --anim-time 0`
+  (pose de celebración, brazos arriba); captura en
+  `assets/reference/render_ps2_body_1187_anim124.png`.

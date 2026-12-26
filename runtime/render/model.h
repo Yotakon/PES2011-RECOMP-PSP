@@ -50,13 +50,33 @@ typedef struct {
     size_t len;
 } p11m_tex;
 
-/* Modelo cargado en memoria (GEOM/MATL/TEX v1). */
+/* Hueso SKEL v1 (140 B en el archivo). inv_bind en column-major. */
+typedef struct {
+    char name[32];
+    uint32_t parent;                /* 0xFFFFFFFF = raiz */
+    float t[3], r[4], s[3];         /* TRS local de reposo; r = quat xyzw */
+    float inv_bind[16];             /* 4x4 column-major */
+} p11m_bone_skel;
+
+/* Clip ANIM v2: pista PS2 original (prefijo + fotogramas 164 B + cola). */
+typedef struct {
+    char name[32];
+    uint32_t flags, nframes, prefix_len;
+    uint8_t *data;
+    size_t len;
+} p11m_clip;
+
+/* Modelo cargado en memoria: GEOM/MATL/TEX (vfmt 0 o 1) + SKEL + ANIM v2.
+ * Un archivo solo-animacion (tipo=animacion) trae SKEL+ANIM sin GEOM. */
 typedef struct {
     uint32_t nv, nt, nsec;
+    int vfmt;
     float *pos;                     /* nv * 3 */
-    float *nrm;                     /* nv * 3 (hoy siempre 0: el formato no trae normales) */
+    float *nrm;                     /* nv * 3 */
     float *uv;                      /* nv * 2 */
     uint8_t *rgba;                  /* nv * 4 */
+    uint8_t *joints;                /* nv * 4 (solo vfmt 1) */
+    uint16_t *weights;              /* nv * 4 (solo vfmt 1) */
     uint32_t *idx;                  /* nt * 3 */
     p11m_section *sec;
 
@@ -64,6 +84,11 @@ typedef struct {
     p11m_mat *mats;
     uint32_t ntex;
     p11m_tex *tex;
+
+    uint32_t nbones;
+    p11m_bone_skel *bones;
+    uint32_t nclips;
+    p11m_clip *clips;
 
     char source[128];               /* ruta del archivo o pack leído */
 } p11m_model;

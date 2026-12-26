@@ -67,9 +67,23 @@ _Static_assert(sizeof(render_pc) == 128, "push constants del motor: 128 B");
 
 typedef struct {
     float pos[3], nrm[3], uv[2];
-    uint8_t rgba[4];
+    uint8_t rgba[4], joints[4];
+    uint16_t weights[4];
 } render_vertex;
-_Static_assert(sizeof(render_vertex) == 36, "vertice p11m: 36 B");
+_Static_assert(sizeof(render_vertex) == 48, "vertice interno: 48 B");
+
+typedef struct {
+    uint32_t parent;
+    char name[32];
+    float t[3], r[4], s[3], inv_bind[16];
+} render_bone;
+
+typedef struct {
+    char name[32];
+    uint32_t flags, nframes, prefix_len;
+    uint8_t *data;
+    size_t len;
+} render_clip;
 
 struct render_texture {
     VkImage img;
@@ -93,10 +107,14 @@ typedef struct {
 } render_section;
 
 struct render_mesh {
-    VkBuffer vbuf, ibuf;
-    VkDeviceMemory vmem, imem;
-    void *vmap;
+    VkBuffer vbuf, ibuf, bbuf;
+    VkDeviceMemory vmem, imem, bmem;
+    void *vmap, *bmap;
     uint32_t nv, nindices;
+    render_bone *bones;
+    uint32_t nbones;
+    render_clip *clips;
+    uint32_t nclips;
     render_texture *tex;
     uint32_t ntex;
     render_material *mat;
@@ -417,14 +435,16 @@ static int make_pipeline(render_engine *e, int blend, VkBlendFactor src, VkBlend
           .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = e->fs, .pName = "main" } };
     VkVertexInputBindingDescription bd = { .binding = 0, .stride = sizeof(render_vertex),
                                            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX };
-    VkVertexInputAttributeDescription ad[4] = {
+    VkVertexInputAttributeDescription ad[6] = {
         { .location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 0 },
         { .location = 1, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 12 },
         { .location = 2, .binding = 0, .format = VK_FORMAT_R32G32_SFLOAT, .offset = 24 },
-        { .location = 3, .binding = 0, .format = VK_FORMAT_R8G8B8A8_UNORM, .offset = 32 } };
+        { .location = 3, .binding = 0, .format = VK_FORMAT_R8G8B8A8_UNORM, .offset = 32 },
+        { .location = 4, .binding = 0, .format = VK_FORMAT_R8G8B8A8_UINT, .offset = 36 },
+        { .location = 5, .binding = 0, .format = VK_FORMAT_R16G16B16A16_UNORM, .offset = 40 } };
     VkPipelineVertexInputStateCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
                                                 .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &bd,
-                                                .vertexAttributeDescriptionCount = 4, .pVertexAttributeDescriptions = ad };
+                                                .vertexAttributeDescriptionCount = 6, .pVertexAttributeDescriptions = ad };
     VkPipelineInputAssemblyStateCreateInfo ia = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
                                                   .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
     VkPipelineViewportStateCreateInfo vp = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
@@ -798,11 +818,13 @@ static render_engine *engine_create(int width, int height, void *window, char *e
         render_engine_destroy(e); return NULL;
     }
 
-    VkDescriptorSetLayoutBinding lbs = {
-        .binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT };
+    VkDescriptorSetLayoutBinding lbs[2] = {
+        { .binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+          .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT },
+        { .binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+          .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT } };
     VkDescriptorSetLayoutCreateInfo dli = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-                                            .bindingCount = 1, .pBindings = &lbs };
+                                            .bindingCount = 2, .pBindings = lbs };
     r = p_vkCreateDescriptorSetLayout(e->dev, &dli, NULL, &e->dsl);
     if (r != VK_SUCCESS) { render_engine_destroy(e); fail(err, errlen, "vkCreateDescriptorSetLayout (%d)", (int)r); return NULL; }
     VkPushConstantRange pcr = { .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -812,9 +834,11 @@ static render_engine *engine_create(int width, int height, void *window, char *e
                                        .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
     r = p_vkCreatePipelineLayout(e->dev, &pli, NULL, &e->pl);
     if (r != VK_SUCCESS) { render_engine_destroy(e); fail(err, errlen, "vkCreatePipelineLayout (%d)", (int)r); return NULL; }
-    VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4096 };
+    VkDescriptorPoolSize ps[2] = {
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4096 },
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4096 } };
     VkDescriptorPoolCreateInfo dpi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                                       .maxSets = 4096, .poolSizeCount = 1, .pPoolSizes = &ps };
+                                       .maxSets = 4096, .poolSizeCount = 2, .pPoolSizes = ps };
     r = p_vkCreateDescriptorPool(e->dev, &dpi, NULL, &e->dpool);
     if (r != VK_SUCCESS) { render_engine_destroy(e); fail(err, errlen, "vkCreateDescriptorPool (%d)", (int)r); return NULL; }
 
@@ -898,6 +922,45 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
     m->nv = M.nv;
     m->nindices = M.nt * 3u;
     bounds_of(&M, m->lo, m->hi);
+    if (M.nbones > 64u) { render_mesh_destroy(e, m); p11m_model_free(&M); fail(err, errlen, "%s: %u huesos > 64", path, M.nbones); return NULL; }
+    m->nbones = M.nbones;
+    if (M.nbones) {
+        m->bones = (render_bone *)calloc(M.nbones, sizeof *m->bones);
+        if (!m->bones) { render_mesh_destroy(e, m); p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
+        for (uint32_t i = 0; i < M.nbones; i++) {
+            m->bones[i].parent = M.bones[i].parent;
+            memcpy(m->bones[i].name, M.bones[i].name, 32);
+            memcpy(m->bones[i].t, M.bones[i].t, 12);
+            memcpy(m->bones[i].r, M.bones[i].r, 16);
+            memcpy(m->bones[i].s, M.bones[i].s, 12);
+            memcpy(m->bones[i].inv_bind, M.bones[i].inv_bind, 64);
+        }
+    }
+    if (M.nclips) {
+        m->clips = (render_clip *)calloc(M.nclips, sizeof *m->clips);
+        if (!m->clips) { render_mesh_destroy(e, m); p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
+        m->nclips = M.nclips;
+        for (uint32_t i = 0; i < M.nclips; i++) {
+            memcpy(m->clips[i].name, M.clips[i].name, 32);
+            m->clips[i].flags = M.clips[i].flags;
+            m->clips[i].nframes = M.clips[i].nframes;
+            m->clips[i].prefix_len = M.clips[i].prefix_len;
+            m->clips[i].len = M.clips[i].len;
+            m->clips[i].data = (uint8_t *)malloc(M.clips[i].len ? M.clips[i].len : 1u);
+            if (!m->clips[i].data) { render_mesh_destroy(e, m); p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
+            if (M.clips[i].len) memcpy(m->clips[i].data, M.clips[i].data, M.clips[i].len);
+        }
+    }
+    if (make_buffer(e, 64u * 16u * sizeof(float), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                    &m->bbuf, &m->bmem, &m->bmap, err, errlen) != 0) {
+        render_mesh_destroy(e, m); p11m_model_free(&M); return NULL;
+    }
+    {
+        float *bm = (float *)m->bmap;
+        memset(bm, 0, 64u * 16u * sizeof(float));
+        for (int i = 0; i < 64; i++) bm[i * 16 + 0] = bm[i * 16 + 5] = bm[i * 16 + 10] = bm[i * 16 + 15] = 1.0f;
+    }
 
     render_vertex *verts = (render_vertex *)calloc(M.nv, sizeof *verts);
     if (!verts) { render_mesh_destroy(e, m); p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
@@ -907,6 +970,8 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
         v->uv[0] = M.uv[2u * i]; v->uv[1] = M.uv[2u * i + 1u];
         if (M.rgba) memcpy(v->rgba, M.rgba + 4u * i, 4);
         else memset(v->rgba, 255, 4);
+        if (M.joints) memcpy(v->joints, M.joints + 4u * i, 4); else memset(v->joints, 0, 4);
+        if (M.weights) memcpy(v->weights, M.weights + 4u * i, 8); else memset(v->weights, 0, 8);
     }
     /* Agrupa los indices por material: un draw call por material en vez de uno por
      * seccion del formato. */
@@ -997,11 +1062,15 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
                                      ? m->tex[src->tex].view : e->white.view;
         VkDescriptorImageInfo di = { .sampler = e->sampler, .imageView = view,
                                      .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkWriteDescriptorSet wr = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dst->set,
-                                    .dstBinding = 0, .descriptorCount = 1,
-                                    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                    .pImageInfo = &di };
-        p_vkUpdateDescriptorSets(e->dev, 1, &wr, 0, NULL);
+        VkDescriptorBufferInfo bi = { .buffer = m->bbuf, .offset = 0, .range = 64u * 16u * sizeof(float) };
+        VkWriteDescriptorSet wr[2] = {
+            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dst->set,
+              .dstBinding = 0, .descriptorCount = 1,
+              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &di },
+            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dst->set,
+              .dstBinding = 1, .descriptorCount = 1,
+              .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &bi } };
+        p_vkUpdateDescriptorSets(e->dev, 2, wr, 0, NULL);
     }
 
     fprintf(stderr, "render: %s: %u vertices, %u triangulos, %u grupos (secciones p11m %u), %u materiales, %u texturas\n",
@@ -1014,6 +1083,145 @@ render_mesh *render_mesh_load(render_engine *e, const char *path, long entry_id,
     return mesh_load_ex(e, path, entry_id, err, errlen);
 }
 
+static float rd_fl(const uint8_t *p) { float f; memcpy(&f, p, 4); return f; }
+static int16_t rd_i16(const uint8_t *p) { return (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8)); }
+
+static void q_norm(float q[4]) {
+    float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (l > 1e-12f) { q[0] /= l; q[1] /= l; q[2] /= l; q[3] /= l; }
+    else { q[0] = q[1] = q[2] = 0.0f; q[3] = 1.0f; }
+}
+
+static void q_slerp(float out[4], const float a[4], const float b[4], float t) {
+    float d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    float bb[4] = { b[0], b[1], b[2], b[3] };
+    if (d < 0.0f) { d = -d; for (int k = 0; k < 4; k++) bb[k] = -bb[k]; }
+    if (d > 0.9995f) {
+        for (int k = 0; k < 4; k++) out[k] = a[k] * (1.0f - t) + bb[k] * t;
+        q_norm(out);
+        return;
+    }
+    float th = acosf(d > 1.0f ? 1.0f : d);
+    float sn = sinf(th);
+    float w0 = sinf((1.0f - t) * th) / sn, w1 = sinf(t * th) / sn;
+    for (int k = 0; k < 4; k++) out[k] = a[k] * w0 + bb[k] * w1;
+    q_norm(out);
+}
+
+static void mat4_rot_col(float out[16], const float q[4]) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    memset(out, 0, 16 * sizeof(float));
+    out[0] = 1.0f - 2.0f * (y * y + z * z);
+    out[1] = 2.0f * (x * y + z * w);
+    out[2] = 2.0f * (x * z - y * w);
+    out[4] = 2.0f * (x * y - z * w);
+    out[5] = 1.0f - 2.0f * (x * x + z * z);
+    out[6] = 2.0f * (y * z + x * w);
+    out[8] = 2.0f * (x * z + y * w);
+    out[9] = 2.0f * (y * z - x * w);
+    out[10] = 1.0f - 2.0f * (x * x + y * y);
+    out[15] = 1.0f;
+}
+
+static void mat4_trs_col(float out[16], const float t[3], const float q[4], const float s[3]) {
+    mat4_rot_col(out, q);
+    out[0] *= s[0]; out[1] *= s[0]; out[2] *= s[0];
+    out[4] *= s[1]; out[5] *= s[1]; out[6] *= s[1];
+    out[8] *= s[2]; out[9] *= s[2]; out[10] *= s[2];
+    out[12] = t[0]; out[13] = t[1]; out[14] = t[2];
+}
+
+static void frame_quat(const uint8_t *fr, int bone, float q[4]) {
+    const uint8_t *p = fr + (bone == 0 ? 0 : 20 + 8 * (bone - 1));
+    for (int k = 0; k < 4; k++) q[k] = rd_i16(p + 2 * k) / 32767.0f;
+    q_norm(q);
+}
+
+uint32_t render_mesh_anim_count(const render_mesh *m) { return m ? m->nclips : 0; }
+const char *render_mesh_anim_name(const render_mesh *m, uint32_t i) {
+    return (m && i < m->nclips) ? m->clips[i].name : NULL;
+}
+
+static void free_mesh_clips(render_mesh *m) {
+    for (uint32_t i = 0; i < m->nclips; i++) free(m->clips[i].data);
+    free(m->clips);
+    m->clips = NULL;
+    m->nclips = 0;
+}
+
+int render_mesh_load_animation(render_mesh *m, const char *path, char *err, size_t errlen) {
+    if (!m || !path) return fail(err, errlen, "anim: argumentos invalidos");
+    p11m_model A;
+    if (render_asset_load_p11m(path, -1, &A, err, errlen) != 0) return -1;
+    if (!A.nclips) { p11m_model_free(&A); return fail(err, errlen, "%s: sin ANIM v2", path); }
+    if (A.nbones != m->nbones) { p11m_model_free(&A); return fail(err, errlen, "%s: %u huesos en anim != %u del modelo", path, A.nbones, m->nbones); }
+    free_mesh_clips(m);
+    m->clips = (render_clip *)calloc(A.nclips, sizeof *m->clips);
+    if (!m->clips) { p11m_model_free(&A); return fail(err, errlen, "sin memoria"); }
+    m->nclips = A.nclips;
+    for (uint32_t i = 0; i < A.nclips; i++) {
+        memcpy(m->clips[i].name, A.clips[i].name, 32);
+        m->clips[i].flags = A.clips[i].flags;
+        m->clips[i].nframes = A.clips[i].nframes;
+        m->clips[i].prefix_len = A.clips[i].prefix_len;
+        m->clips[i].len = A.clips[i].len;
+        m->clips[i].data = (uint8_t *)malloc(A.clips[i].len ? A.clips[i].len : 1u);
+        if (!m->clips[i].data) { p11m_model_free(&A); free_mesh_clips(m); return fail(err, errlen, "sin memoria"); }
+        if (A.clips[i].len) memcpy(m->clips[i].data, A.clips[i].data, A.clips[i].len);
+    }
+    p11m_model_free(&A);
+    return 0;
+}
+
+int render_mesh_pose_animation(render_mesh *m, uint32_t clip_idx, float time, char *err, size_t errlen) {
+    if (!m || !m->bmap || !m->bones || clip_idx >= m->nclips) return fail(err, errlen, "anim: clip %u fuera", clip_idx);
+    const render_clip *c = &m->clips[clip_idx];
+    if (!(c->flags & 1u) || !c->nframes || !c->data) return fail(err, errlen, "anim: clip %u no valido", clip_idx);
+    const uint32_t N = c->nframes;
+    const size_t fo = (size_t)c->prefix_len + (size_t)N * 164u;
+    if (fo + 12 > c->len) return fail(err, errlen, "anim: cola fuera");
+    float paso = rd_fl(c->data + fo + 4);
+    if (!(paso > 1e-4f && paso < 1.0f)) paso = 1.0f / 30.0f;
+    float fpos = time / paso;
+    if (fpos < 0.0f) fpos = 0.0f;
+    if (fpos > (float)(N - 1u)) fpos = (float)(N - 1u);
+    uint32_t k0 = (uint32_t)fpos;
+    uint32_t k1 = k0 + 1u < N ? k0 + 1u : k0;
+    float a = fpos - (float)k0;
+    const uint8_t *f0 = c->data + c->prefix_len + (size_t)k0 * 164u;
+    const uint8_t *f1 = c->data + c->prefix_len + (size_t)k1 * 164u;
+    float W[64][16], L[16], skin[16];
+    uint32_t nb = m->nbones;
+    if (nb > 64u) nb = 64u;
+    for (uint32_t i = 0; i < nb; i++) {
+        const render_bone *b = &m->bones[i];
+        float qa[4], qb[4], q[4];
+        if (i < 19u) { frame_quat(f0, (int)i, qa); frame_quat(f1, (int)i, qb); q_slerp(q, qa, qb, a); }
+        else { memcpy(q, b->r, 16); q_norm(q); }
+        float tloc[3] = { b->t[0], b->t[1], b->t[2] };
+        if (i == 0) {
+            float p0[3] = { rd_fl(f0 + 8), -rd_fl(f0 + 12), rd_fl(f0 + 16) };
+            float p1[3] = { rd_fl(f1 + 8), -rd_fl(f1 + 12), rd_fl(f1 + 16) };
+            for (int k = 0; k < 3; k++) tloc[k] = p0[k] * (1.0f - a) + p1[k] * a;
+        }
+        mat4_trs_col(L, tloc, q, b->s);
+        if (i == 0) {
+            /* FLIP = diag(-1,-1,1) a la derecha: niega columnas 0 y 1 */
+            for (int r = 0; r < 3; r++) { L[r * 4 + 0] = -L[r * 4 + 0]; L[r * 4 + 1] = -L[r * 4 + 1]; }
+        }
+        if (b->parent == 0xFFFFFFFFu || b->parent >= nb) memcpy(W[i], L, 64);
+        else mat4_mul_f(W[i], W[b->parent], L);
+        mat4_mul_f(skin, W[i], b->inv_bind);
+        memcpy((float *)m->bmap + (size_t)i * 16u, skin, 64);
+    }
+    for (uint32_t i = nb; i < 64u; i++) {
+        float *bm = (float *)m->bmap + (size_t)i * 16u;
+        memset(bm, 0, 64);
+        bm[0] = bm[5] = bm[10] = bm[15] = 1.0f;
+    }
+    return 0;
+}
+
 void render_mesh_destroy(render_engine *e, render_mesh *m) {
     if (!m) return;
     if (e && e->dev) {
@@ -1021,7 +1229,11 @@ void render_mesh_destroy(render_engine *e, render_mesh *m) {
         if (m->vmap && m->vmem) { p_vkUnmapMemory(e->dev, m->vmem); m->vmap = NULL; }
         free_buffer(e, &m->vbuf, &m->vmem);
         free_buffer(e, &m->ibuf, &m->imem);
+        free_buffer(e, &m->bbuf, &m->bmem);
     }
+    free(m->bones);
+    for (uint32_t i = 0; i < m->nclips; i++) free(m->clips[i].data);
+    free(m->clips);
     free(m->tex);
     free(m->mat);
     free(m->sec);

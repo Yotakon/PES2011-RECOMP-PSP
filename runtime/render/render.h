@@ -28,6 +28,14 @@ render_mesh *render_mesh_load(render_engine *e, const char *path, long entry_id,
 void render_mesh_destroy(render_engine *e, render_mesh *m);
 void render_mesh_bounds(const render_mesh *m, float lo[3], float hi[3]);
 
+/* Animaciones ANIM v2 (pistas PS2 originales): carga un .p11m de animacion y aplica
+ * un clip en un tiempo (segundos) escribiendo las matrices de skin en la malla.
+ * La convencion PS2 (raiz q0*FLIP, posicion (x,-y,z)) se aplica aqui, en el runtime. */
+uint32_t render_mesh_anim_count(const render_mesh *m);
+const char *render_mesh_anim_name(const render_mesh *m, uint32_t index);
+int render_mesh_load_animation(render_mesh *m, const char *path, char *err, size_t errlen);
+int render_mesh_pose_animation(render_mesh *m, uint32_t clip, float time, char *err, size_t errlen);
+
 /* Dibuja la malla en el target con la matriz MVP column-major y una luz direccional. */
 int render_frame(render_engine *e, const render_mesh *m, const float mvp[16],
                  const float light_dir[3], float light_strength, char *err, size_t errlen);
