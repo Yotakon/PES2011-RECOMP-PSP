@@ -126,3 +126,20 @@ python3 tools/estadio_ps2_a_p11m.py ~/ps2work/0_text.afs 8914 --obj 8914.obj
   0 sin normal, 17 degenerados, 17 trozos omitidos sin triángulos; `bbox
   min=(-25.2627,-4.7998,-26.7520) max=(27.0999,12.7954,36.2319)`; OBJ 1,7 MB con
   282 `o/g`, todos los `f v/vt/vn` dentro de rango.
+
+## Etapa 4: escritor binario y verificacion (26/12/2026)
+
+- `tools/estadio_ps2_a_p11m.py` usa una sola reconstruccion (`_reconstruir_geom`) para
+  `--obj` y para el `.p11m`: `convertir()` arma GEOM (vfmt 0) / MATL / TEX / BOUNDS /
+  META desde los submeshes reconstruidos y llama a `verificar_p11m()` antes de
+  devolver el binario. `escribir_p11m()` lo guarda y comprueba que la relectura desde
+  disco coincide byte a byte.
+- `verificar_p11m()` valida con `p11m.validate` y compara contra la reconstruccion:
+  `vertex_format=0`, recuentos de vertices/indices/secciones/materiales/texturas,
+  cada seccion (material, rangos, topologia 3, slot, chunk), todos los indices y
+  vertices (posicion/UV/color) de cada submesh, cobertura completa del GEOM y BOUNDS.
+- Prueba con 8914: `.p11m` de 3 982 512 B (`verificado=True`), identico byte a byte en
+  los bloques GEOM, MATL, TEX y BOUNDS al `.p11m` ya validado de `assets/stadiums_ps2/`
+  (solo cambia el texto de META); `p11m validate` -> VALIDO. 8923 (12 115 v, 7 297 t,
+  35 mats, 35 tex) y 9814 (15 371 v, 8 212 t, 43 mats, 36 tex) tambien con
+  `verificado=True` y VALIDO.

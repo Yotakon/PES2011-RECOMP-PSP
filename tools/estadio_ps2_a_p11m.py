@@ -42,7 +42,9 @@ PES-PSP/estadios/README.md):
     0x27d8..0x27da, 0x283c..0x2869) y quedan pendientes de resolver.
 
 Salida: `.p11m` con GEOM/MATL/TEX/BOUNDS/META (docs/p11m-formato.md). `--strict` falla
-si queda algun ID de textura sin resolver.
+si queda algun ID de textura sin resolver. El escritor (Etapa 4) usa la misma
+reconstruccion que `--obj` y valida el binario generado contra ella (`verificar_p11m`:
+GEOM/secciones/indices/vertices/BOUNDS y `p11m.validate`); despues relee el archivo.
 """
 import argparse
 import math
@@ -602,22 +604,21 @@ def convertir(fuente, rid, strict=False):
     geom = next(p for bi, p in bloques if bi == gidx)
     tex_por_id = collect_textures([(bi, p) for bi, p in bloques if bi != gidx], "blk%d")
 
-    all_verts, all_indices, sections, metas = [], [], [], []
-    for k, m in sorted(modelos(geom).items()):
-        res = parse_model(m, k, metas)
-        if res is None:
-            continue
-        _tids, v, idx, secs = res
-        bv, bi = len(all_verts), len(all_indices)
-        all_verts += v
-        all_indices += [x + bv for x in idx]
-        for s in secs:
-            d = dict(s)
-            d["first_i"] += bi
-            d["first_v"] += bv
-            sections.append(d)
-    if not all_indices:
+    all_verts, all_indices, sections = [], [], []
+    submeshes, stats, metas = _reconstruir_geom(geom)
+    if not submeshes:
         raise ValueError("sin geometria dibujable")
+    for sm in submeshes:
+        bv, bi = len(all_verts), len(all_indices)
+        for pos, uv, _n in sm["verts"]:
+            all_verts.append((pos[0], pos[1], pos[2], uv[0], uv[1],
+                              255, 255, 255, 255))
+        for a, b, c in sm["tris"]:
+            all_indices.extend((bv + a, bv + b, bv + c))
+        sections.append(dict(tex_id=sm["tid"], flags=sm["flags"],
+                             first_i=bi, count_i=3 * len(sm["tris"]),
+                             first_v=bv, count_v=len(sm["verts"]),
+                             slot=sm["slot"], chunk=sm["chunk"]))
 
     ref_ids = sorted({s["tex_id"] for s in sections})
     aux = fuente.cargar_aux()
@@ -677,7 +678,9 @@ def convertir(fuente, rid, strict=False):
         ("flags_crudos_trozo", "pendiente de descifrar (+0x40 de PS2; se conserva en MATL.flags)"),
         ("variante_usada", "primera aparicion del ID (bloques de la entrada, luego auxiliar)"),
         ("color_vertice", "blanco opaco: el VIF de PS2 no trae color por vertice; luz VU1 pendiente"),
-        ("normales", "V3-16 presentes en el VIF; p11m vfmt 0 no las guarda"),
+        ("normales", "V3-16 presentes y verificadas en OBJ; p11m vfmt 0 no las guarda"),
+        ("geometria_reconstruida", "sin_uv=%d sin_normal=%d degenerados=%d omitidos=%d" % (
+            stats["sin_uv"], stats["sin_normal"], stats["deg"], stats["omitidos"])),
         ("auxiliares", ",".join(str(x) for x in fuente.aux_ids)),
         ("nota_aux", "los 8 bloques auxiliares del grupo (cesped/gradas) no se incluyen: texturas ausentes"),
     ]
@@ -694,29 +697,95 @@ def convertir(fuente, rid, strict=False):
         (P.T_META, 1, P.build_meta(kv)),
     ]
     raw = P.pack_p11m(blocks, flags=0)
+    verificar_p11m(raw, submeshes, stats, len(mats), len(texs))
     return raw, {
         "id": rid, "verts": len(all_verts), "indices": len(all_indices),
         "tris": len(all_indices) // 3, "sections": len(p11m_secs),
         "materials": len(mats), "textures": len(texs), "tam": len(raw),
-        "unresolved": unresolved, "bounds": (mn, mx),
+        "unresolved": unresolved, "bounds": (mn, mx), "verificado": True,
     }
+
+
+def verificar_p11m(raw, submeshes, stats, nmats, ntexs):
+    """Comprueba que el binario P11M coincide exactamente con la reconstruccion."""
+    ver, flags, blocks = P.unpack_p11m(raw)
+    model = {"version": ver, "flags": flags, "size": len(raw), "blocks": {}}
+    for typ, bver, data, off, size in blocks:
+        model["blocks"].setdefault(typ, []).append(
+            {"version": bver, "data": data, "offset": off, "size": size})
+    errs, res = P.validate(model)
+    if errs:
+        raise AssertionError("P11M invalido: " + "; ".join(errs))
+    geom = P.parse_geom(P.block_of(model, P.T_GEOM, 1))
+    if geom["vertex_format"] != 0:
+        raise AssertionError("P11M: se esperaba vfmt 0")
+    if geom["nverts"] != stats["verts"] or geom["nindices"] != stats["tris"] * 3:
+        raise AssertionError("P11M: recuento verts/indices no coincide con la reconstruccion")
+    if len(geom["sections"]) != len(submeshes):
+        raise AssertionError("P11M: secciones %d != submeshes %d" % (
+            len(geom["sections"]), len(submeshes)))
+    if res.get("ntextures") != ntexs or res.get("nmaterials") != nmats:
+        raise AssertionError("P11M: materiales/texturas no coinciden")
+    ci = cv = 0
+    for si, sm in enumerate(submeshes):
+        mat, fi, ic, fv, vc, topo, slot, chunk = geom["sections"][si]
+        exp = (ci, 3 * len(sm["tris"]), cv, len(sm["verts"]), 3,
+               sm["slot"], sm["chunk"])
+        got = (fi, ic, fv, vc, topo, slot, chunk)
+        if got != exp:
+            raise AssertionError("P11M: seccion %d %s != %s" % (si, got, exp))
+        exp_idx = []
+        for a, b, c in sm["tris"]:
+            exp_idx.extend((fv + a, fv + b, fv + c))
+        if geom["indices"][fi:fi + ic] != exp_idx:
+            raise AssertionError("P11M: indices distintos en seccion %d" % si)
+        for vi, (pos, uv, _n) in enumerate(sm["verts"]):
+            v = geom["verts"][fv + vi]
+            exp_v = (pos[0], pos[1], pos[2], uv[0], uv[1], 255, 255, 255, 255)
+            if v != exp_v:
+                raise AssertionError("P11M: vertice %d distinto en seccion %d" % (vi, si))
+        ci += ic
+        cv += vc
+    if ci != geom["nindices"] or cv != geom["nverts"]:
+        raise AssertionError("P11M: secciones no cubren todo el GEOM")
+    bounds = P.parse_bounds(P.block_of(model, P.T_BOUNDS, 1))
+    mn, mx = stats["bounds"]
+    if tuple(bounds["min"]) != tuple(mn) or tuple(bounds["max"]) != tuple(mx):
+        raise AssertionError("P11M: BOUNDS no coincide con la reconstruccion")
+    return True
+
+
+def escribir_p11m(path, raw):
+    """Escribe el .p11m y comprueba la lectura exacta desde disco."""
+    with open(path, "wb") as f:
+        f.write(raw)
+    with open(path, "rb") as f:
+        if f.read() != raw:
+            raise IOError("escritura P11M no coincide en %s" % path)
+    return len(raw)
 
 
 # ------------------------------------------------------------------ reconstruccion / OBJ (Etapa 3)
 
-def reconstruir_geometria(afs, rid):
+def reconstruir_geometria(afs, rid, fuente=None):
     """Reconstruye submeshes PS2: pos/normal/UV, triangulos, escala/ejes.
 
     Ejes (x, -y, z), posicion /4096, normal V3-16 /32767 con los mismos ejes,
     UV V2-16 /4096 (raw; puede salir de 0..1). Normales: TODO VERIFICAR signo/orden
     frente a PSP (p11m vfmt 0 aun no las guarda).
     """
-    fuente = Fuente(afs, [])
+    if fuente is None:
+        fuente = Fuente(afs, [])
     bloques = fuente.main_blocks(rid)
     gidx = next((bi for bi, p in bloques if p.find(SIG) >= 0), None)
     if gidx is None:
         raise ValueError("bloque de geometria 03 00 FF FF no encontrado")
     geom = next(p for bi, p in bloques if bi == gidx)
+    return _reconstruir_geom(geom)
+
+
+def _reconstruir_geom(geom):
+    """Reconstruye submeshes desde el bloque de geometria ya extraido."""
     submeshes, metas = [], []
     stats = dict(slots=0, chunks=0, submeshes=0, verts=0, tris=0, deg=0,
                  sin_uv=0, sin_normal=0, omitidos=0)
@@ -903,7 +972,7 @@ def main():
             try:
                 raw, info = convertir(f, rid, a.strict)
                 ruta = os.path.join(a.todos, "%d.p11m" % rid)
-                open(ruta, "wb").write(raw)
+                escribir_p11m(ruta, raw)
                 m = P.read_p11m(ruta)
                 errs, _r = P.validate(m)
                 if errs:
@@ -922,11 +991,13 @@ def main():
     if not a.id or not a.salida:
         ap.error("hacen falta ID y SALIDA (o --lista / --todos DIR)")
     raw, info = convertir(f, int(a.id), a.strict)
-    open(a.salida, "wb").write(raw)
-    print("ID %d -> %s: %d verts, %d tris, %d secs, %d mats, %d texs, %d B, sin resolver=%s" % (
-        info["id"], a.salida, info["verts"], info["tris"], info["sections"],
-        info["materials"], info["textures"], info["tam"],
-        ",".join("%#x" % x for x in info["unresolved"]) or "ninguna"))
+    escribir_p11m(a.salida, raw)
+    print("ID %d -> %s: %d verts, %d tris, %d secs, %d mats, %d texs, %d B,"
+          " sin resolver=%s, verificado=%s" % (
+              info["id"], a.salida, info["verts"], info["tris"], info["sections"],
+              info["materials"], info["textures"], info["tam"],
+              ",".join("%#x" % x for x in info["unresolved"]) or "ninguna",
+              info.get("verificado", False)))
     return 0
 
 
