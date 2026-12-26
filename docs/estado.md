@@ -364,6 +364,16 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   (esperado), menús a 59,4 fps y carga de entrada a 56,1 fps. El registro anterior (v0.41) era
   de un Adreno 610, así que no es comparable directamente; en este Adreno 650 sobran ~6–8 ms de
   presupuesto a 60 Hz.
+- **Bajones puntuales**: el refresco sostenido es 899 flips por 15 s (59,93 fps); los bloques
+  lentos son pausas aisladas de carga, no coste sostenido. En el bloque de entrada al partido
+  (t≈101–104 s, 56,1 fps) faltan ~54 cuadros (~0,90 s) y coinciden 4 underruns de audio, 3
+  crecimientos del buffer de vértices (12→48 MB) y la carga de texturas/pipelines (105→280
+  subidas, 7→16 pipelines); en el primer bloque de partido (t≈105–120 s) faltan ~6 cuadros; en
+  t≈120–135 s (58,9 fps) faltan ~15 y coinciden un underrun de ch8 (t=123,5 s), 3 pipelines
+  nuevos (17→20) y texturas 18→19 MB; en t≈210–225 s (59,7 fps) faltan ~4 con un pipeline
+  nuevo (20→21). El resto de bloques da 899–900 flips/15 s sin cuadros perdidos y las esperas
+  de GPU son 10–12 ms por bloque (`idle` <0,2 ms). Los 29,7–30,0 fps son los vídeos a 30 fps,
+  39,0 la transición vídeo→menú, y 9,3/0,0 la pantalla apagada/segundo plano.
 - **GE/Vulkan**: al terminar el partido (t=345 s) 22.314.081 primitivas en 3.896.467 draw calls,
   21.175.422 primitivas por vertex pull con 464.430.870 índices (todos UINT16, 0 UINT32) y
   21,3 GB de vértices en bruto, 353 texturas decodificadas en GPU, 21 pipelines; esperas
