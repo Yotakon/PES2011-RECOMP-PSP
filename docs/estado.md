@@ -666,3 +666,5 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 ## 2026-12-26: motor gráfico propio, hito 3D (portado de PES 6 a p11m)
 
 - **Motor 3D propio** en `runtime/render/` (`render.c|h`, `asset.c|h`, shaders, `CMakeLists.txt`) adaptado de PES 6 y a nuestro `.p11m` v1; herramienta `tools/render_test/main.c` (`render_test modelo.p11m salida.ppm`). Probado en local con lavapipe/Vulkan 1.4 sobre `assets/stadiums/8885.p11m`: 19785 v, 15404 tri, 225 secciones -> 36 draw calls, 36 materiales, 34 texturas, PPM 640x480 (`assets/reference/render_8885.ppm/png`). Detalle en `docs/motor-3d.md`. El host aún no usa el motor; falta swapchain/Android, mips/flags/LOD, skinning/morphs/animación, 2D/UI/vídeo e integración con el juego.
+
+- **`.p11m` universal y pack `.p11p` (2026-12-26):** `tools/p11m.py` añade bloques SKEL(4), MORPH(5), ANIM(6) y LOD(7) con construccion/parseo/validacion; `tools/p11p.py` empaqueta/valida/extrae packs nativos y genera `assets/packs/base.p11p` con los 52 estadios (IDs `0x02000000|ID`, 108 MB, valido). Falta lector C de `.p11p` en el motor y convertir los demas modelos (cuerpos/caras/pelo/manos/balones) a `.p11m`.

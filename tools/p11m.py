@@ -256,6 +256,158 @@ def build_meta(kv):
     return "".join("%s=%s\n" % (k, v) for k, v in kv).encode("utf-8")
 
 
+# ------------------------------------------------------------------ SKEL (4)
+
+SKEL_BONE_FMT = "<32sI3f4f3f16f"
+SKEL_BONE_SIZE = struct.calcsize(SKEL_BONE_FMT)
+
+
+def build_skel(bones):
+    """bones: [(name, parent(0xFFFFFFFF raiz), t3, r4 quat xyzw, s3, inv_bind16)]."""
+    out = bytearray(struct.pack("<II", len(bones), 0))
+    for name, parent, t, r, s, inv in bones:
+        out += struct.pack(SKEL_BONE_FMT, name.encode("utf-8")[:31], parent,
+                           *t, *r, *s, *inv)
+    return bytes(out)
+
+
+def parse_skel(data):
+    if len(data) < 8:
+        raise ValueError("SKEL demasiado corto")
+    n, res = struct.unpack_from("<II", data, 0)
+    if res != 0 or len(data) != 8 + n * SKEL_BONE_SIZE:
+        raise ValueError("SKEL: tamano incoherente")
+    out = []
+    for i in range(n):
+        w = struct.unpack_from(SKEL_BONE_FMT, data, 8 + i * SKEL_BONE_SIZE)
+        out.append({"name": w[0].split(b"\0", 1)[0].decode("utf-8", "replace"),
+                    "parent": w[1], "t": w[2:5], "r": w[5:9], "s": w[9:12],
+                    "inv_bind": w[12:28]})
+    return out
+
+
+# ------------------------------------------------------------------ MORPH (5)
+
+def build_morph(morphs):
+    """morphs: [(name, flags, weight, vidx[], dpos[], dnorm|None, duv|None)]."""
+    out = bytearray(struct.pack("<I", len(morphs)))
+    for name, flags, weight, vidx, dpos, dnorm, duv in morphs:
+        n = len(vidx)
+        out += struct.pack("<32sIIf", name.encode("utf-8")[:31], flags, n, weight)
+        out += struct.pack("<%dI" % n, *vidx)
+        out += struct.pack("<%df" % (n * 3), *dpos)
+        if flags & 2:
+            out += struct.pack("<%df" % (n * 3), *dnorm)
+        if flags & 4:
+            out += struct.pack("<%df" % (n * 2), *duv)
+    return bytes(out)
+
+
+def parse_morph(data):
+    if len(data) < 4:
+        raise ValueError("MORPH demasiado corto")
+    n = struct.unpack_from("<I", data, 0)[0]
+    p = 4
+    out = []
+    for i in range(n):
+        if p + 44 > len(data):
+            raise ValueError("MORPH: cabecera %d truncada" % i)
+        name, flags, cnt, w = struct.unpack_from("<32sIIf", data, p)
+        p += 44
+        if cnt > 1 << 24:
+            raise ValueError("MORPH %d: count enorme" % i)
+        if p + cnt * (4 + 12 + (12 if flags & 2 else 0) + (8 if flags & 4 else 0)) > len(data):
+            raise ValueError("MORPH %d: datos fuera" % i)
+        vidx = list(struct.unpack_from("<%dI" % cnt, data, p)) if cnt else []
+        p += 4 * cnt
+        dpos = list(struct.unpack_from("<%df" % (cnt * 3), data, p)) if cnt else []
+        p += 12 * cnt
+        dnorm = None
+        if flags & 2:
+            dnorm = list(struct.unpack_from("<%df" % (cnt * 3), data, p)) if cnt else []
+            p += 12 * cnt
+        duv = None
+        if flags & 4:
+            duv = list(struct.unpack_from("<%df" % (cnt * 2), data, p)) if cnt else []
+            p += 8 * cnt
+        out.append({"name": name.split(b"\0", 1)[0].decode("utf-8", "replace"),
+                    "flags": flags, "weight": w, "vidx": vidx, "dpos": dpos,
+                    "dnorm": dnorm, "duv": duv})
+    if p != len(data):
+        raise ValueError("MORPH: bytes extra")
+    return out
+
+
+# ------------------------------------------------------------------ ANIM (6)
+
+def build_anim(clips):
+    """clips: [(name, duration, fps, [(bone, path, interp, times[], vals4[])])]."""
+    out = bytearray(struct.pack("<I", len(clips)))
+    for name, dur, fps, chans in clips:
+        out += struct.pack("<32sffI", name.encode("utf-8")[:31], dur, fps, len(chans))
+        for bone, path, interp, times, vals in chans:
+            nk = len(times)
+            out += struct.pack("<IIIII", bone, path, nk, interp, 0)
+            out += struct.pack("<%df" % nk, *times)
+            out += struct.pack("<%df" % (nk * 4), *vals)
+    return bytes(out)
+
+
+def parse_anim(data):
+    if len(data) < 4:
+        raise ValueError("ANIM demasiado corto")
+    n = struct.unpack_from("<I", data, 0)[0]
+    p = 4
+    out = []
+    for i in range(n):
+        if p + 44 > len(data):
+            raise ValueError("ANIM: clip %d truncado" % i)
+        name, dur, fps, nch = struct.unpack_from("<32sffI", data, p)
+        p += 44
+        chans = []
+        for c in range(nch):
+            if p + 20 > len(data):
+                raise ValueError("ANIM: canal truncado")
+            bone, path, nk, interp, res = struct.unpack_from("<IIIII", data, p)
+            p += 20
+            if path > 2 or nk > 1 << 20 or p + nk * 20 > len(data):
+                raise ValueError("ANIM: canal invalido")
+            times = list(struct.unpack_from("<%df" % nk, data, p)) if nk else []
+            p += 4 * nk
+            vals = list(struct.unpack_from("<%df" % (nk * 4), data, p)) if nk else []
+            p += 16 * nk
+            chans.append((bone, path, interp, times, vals))
+        out.append({"name": name.split(b"\0", 1)[0].decode("utf-8", "replace"),
+                    "duration": dur, "fps": fps, "chans": chans})
+    if p != len(data):
+        raise ValueError("ANIM: bytes extra")
+    return out
+
+
+# ------------------------------------------------------------------ LOD (7)
+
+def build_lod(lods):
+    """lods: [(max_dist, first_section, section_count, first_index, index_count, vertex_count)]."""
+    out = bytearray(struct.pack("<I", len(lods)))
+    for maxd, fs, ns, fi, ic, vc in lods:
+        out += struct.pack("<f6I", maxd, fs, ns, fi, ic, vc, 0)
+    return bytes(out)
+
+
+def parse_lod(data):
+    if len(data) < 4:
+        raise ValueError("LOD demasiado corto")
+    n = struct.unpack_from("<I", data, 0)[0]
+    if len(data) != 4 + n * 28:
+        raise ValueError("LOD: tamano incoherente")
+    out = []
+    for i in range(n):
+        w = struct.unpack_from("<f6I", data, 4 + i * 28)
+        out.append({"max_distance": w[0], "first_section": w[1], "section_count": w[2],
+                    "first_index": w[3], "index_count": w[4], "vertex_count": w[5]})
+    return out
+
+
 # ------------------------------------------------------------------ validación
 
 def validate(model):
@@ -332,6 +484,58 @@ def validate(model):
             errs.append("textura %d: cadena de mips incompleta" % i)
     if ntex == 0:
         errs.append("TEX: sin texturas")
+    nbones = 0
+    if T_SKEL in model["blocks"]:
+        try:
+            bones = parse_skel(block_of(model, T_SKEL))
+            nbones = len(bones)
+            res["bones"] = nbones
+            for i, b in enumerate(bones):
+                p = b["parent"]
+                if p != 0xFFFFFFFF and p >= nbones:
+                    errs.append("SKEL: padre %d del hueso %d fuera" % (p, i))
+                elif p == i:
+                    errs.append("SKEL: hueso %d es su propio padre" % i)
+        except Exception as e:
+            errs.append("SKEL: %s" % e)
+    if T_MORPH in model["blocks"]:
+        try:
+            morphs = parse_morph(block_of(model, T_MORPH))
+            res["morphs"] = len(morphs)
+            for mi, mo in enumerate(morphs):
+                if any(vi >= nv for vi in mo["vidx"]):
+                    errs.append("MORPH %d: indice de vertice fuera" % mi)
+                if not math.isfinite(mo["weight"]):
+                    errs.append("MORPH %d: peso no finito" % mi)
+        except Exception as e:
+            errs.append("MORPH: %s" % e)
+    if T_ANIM in model["blocks"]:
+        try:
+            anims = parse_anim(block_of(model, T_ANIM))
+            res["animations"] = len(anims)
+            for ai, an in enumerate(anims):
+                for bone, path, interp, times, vals in an["chans"]:
+                    if bone >= max(nbones, 1):
+                        errs.append("ANIM %d: hueso %d >= %d" % (ai, bone, nbones))
+                    if path > 2 or interp > 1:
+                        errs.append("ANIM %d: path/interp invalido" % ai)
+                if not math.isfinite(an["duration"]):
+                    errs.append("ANIM %d: duracion no finita" % ai)
+        except Exception as e:
+            errs.append("ANIM: %s" % e)
+    if T_LOD in model["blocks"]:
+        try:
+            lods = parse_lod(block_of(model, T_LOD))
+            res["lods"] = len(lods)
+            for li, ld in enumerate(lods):
+                if ld["first_section"] + ld["section_count"] > nsec:
+                    errs.append("LOD %d: secciones fuera" % li)
+                if ld["first_index"] + ld["index_count"] > ni:
+                    errs.append("LOD %d: indices fuera" % li)
+                if ld["vertex_count"] > nv:
+                    errs.append("LOD %d: vertices fuera" % li)
+        except Exception as e:
+            errs.append("LOD: %s" % e)
     res["triangles"] = triangles
     return errs, res
 

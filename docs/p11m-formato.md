@@ -114,3 +114,31 @@ bloque van en little-endian:
 Límites del validador: `p11m.py validate|info` comprueba cabeceras, tamaños, potencias
 de dos de texturas, cadena de mips exacta, índices dentro de rango, secciones
 coherentes, materiales/texturas referenciados y floats finitos.
+
+## Bloques universales añadidos (v1, 2026-12-26)
+
+- **SKEL (4, v1):** `u32 nbones, u32 0`; cada hueso `140 B`:
+  `<32s I 3f 4f 3f 16f>` = nombre, padre (`0xFFFFFFFF` raíz), traslación, cuaternión
+  xyzw, escala e inversa de bind 4×4 column-major.
+- **MORPH (5, v1):** `u32 nmorph`; cada morph: `<32s I I f>` (nombre, flags bit0 pos,
+  bit1 normal, bit2 UV; nº de vértices; peso inicial), `u32 vidx[n]`, `f32 dpos[3n]`,
+  y opcionalmente `f32 dnorm[3n]` / `f32 duv[2n]` según flags.
+- **ANIM (6, v1):** `u32 nanim`; cada clip: `<32s f f I>` (nombre, duración, fps,
+  canales); cada canal `<5I>` (hueso, path 0=T/1=R/2=S, nkeys, interp 0=lineal/1=escalón,
+  0), `f32 times[nkeys]`, `f32 vals[4*nkeys]` (T xyz, R quat xyzw, S xyz).
+- **LOD (7, v1):** `u32 nlods`; cada nivel `28 B` `<f 6I>`: distancia máxima,
+  primera sección, nº secciones, primer índice, nº índices, nº vértices, 0. Los LODs
+  referencian rangos ya presentes en `GEOM`.
+- `tools/p11m.py` construye, parsea y valida estos bloques (padres de hueso, índices de
+  morph, huesos de animación, rangos de LOD). El lector C del motor los incorporará al
+  pasar de solo-estadios a jugadores.
+
+## Pack `.p11p` (implementado)
+
+Cabecera 16 B `<4s3I>`: `"P11P"`, versión 1, nº entradas, plataforma (0 común, 1 Android,
+2 escritorio). Índice de `n × 32 B` `<8I>`: `id, type, flags, offset, size, crc32,
+version, reserved`; datos alineados a 16 B. `flags` bit0 = payload zlib (reserved =
+tamaño sin comprimir). Tipos: 1 textura, 2 modelo `.p11m`, 3 audio, 4 UI/2D, 5 otro.
+Herramienta `tools/p11p.py` (`pack`, `info`, `validate`, `extract`); probada con
+`assets/packs/base.p11p` = 52 modelos de estadio (IDs `0x02000000 | ID_0TEXT`, 108 MB).
+El lector C del pack en el motor queda como siguiente paso.
