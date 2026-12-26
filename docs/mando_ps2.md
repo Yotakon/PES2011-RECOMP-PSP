@@ -131,12 +131,11 @@ El EBOOT de PSP conserva el mismo módulo de mando de PS2 (estado de 88 bytes en
   instantánea los copia a `+0x10..+0x17`. El procesado de ángulos PS2 `0x00A124F0` (PSP
   `0x08FA6580`, llamado por el paso de partido) es el que consume esas direcciones por puerto.
 - **Android**: la cruceta y los gatillos que llegan como ejes usan directamente los bits PS2 y ya
-  no pasan por `mando.txt` (`key_bit`). Opción **Controles > Gatillos analógicos (R2/L2)**,
-  desactivada por defecto: apagada, L2/R2 son digitales (eje > 0,5, tecla o botón táctil) y L1/R1
-  siempre son digitales; encendida, solo R2/L2 envían presión 0..255 desde `LTRIGGER/BRAKE` y
-  `RTRIGGER/GAS` (`controles.txt`: `tactiles=N analogicos=0/1`). El stick derecho elige el par de
-  ejes con más recorrido entre `AXIS_Z/RZ` y `AXIS_RX/RY` (no mezcla un eje de cada par) y
-  `axis_u8` convierte -1..1 a 0..255 con centro 128 de forma simétrica.
+  no pasan por `mando.txt` (`key_bit`). El modelo es único y nativo: botones digitales y solo
+  R2/L2 analógicos (presión 0..255 desde `LTRIGGER/BRAKE` y `RTRIGGER/GAS`, sin opción en el menú
+  ni configuración externa). El stick derecho elige el par de ejes con más recorrido entre
+  `AXIS_Z/RZ` y `AXIS_RX/RY` (no mezcla un eje de cada par) y `axis_u8` convierte -1..1 a 0..255
+  con centro 128 de forma simétrica.
 
 ### Comprobado y pendiente
 - [x] Host (`build/test_ps2pad`): tabla PS2 en `0x09298F98` (28 palabras), sitio `0x08FA5B20`

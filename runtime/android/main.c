@@ -117,7 +117,6 @@ static void draw_controls(void);
 /* Botones táctiles, según "Controles": 0 se ocultan con un mando conectado, 1 siempre visibles,
  * 2 ocultos. */
 static int g_controls_mode;
-static int g_analog_triggers;       /* 0 por defecto: L2/R2 digitales; 1: ejes analógicos */
 static atomic_int g_hide;
 
 /* Con el GE en su hilo, solo él toca Vulkan: el del juego le pide cada cosa. */
@@ -258,15 +257,14 @@ static void update_pad(void) {
     const uint32_t buttons = atomic_load(&g_touch) | atomic_load(&g_keys) | atomic_load(&g_hat);
     uint8_t press[16];
     for (int i = 0; i < 16; i++) press[i] = 255;
-    if (g_analog_triggers) {
-        if (!(atomic_load(&g_keys) & PAD_L2) && !(atomic_load(&g_touch) & PAD_L2)) {
-            const uint32_t p = atomic_load(&g_axis_l2);
-            if (p) press[8] = (uint8_t)p;
-        }
-        if (!(atomic_load(&g_keys) & PAD_R2) && !(atomic_load(&g_touch) & PAD_R2)) {
-            const uint32_t p = atomic_load(&g_axis_r2);
-            if (p) press[9] = (uint8_t)p;
-        }
+    /* Botones digitales y solo R2/L2 analógicos: presión 0..255 de los gatillos. */
+    if (!(atomic_load(&g_keys) & PAD_L2) && !(atomic_load(&g_touch) & PAD_L2)) {
+        const uint32_t p = atomic_load(&g_axis_l2);
+        if (p) press[8] = (uint8_t)p;
+    }
+    if (!(atomic_load(&g_keys) & PAD_R2) && !(atomic_load(&g_touch) & PAD_R2)) {
+        const uint32_t p = atomic_load(&g_axis_r2);
+        if (p) press[9] = (uint8_t)p;
     }
     psp_ctrl_set_ps2_port(0, buttons, lx, ly, rx, ry, press);
 }
@@ -1220,12 +1218,7 @@ static void menu_choices(void) {
     char line[1024];
     snprintf(g_iso, sizeof g_iso, "%s", menu_file("iso.txt", line, sizeof line) ? line : ISO);
     g_controls_mode = 0;
-    g_analog_triggers = 0;
-    if (menu_file("controles.txt", line, sizeof line)) {
-        const int n = sscanf(line, "tactiles=%d analogicos=%d", &g_controls_mode, &g_analog_triggers);
-        if (n < 1) g_controls_mode = 0;
-        if (n < 2) g_analog_triggers = 0;
-    }
+    if (menu_file("controles.txt", line, sizeof line)) sscanf(line, "tactiles=%d", &g_controls_mode);
     if (menu_file("mando.txt", line, sizeof line)) {
         int m[NMAP], n = 0, used = 0;
         const char *q = line;
@@ -1405,18 +1398,16 @@ static int32_t on_input(struct android_app *app, AInputEvent *ev) {
         const float rt = fmaxf(0.0f, fminf(1.0f, fmaxf(
                 AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_RTRIGGER, 0),
                 AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_GAS, 0))));
-        atomic_store(&g_axis_l2, (uint32_t)(lt * 255.0f + 0.5f));
-        atomic_store(&g_axis_r2, (uint32_t)(rt * 255.0f + 0.5f));
+        const uint32_t pl2 = (uint32_t)(lt * 255.0f + 0.5f);
+        const uint32_t pr2 = (uint32_t)(rt * 255.0f + 0.5f);
+        atomic_store(&g_axis_l2, pl2);
+        atomic_store(&g_axis_r2, pr2);
         /* Cruceta y gatillos por ejes usan los bits PS2 directamente: mando.txt
          * sólo remapea las teclas, no la cruceta ni los ejes analógicos. */
-        /* Digital L2/R2 from trigger axes above half; with analog triggers enabled, any
-         * pressure above rest activates the button so the pressure value reaches the game. */
-        const float l2_on = g_analog_triggers ? 0.0f : 0.5f;
-        const float r2_on = g_analog_triggers ? 0.0f : 0.5f;
         atomic_store(&g_hat,
                 (uint32_t)((hx < -0.5f ? PAD_LEFT : hx > 0.5f ? PAD_RIGHT : 0) |
                 (hy < -0.5f ? PAD_UP : hy > 0.5f ? PAD_DOWN : 0) |
-                (lt > l2_on ? PAD_L2 : 0) | (rt > r2_on ? PAD_R2 : 0)));
+                (pl2 ? PAD_L2 : 0) | (pr2 ? PAD_R2 : 0)));
         update_pad();
         return 1;
     }
