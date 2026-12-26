@@ -243,3 +243,27 @@ permiten fijar por primera vez la asignacion real textura/material/UV. Herramien
 Pendiente inmediato: incorporar a `jugador_ps2_a_p11m.py` la asignacion
 material -> textura (kit K, piel 6383+paleta, botin) y las transformaciones UV
 (botin Ux2; overlays), y validar la previa contra la captura GS.
+
+### Uploads IMAGE del frame GS (botin correcto, 26/12/2026)
+
+El volcado GS no es un VRAM unico: el frame trae **119 bloques IMAGE** (1,22 MB)
+intercalados con los dibujos (`flg=2`), y el snapshot de VRAM contiene mezclas de
+subidas de distintos momentos. De ahi que `t2160_3C28` (botin desde el snapshot)
+salga con colores rotos.
+
+- Cada bloque trae datos **lineales** (indices o RGBA de paleta) y los registros
+  `BITBLTBUF`/`TRXREG`: destino `DBP`, `DBW`, `PSM` y tamano. Las paletas van en
+  otro bloque IMAGE de 1024 B al `DBP=cbp`.
+- **Botin:** el frame sube el 256x256 con `IMG65` (`DBP=20E0`, `DBW=4`, 65536 B)
+  + paleta `IMG66` (`DBP=3D8C`, rampa gris 0x27..0x50) para los dos jugadores
+  cercanos, y `IMG89` (`DBP=2160`) + paleta `IMG90` (`DBP=3C28`) para los lejanos.
+  Los payloads de 20E0 y 2160 son **identicos** (mismos indices; 65536 B).
+  Decodificado en orden directo da un botin limpio en gris (guardado en
+  `assets/reference/botin_ps2_gs_upload.png`); el orden CSM1 no toca la rampa.
+- **Cara/pelo:** p. ej. `IMG75` (`DBP=2080`, 128x128, 16384 B) es la cara de
+  Rooney (coincide con el snapshot salvo la zona que pisa un 8x8 posterior), y
+  `IMG87` sube el pelo/otro 128x128 a `24C0`.
+- El botin no coincide exacto con las 121 entradas 6255-6375 (256x256 + 64x64)
+  que tambien son plantillas de botin en gris; la mejor coincidencia de indices
+  es 6255 al 73,6%: pendiente ver si el juego compone una variante o si hay otra
+  fuente.
