@@ -253,6 +253,36 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   202,6/27,75/20,39 s de la pasada previa; puede incluir variación del dispositivo). Falta probar
   en el dispositivo (Adreno 610).
 
+## Avance 2026-12-25: índices UINT16 en vertex pull y arreglo del banco headless
+
+- **Índices UINT16/UINT32 por comando**: `gl_draw_pull` guarda los índices (desplazamientos de byte
+  al slice en bruto) en `g_idx16` si el rango del comando cabe en 64 KiB y en `g_idx32` si no;
+  la fusión con el comando anterior solo se hace si el índice combinado sigue cabiendo en su tipo
+  (si un grupo u16 alcanza 64 KiB se abre otro comando; +2,2 % de draws en la prueba). Los nuevos
+  comandos u16 empiezan en índice par (offset de binding alineado a 4 B); `vkCmdDrawIndexed` usa
+  `firstIndex` con el binding fijo por flush. `PES11_PULL_U16=0` fuerza UINT32 para A/B y
+  `PES11_PULL_CHECK=1` valida rangos de índices antes de enviar.
+- **Camino sin índice directo**: las primitivas no indexadas (listas, tiras y abanicos) ya no
+  rellenan el array temporal `g_corners` ni calculan mínimo/máximo: el rango es 0..n-1 y los
+  índices se escriben directamente en el orden de triángulos canónico; solo las indexadas pasan
+  por `g_corners`.
+- **Fuga del banco headless corregida** (importante para las pruebas): en `PES11_VK_HEADLESS`,
+  `pes11_ge_gl_present` hacía `vkQueueWaitIdle` pero no marcaba `f->ready = 0`; al reutilizar un
+  slot no se reiniciaban su command pool ni `dcb_n`, así que se acumulaban command buffers hasta
+  que `vulkan.adreno.so` caía con SIGSEGV cerca del vblanco 21970 en pruebas largas. Android ya
+  pone `ready=0` en `pes11_vk_swap`. Con el arreglo la prueba completa de 22000 vblancos pasa a
+  ~97 s (antes 190–202 s con la fuga) y las esperas `idle` bajan de 1427 a 40; por tanto el salto
+  de tiempo de esa prueba es del banco, no del puerto Android.
+- **Pruebas**: Adreno 650 sin ventana, 480x272, escala 1, 22000 vblancos: 6.953.483 primitivas,
+  6.400.853 por pull, 125.682.930 índices todos UINT16 (0 UINT32), 326 texturas GPU; capturas
+  3000–21000 idénticas píxel a píxel a la pasada anterior; `PES11_PULL_CHECK=1` recorrió la pasada
+  sin errores. A/B con el mismo banco ya corregido (`PES11_PULL_U16=0`): UINT16 96,87 s,
+  `proc_cpu` 94,26 s, `ge_cpu` 31,41 s, `ge_wait` 23,48 s y 676.331 draws; UINT32 98,24 s,
+  95,44 s, 31,47 s, 23,55 s y 661.751 draws; `[dibujo]` del último tramo 6,1+14,0 ms frente a
+  6,0+13,6 ms (el +2,2 % de draws compensa parte del ahorro de ancho de banda; la mejora total es
+  pequeña, ~1,4 % en pared). Llvmpipe 3000 vblancos con capturas idénticas. Falta medir en el
+  dispositivo (Adreno 610).
+
 ## Pendiente
 - Reproducido en dispositivo (v0.39, Adreno 610 a 3x): 27–51 fps en partido y 34 underruns de
   audio (350 ms). El coste por cuadro (GE 10–16 ms, juego 9–13 ms) impide sostener 60 fps; falta
