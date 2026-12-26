@@ -254,24 +254,25 @@ salga con colores rotos.
 - Cada bloque trae datos **lineales** (indices o RGBA de paleta) y los registros
   `BITBLTBUF`/`TRXREG`: destino `DBP`, `DBW`, `PSM` y tamano. Las paletas van en
   otro bloque IMAGE de 1024 B al `DBP=cbp`.
-- **Botin:** un solo modelo 3D (geometria del nodo `0x70`), con varios tipos de
-  botin seleccionables que se aplican como textura/recolor sobre ese modelo
-  (aclarado por el usuario). En esta escena el frame sube el mismo 256x256 dos
-  veces a slots distintos: `IMG65` (`DBP=20E0`, `DBW=4`, 65536 B) + paleta
-  `IMG66` (`DBP=3D8C`) para los cercanos, e `IMG89` (`DBP=2160`) + paleta
-  `IMG90` (`DBP=3C28`) para los lejanos. **Payload y paleta son identicos byte a
-  byte** (65536 B y 1024 B, rampa gris 0x27..0x50); mismo resultado en orden
-  directo y CSM1. Decodificado en orden directo da el botin limpio en gris
+- **Botin:** un solo modelo 3D (geometria del nodo `0x70`) y **el juego solo
+  carga un botin, el simple** (aclarado por el usuario); no hay seleccion de
+  tipos activa. En esta escena el frame sube el mismo 256x256 dos veces a slots
+  distintos: `IMG65` (`DBP=20E0`, `DBW=4`, 65536 B) + paleta `IMG66`
+  (`DBP=3D8C`) para los cercanos, e `IMG89` (`DBP=2160`) + paleta `IMG90`
+  (`DBP=3C28`) para los lejanos. **Payload y paleta son identicos byte a byte**
+  (65536 B y 1024 B, rampa gris 0x27..0x50); mismo resultado en orden directo y
+  CSM1. Decodificado en orden directo da el botin limpio en gris
   (`assets/reference/botin_ps2_gs_upload.png`).
 - **Cara/pelo:** p. ej. `IMG75` (`DBP=2080`, 128x128, 16384 B) es la cara de
   Rooney (coincide con el snapshot salvo la zona que pisa un 8x8 posterior), y
   `IMG87` sube el pelo/otro 128x128 a `24C0`.
 - Las 121 entradas 6255-6375 (119 texturas de indices distintas; 256x256 + 64x64
-  con su paleta gris) son plantillas de botin, pero el payload del frame no
-  coincide exacto con ninguna (mejor 6255 al 73,6%; la mascara alfa opaca
-  tampoco coincide: 37194 vs 33664 pixeles). Queda pendiente como se combina o
-  recolorea la plantilla del tipo de botin activo; por ahora la del botin de
-  esta escena solo se conoce por los bloques IMAGE del GS.
+  con paleta gris) son botines de **versiones anteriores** que siguen en
+  `0_text.afs` pero el juego ya **no carga** (aclarado por el usuario). Por eso
+  el payload del frame no coincide exacto con ninguna (mejor 6255 al 73,6%; la
+  mascara alfa opaca tampoco: 37194 vs 33664 pixeles). El botin simple activo se
+  conoce por los bloques IMAGE del GS; falta localizar de donde lo carga el juego
+  (no esta entre esas 121 entradas).
 
 
 ### Mapa UV unico de kit PS2 (26/12/2026, aclarado por el usuario)
