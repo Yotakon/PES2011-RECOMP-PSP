@@ -129,3 +129,29 @@ python3 tools/previa_anim_ps2.py --model assets/players_ps2/bodies/1185.p11m \
 Salidas: `assets/reference/previa_ps2_model0_anim124_t0.png` (hoja 4x2) y `.gif`
 (61 fotogramas a 10 fps). El cuerpo se dibuja sin texto de kit/piel (blanco) porque
 esas texturas aun no estan empaquetadas; la deformacion es la animacion PS2 original.
+
+## Carga y montaje en SLUS_219.42 (Ghidra, 26/12/2026)
+
+Proyecto `build/ghidra_ps2/SLUS219` (programa `SLUS_219.42`). Las mallas NO están
+en el ejecutable: vector de ficheros AFS en `0x00420AE0` y procesado en
+`0x0017D370` (`0_text.afs`, `0_sound.afs`, `over.afs`...); los modelos de jugador
+están en `0_text.afs` (1185-1335) y los kits en entradas K (6427+).
+
+- **Decodificador de entradas K:** `FUN_001b1140(entry)` deshace el XOR de las 4
+  palabras de cabecera (`+0x20` con `(k18+k1c)&0x2DD795AC`, `+0x24` con
+  `(k1c-k14)&0x5D54FC78`, `+0x2C` con `(k14&0xF7B5B641)+k10`, `+0x34` con
+  `k10-(k18&0x78D50165)`); después zlib (`+0x20`, `comp`, `orig`). Llamadores:
+  `0x001B1BA0`, `0x001B3400`, `0x001B3910`, `0x001B3990`.
+- **Carga de imágenes de kit:** `FUN_001b1ba0` recorre 4 ranuras de 0x28 B en
+  `0x00561450` (descriptor de entrada K: cabecera +0x20..0x4e, imagen y estado),
+  decodifica la entrada K y crea las 3 texturas del kit con
+  `FUN_0014cf50(...,2,0x200,0x100)` (512x256), `FUN_0014cf50(...,2,0x100,0x80)`
+  (256x128) y `FUN_0014cf60(...,2,0x40,0x20)` (64x32); enlaza estados en las
+  ranuras (`FUN_001b39f0`/`FUN_001b4000`) y usa nombres `BOOT`/`BOOTSET` y
+  `tex_uni_01`/`uni_*` para otras texturas de jugador (0x305188, 0x305738, 0x3064xx).
+- **Pendiente de localizar:** la rutina de montaje del cuerpo (entrada 1185-1335:
+  cabecera 0x80, tablas de huesos 19/28, nodos, trozos VIF, selección
+  `(nodo, categoría)` -> textura/material y transformación de UV). No aparece aún
+  en EBOOT; puede estar en los overlays de `over.afs` o en funciones de render
+  sin referencia a los IDs. Siguiente: seguir las ranuras de recurso `0x561450`
+  y las escrituras de estado de material (`+0x40..+0x90` del trozo).
