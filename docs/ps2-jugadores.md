@@ -387,3 +387,68 @@ guardadas en `assets/reference/` (ignorado por git):
 La previa del cuerpo usa una conversion temporal con `--kit/--piel/--botin
 --sin-overlays` (sin overlays dinamicos ni piezas sin textura); cara y pelo se
 muestran por separado porque su montaje en el hueso `0x10` sigue pendiente.
+
+
+## Diagnostico de sub-meshes, GLB y ejes (26/12/2026)
+
+Herramientas (con `--help`, probadas con `0_text.afs` real y los 73 cuerpos):
+
+- `tools/diagnostico_ps2_jugador.py`: lee el parser PS2 (`jugador_ps2_a_p11m.py`)
+  y opcionalmente contrasta con `--p11m DIR`. Por cada trozo imprime
+  `vertexCount`, `indexCount` (y contraste con campo `+0x10`), triangulos, bbox
+  world bind, NaN / posiciones cero / normales cero, indices fuera de rango,
+  rango UV efectivo (botin `0x70` con U*2), suma de pesos 12 bits y winding
+  (`0.5*dot(cross(e1,e2), normal media)` y recuento + / - / 0). Con `--huesos`
+  lista pivotes/padres; `--json` exporta el informe. Devuelve 1 si hay errores.
+- `tools/jugador_ps2_a_p11m.py --glb SALIDA.glb`: puente estandar GLB 2.0 desde
+  el origen PS2 (misma reconstruccion VIF antes de serializar P11M), con nodos
+  del esqueleto, `skins` + `inverseBindMatrices`, 1 primitiva por trozo,
+  POSITION/NORMAL/TEXCOORD_0/JOINTS_0/WEIGHTS_0, indices u16/u32, materiales y
+  texturas PNG embebidas si se pasa `--kit/--piel/--botin`. Relee el GLB y
+  valida bufferViews/accessors, recuentos, joints<19, pesos normalizados,
+  indices dentro de rango y `max|world_rest*IBM - I|`.
+- `tools/render_test/main.c`: corregida la base de camara, que tenia
+  determinante -1 (r0 con signo opuesto); la previa salia en espejo horizontal
+  respecto al GS. Ahora `r0 x r1 = r2` (dextrogira): el texto «AON» del kit se
+  lee correctamente en la vista frontal. Por eso no hay que invertir la X de la
+  geometria del cuerpo: el fallo era de la camara de prueba.
+
+Resultados con `1232` (cuerpo de Rooney en el volcado GS) y los 73 cuerpos:
+
+- `1232`: 62 trozos = 62 activos, 3 034 v, 3 151 tri, 62 secciones, 51
+  materiales; `.p11m` con los mismos 3 034 v / 9 453 indices y BOUNDS a menos de
+  1e-3; `rig max|world*inv_bind - I| = 1.07e-13`; pesos todos en 4093..4096;
+  0 NaN, 0 posiciones cero, 0 indices fuera de rango, 0 indices != `+0x10`;
+  winding global 96.8 % positivo (3 051 + / 100 -), ninguna malla 100 % negativa.
+  8 vertices con normal de origen `(0,0,0)` (c24/c25/c42/c43) se reportan como
+  aviso: son datos reales del VIF y el conversor/shader aplican `(0,1,0)`.
+- `73/73` cuerpos pasan el informe con 0 errores (`--todos --p11m
+  assets/players_ps2/bodies --resumen`): secciones = trozos activos, vertices,
+  triangulos, BOUNDS, pesos y rig coinciden; winding global 96,5..97,1 %.
+- GLB de `1232` con kit 6685 + piel 6 + botin: 486 912 B, 20 nodos (19 huesos +
+  malla), 62 primitivas, 51 materiales, 3 texturas, 3 034 v, 3 151 tri,
+  `skin_err=3.6e-4` (verificado). Sin texturas: 256 276 B.
+
+Identificacion de sub-meshes perdidos / sockets (GS de vista cercana):
+
+- El cuerpo `1232` no pierde ningun trozo en el `.p11m` (62/62). Si incluye la
+  base de cabeza (c0, `0x65 cat0`, 49 v) y el cuello (c14, `0x65 c30`, 8 v) y el
+  cuello de camiseta (c18/c19, `0x68 c30`); todos salen dibujados en el GS
+  dentro de `g138`/`g139`.
+- Cara, ojos/detalles y pelo NO estan en la entrada del cuerpo: en el GS son
+  draws aparte (`g150` tbp 2080, `g151`/`g152`, `g156` tbp 2400) y en AFS son
+  entradas separadas (caras 1501-3100/8699-8779, pelos 3568-5167). Los ficheros
+  de cara/pelo traen 1 hueso identidad (sin transform de socket); el pivote de
+  montaje es el hueso 16 del cuerpo (world bind ~ `(0, 670.6, 0.72)`, padre 11).
+  Su matriz de montaje exacta sigue pendiente de verificar contra el GS.
+- Overlays de numero/nombre/crest (`g144`-`g147`): trozos del cuerpo con UV
+  fuera de 0..1 (p. ej. c53 U[-0.846,1.846], c54 U[-3.123,4.125], c55/c56,
+  c57, c58/c59) y textura dinamica; el `.p11m` los conserva con `tex=-1` y el
+  preview usa `--sin-overlays`. `c60` (`0x41a c9`) coincide con `g148` (tbp
+  3960, escudo/insignia estatico).
+- Manos/guantes: el GS dibuja las manos de Rooney en `g153`/`g155` (textura
+  piel 3980, 252 y 320 v) y su secuencia UV no coincide con los trozos de mano
+  de `1232` (c1/c2/c15/c16); solo hay prefijo de 148 v en `c12` de los cuerpos
+  1188-1191. Queda pendiente identificar la variante de mano/guante usada.
+- LOD bajo (`bloque 1`) no va en el `.p11m` principal; las animaciones (212)
+  siguen validadas con el mismo `SKEL`.

@@ -28,8 +28,10 @@ static void mat4_view(float m[16], const float center[3], float yaw_deg, float p
     const float yaw = yaw_deg * 3.14159265358979323846f / 180.0f;
     const float pitch = pitch_deg * 3.14159265358979323846f / 180.0f;
     const float cy = cosf(yaw), sy = sinf(yaw), cp = cosf(pitch), sp = sinf(pitch);
-    /* Cámara de prueba: mira a -Z, Y arriba (no es la cámara de PES 2011). */
-    const float r0[3] = { cy, 0.0f, sy };
+    /* Cámara de prueba: mira a -Z, Y arriba (no es la cámara de PES 2011).
+     * Base dextrógira: r0 x r1 = r2 (det +1). Antes r0 llevaba signo opuesto
+     * (det -1) y la previa salía en espejo horizontal respecto al GS. */
+    const float r0[3] = { -cy, 0.0f, -sy };
     const float r1[3] = { sp * sy, cp, -sp * cy };
     const float r2[3] = { cp * sy, -sp, -cp * cy };
     float tx = 0.0f, ty = 0.0f, tz = 0.0f;

@@ -100,10 +100,13 @@ heredado o sin comprobar no se da por bueno hasta contrastarlo con PES 2011
    siendo una luz direccional de prueba del motor, no la del GE; falta comparar el render
    contra PES 2011/GS para validar la composición final (`color_vértice × textura`).
 5. **Geometría/culling/UV:** back-face culling desactivado (`VK_CULL_MODE_NONE`); winding,
-   culling real y orientación/volteo de UV del GE de PES 2011 sin verificar.
+   culling real y orientación/volteo de UV del GE de PES 2011 sin verificar. La cámara
+   de `render_test` es dextrógira (`r0 x r1 = r2`, `det=+1` desde 26/12/2026); antes
+   tenía `det=-1` y las texturas salían en espejo horizontal respecto al GS.
 6. **Cámara de `render_test`:** encuadre automático de prueba; no es la cámara ni la
    proyección de PES 2011 (habrá que leer matrices reales del juego con direcciones y
-   estructuras de PES 2011).
+   estructuras de PES 2011). En vista frontal (yaw 0, cámara en -Z) el kit de PES 2011
+   PS2 sale legible (AON), coherente con el GS.
 7. **Partes del motor sin ejercitar con datos de PES 2011:** swapchain Android
    (`render_engine_create_window/present`), capa 2D (`render_frame_2d/quads`, probada solo
    con quads sintéticos) y `render_frame_scene` con varias instancias.

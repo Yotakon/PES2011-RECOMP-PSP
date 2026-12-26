@@ -5,6 +5,7 @@ Uso:
   jugador_ps2_a_p11m.py 0_text.afs ENTRADA SALIDA.p11m [--kit ID] [--piel TONO] [--botin PNG]
   jugador_ps2_a_p11m.py 0_text.afs ENTRADA --vif [--chunk N --vif-detalle --vif-hex ARCHIVO]
   jugador_ps2_a_p11m.py 0_text.afs ENTRADA --obj SALIDA.obj
+  jugador_ps2_a_p11m.py 0_text.afs ENTRADA --glb SALIDA.glb [--kit ID --piel TONO --botin PNG]
   jugador_ps2_a_p11m.py 0_text.afs --lista
   jugador_ps2_a_p11m.py 0_text.afs --todos DIR [--resumen]
   jugador_ps2_a_p11m.py --help
@@ -729,7 +730,7 @@ def exportar_obj_modelo(afs, rid, path):
     return 0
 
 
-def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False):
+def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, datos=None):
     bs, rawlen = read_blocks(afs, rid)
     if len(bs) < 1 or len(bs[0]) <= 0x80:
         raise ValueError("entrada %d: sin bloque de modelo" % rid)
@@ -913,6 +914,10 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False):
         ("faltan", "texturas de kit/piel, categoria/estado de material PS2 y LOD bajo"),
     ]
     skel_bytes = P.build_skel(sk["bones"])
+    if datos is not None:
+        datos.update(verts=verts, indices=indices, sections=sections, mats=mats,
+                     texs=texs, sk=sk, bounds=(mn, mx), node_ids=node_ids,
+                     info=dict(id=rid))
     blocks = [
         (P.T_GEOM, 1, P.build_geom(verts, indices, sections, vertex_format=1)),
         (P.T_MATL, 1, P.build_matl(mats)),
@@ -926,6 +931,293 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False):
     return raw, dict(id=rid, verts=len(verts), tris=len(indices) // 3,
                      sections=len(sections), mats=len(mats), deg=stats["tris_deg"],
                      tam=len(raw), bounds=(mn, mx), ntex=len(texs), verificado=True)
+
+
+def exportar_glb(afs, rid, path, kit=None, piel=None, botin=None, sin_overlays=False):
+    """Puente estándar: reconstruye desde PS2 y escribe un GLB 2.0 con skin, huesos,
+    materiales y texturas embebidas (misma geometria VIF que el .p11m, sin pasar por
+    el serializador P11M). Verifica el GLB releyendolo."""
+    import io
+    import json
+    from PIL import Image
+    datos = {}
+    raw, info = convertir(afs, rid, kit=kit, piel=piel, botin=botin,
+                          sin_overlays=sin_overlays, datos=datos)
+    verts = datos["verts"]
+    indices = datos["indices"]
+    sections = datos["sections"]
+    mats = datos["mats"]
+    texs = datos["texs"]
+    sk = datos["sk"]
+    binb = bytearray()
+    views = []
+    accessors = []
+
+    def add_view(data, target=None):
+        while len(binb) % 4:
+            binb.append(0)
+        off = len(binb)
+        binb.extend(data)
+        v = {"buffer": 0, "byteOffset": off, "byteLength": len(data)}
+        if target is not None:
+            v["target"] = target
+        views.append(v)
+        return len(views) - 1
+
+    def add_acc(data, comp, count, typ, target=None, mn=None, mx=None, norm=False):
+        bv = add_view(data, target)
+        a = {"bufferView": bv, "componentType": comp, "count": count, "type": typ}
+        if norm:
+            a["normalized"] = True
+        if mn is not None:
+            a["min"] = mn
+            a["max"] = mx
+        accessors.append(a)
+        return len(accessors) - 1
+
+    # texturas (mip 0 -> PNG)
+    images = []
+    textures = []
+    for ti, tex in enumerate(texs):
+        tid, w, h, _fmt, _var, mips = tex
+        im = Image.frombytes("RGBA", (w, h), mips[0])
+        bio = io.BytesIO()
+        im.save(bio, format="PNG")
+        bv = add_view(bio.getvalue())
+        images.append({"bufferView": bv, "mimeType": "image/png",
+                       "name": "tex_%04x" % tid})
+        textures.append({"source": ti, "sampler": 0})
+
+    # materiales
+    gmats = []
+    for m in mats:
+        name, shader, blend, atest, cull, texi, flags, src_tex, slot, chunk, col = m
+        pbr = {"baseColorFactor": list(col), "metallicFactor": 0.0, "roughnessFactor": 1.0}
+        if texi != 0xFFFFFFFF and texi < len(textures):
+            pbr["baseColorTexture"] = {"index": texi}
+            pbr["baseColorFactor"] = [1.0, 1.0, 1.0, 1.0]
+        gm = {"name": name, "pbrMetallicRoughness": pbr, "doubleSided": True}
+        if blend:
+            gm["alphaMode"] = "BLEND"
+        gm["extras"] = {"flags": flags, "node": slot, "cat": chunk,
+                        "src_tex": src_tex, "shader": shader}
+        gmats.append(gm)
+
+    # primitivas: una por seccion (sub-mesh) con su material
+    prims = []
+    prim_verts = 0
+    prim_indices = 0
+    for s in sections:
+        mat_i, fi, ic, fv, vc, topo, node_id, cat = s
+        if ic == 0 or vc == 0:
+            continue
+        vs = verts[fv:fv + vc]
+        pos = bytearray()
+        nrm = bytearray()
+        uvs = bytearray()
+        jnt = bytearray()
+        wgt = bytearray()
+        mn = [1e30, 1e30, 1e30]
+        mx = [-1e30, -1e30, -1e30]
+        for v in vs:
+            p = (float(v[0]), float(v[1]), float(v[2]))
+            pos += struct.pack("<3f", *p)
+            for d in range(3):
+                if p[d] < mn[d]:
+                    mn[d] = p[d]
+                if p[d] > mx[d]:
+                    mx[d] = p[d]
+            nx, ny, nz = v[3] / 32767.0, v[4] / 32767.0, v[5] / 32767.0
+            nl = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if nl < 1e-9:
+                nx, ny, nz = 0.0, 1.0, 0.0
+            else:
+                nx, ny, nz = nx / nl, ny / nl, nz / nl
+            nrm += struct.pack("<3f", nx, ny, nz)
+            uvs += struct.pack("<2f", float(v[7]), float(v[8]))
+            jnt += struct.pack("<4B", *v[13:17])
+            ws = [float(v[17]), float(v[18]), float(v[19]), float(v[20])]
+            sw = sum(ws)
+            if sw <= 0:
+                ws = [1.0, 0.0, 0.0, 0.0]
+            else:
+                ws = [x / sw for x in ws]
+            wgt += struct.pack("<4f", *ws)
+        a_pos = add_acc(bytes(pos), 5126, vc, "VEC3", target=34962, mn=mn, mx=mx)
+        a_nrm = add_acc(bytes(nrm), 5126, vc, "VEC3", target=34962)
+        a_uv = add_acc(bytes(uvs), 5126, vc, "VEC2", target=34962)
+        a_jnt = add_acc(bytes(jnt), 5121, vc, "VEC4", target=34962)
+        a_wgt = add_acc(bytes(wgt), 5126, vc, "VEC4", target=34962)
+        il = [indices[i] - fv for i in range(fi, fi + ic)]
+        if vc <= 65535:
+            idata = struct.pack("<%dH" % len(il), *il)
+            a_idx = add_acc(idata, 5123, len(il), "SCALAR", target=34963)
+        else:
+            idata = struct.pack("<%dI" % len(il), *il)
+            a_idx = add_acc(idata, 5125, len(il), "SCALAR", target=34963)
+        prims.append({"attributes": {"POSITION": a_pos, "NORMAL": a_nrm,
+                                     "TEXCOORD_0": a_uv, "JOINTS_0": a_jnt,
+                                     "WEIGHTS_0": a_wgt},
+                      "indices": a_idx, "material": mat_i, "mode": 4})
+        prim_verts += vc
+        prim_indices += ic
+
+    # esqueleto (nodos 0..18) + nodo de malla (19)
+    bones = sk["bones"]
+    nb = len(bones)
+    nodes = []
+    children = [[] for _ in range(nb)]
+    for i, b in enumerate(bones):
+        name, parent, t, q, sc, inv = b
+        if parent != 0xFFFFFFFF:
+            children[parent].append(i)
+    roots = []
+    for i, b in enumerate(bones):
+        name, parent, t, q, sc, inv = b
+        n = {"name": name, "translation": list(t), "rotation": list(q)}
+        if children[i]:
+            n["children"] = children[i]
+        nodes.append(n)
+        if parent == 0xFFFFFFFF:
+            roots.append(i)
+    ibm = bytearray()
+    for b in bones:
+        ibm += struct.pack("<16f", *b[5])
+    a_ibm = add_acc(bytes(ibm), 5126, nb, "MAT4")
+    mesh_node = len(nodes)
+    nodes.append({"name": "cuerpo_%d" % rid, "mesh": 0,
+                  "skin": 0})
+    roots.append(mesh_node)
+    gltf = {
+        "asset": {"version": "2.0", "generator": "PES2011-RECOMP-PSP jugador_ps2_a_p11m.py"},
+        "scene": 0,
+        "scenes": [{"nodes": roots}],
+        "nodes": nodes,
+        "skins": [{"name": "skeleton_b19", "joints": list(range(nb)),
+                   "inverseBindMatrices": a_ibm, "skeleton": 0}],
+        "meshes": [{"name": "cuerpo_%d" % rid, "primitives": prims}],
+        "materials": gmats,
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": len(binb)}],
+    }
+    if textures:
+        gltf["textures"] = textures
+        gltf["images"] = images
+        gltf["samplers"] = [{"magFilter": 9729, "minFilter": 9987,
+                             "wrapS": 10497, "wrapT": 10497}]
+    binb += b"\0" * ((4 - len(binb) % 4) % 4)
+    gltf["buffers"][0]["byteLength"] = len(binb)
+    js = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    while len(js) % 4:
+        js += b" "
+    total = 12 + 8 + len(js) + 8 + len(binb)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, total))
+        f.write(struct.pack("<I4s", len(js), b"JSON"))
+        f.write(js)
+        f.write(struct.pack("<I4s", len(binb), b"BIN\0"))
+        f.write(binb)
+    # verificacion: releer el GLB y comprobar estructura, accessors y recuentos
+    fb = open(path, "rb").read()
+    magic, ver, flen = struct.unpack_from("<4sII", fb, 0)
+    if magic != b"glTF" or ver != 2 or flen != len(fb):
+        raise AssertionError("GLB cabecera invalida")
+    jl, jt = struct.unpack_from("<I4s", fb, 12)
+    if jt != b"JSON":
+        raise AssertionError("GLB sin bloque JSON")
+    gj = json.loads(fb[20:20 + jl].decode("utf-8"))
+    bl, bt = struct.unpack_from("<I4s", fb, 20 + jl)
+    if bt != b"BIN\0" or 28 + jl + bl != len(fb):
+        raise AssertionError("GLB bloque BIN invalido")
+    gbin = fb[28 + jl:28 + jl + bl]
+    for bv in gj["bufferViews"]:
+        if bv["byteOffset"] + bv["byteLength"] > len(gbin):
+            raise AssertionError("GLB bufferView fuera de rango")
+    for ac in gj["accessors"]:
+        if "bufferView" not in ac:
+            continue
+        bv = gj["bufferViews"][ac["bufferView"]]
+        comp = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}[ac["componentType"]]
+        ncomp = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}[ac["type"]]
+        if ac["count"] * comp * ncomp > bv["byteLength"]:
+            raise AssertionError("GLB accessor %d excede bufferView" % gj["accessors"].index(ac))
+    if len(gj["meshes"][0]["primitives"]) != len(prims):
+        raise AssertionError("GLB primitivas distintas")
+    if sum(gj["accessors"][p["attributes"]["POSITION"]]["count"]
+           for p in gj["meshes"][0]["primitives"]) != prim_verts:
+        raise AssertionError("GLB vertices no coinciden")
+    if sum(gj["accessors"][p["indices"]]["count"]
+           for p in gj["meshes"][0]["primitives"]) != prim_indices:
+        raise AssertionError("GLB indices no coinciden")
+
+    def _acc_bytes(ai):
+        ac = gj["accessors"][ai]
+        bv = gj["bufferViews"][ac["bufferView"]]
+        off = bv.get("byteOffset", 0) + ac.get("byteOffset", 0)
+        return ac, gbin[off:off + bv["byteLength"]]
+
+    # skinning: matrices de nodo (TRS) * inverseBind = I; pesos suman 1; joints<19
+    wm = {}
+
+    def _local_mat(n):
+        t = n.get("translation", [0.0, 0.0, 0.0])
+        x, y, z, w = n.get("rotation", [0.0, 0.0, 0.0, 1.0])
+        R = [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+             2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+             2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]
+        return [R[0], R[1], R[2], t[0], R[3], R[4], R[5], t[1],
+                R[6], R[7], R[8], t[2], 0.0, 0.0, 0.0, 1.0]
+
+    def _world(ni, parent):
+        M = _local_mat(gj["nodes"][ni])
+        W = M if parent is None else mat4_mul(wm[parent], M)
+        wm[ni] = W
+        for ch in gj["nodes"][ni].get("children", []):
+            _world(ch, ni)
+
+    for r in gj["scenes"][0]["nodes"]:
+        _world(r, None)
+    jnts = gj["skins"][0]["joints"]
+    ac, ibm_bytes = _acc_bytes(gj["skins"][0]["inverseBindMatrices"])
+    rig_err = 0.0
+    for ji, node_i in enumerate(jnts):
+        vals = struct.unpack_from("<16f", ibm_bytes, ji * 64)
+        ibm = [vals[c * 4 + r] for r in range(4) for c in range(4)]
+        prod = mat4_mul(wm[node_i], ibm)
+        for r in range(4):
+            for c in range(4):
+                e = abs(prod[r * 4 + c] - (1.0 if r == c else 0.0))
+                rig_err = max(rig_err, e)
+    if rig_err > 1e-3:
+        raise AssertionError("GLB skin: max |world*IBM - I| = %.6f" % rig_err)
+    for p in gj["meshes"][0]["primitives"]:
+        ac_p, pb = _acc_bytes(p["attributes"]["POSITION"])
+        ac_j, jb = _acc_bytes(p["attributes"]["JOINTS_0"])
+        ac_w, wb = _acc_bytes(p["attributes"]["WEIGHTS_0"])
+        for i in range(ac_j["count"]):
+            j4 = jb[i * 4:i * 4 + 4]
+            if any(j >= nb for j in j4):
+                raise AssertionError("GLB joint >= %d" % nb)
+            w4 = struct.unpack_from("<4f", wb, i * 16)
+            if abs(sum(w4) - 1.0) > 1e-4:
+                raise AssertionError("GLB pesos no normalizados")
+        for i in range(ac_p["count"]):
+            xyz = struct.unpack_from("<3f", pb, i * 12)
+            if not all(math.isfinite(x) for x in xyz):
+                raise AssertionError("GLB posicion no finita")
+        ac_i, ib = _acc_bytes(p["indices"])
+        if ac_i["componentType"] == 5123:
+            iv = struct.unpack_from("<%dH" % ac_i["count"], ib, 0)
+        else:
+            iv = struct.unpack_from("<%dI" % ac_i["count"], ib, 0)
+        if iv and max(iv) >= ac_p["count"]:
+            raise AssertionError("GLB indice fuera de rango")
+    print("GLB -> %s: %d B, nodos=%d, huesos=%d, primitivas=%d, materiales=%d, "
+          "texturas=%d, v=%d, tri=%d, skin_err=%.1e (verificado)" % (
+              path, len(fb), len(gj["nodes"]), nb, len(prims), len(gmats),
+              len(textures), prim_verts, prim_indices // 3, rig_err))
+    return 0
 
 
 def main():
@@ -954,6 +1246,8 @@ def main():
                     help="con --vif-hex: limita bytes por trozo")
     ap.add_argument("--obj", metavar="ARCHIVO", default=None,
                     help="exporta la geometria reconstruida a OBJ (no escribe P11M si no hay SALIDA)")
+    ap.add_argument("--glb", metavar="ARCHIVO", default=None,
+                    help="exporta puente estandar GLB 2.0 con skin/huesos/texturas (en vez de P11M si no hay SALIDA)")
     a = ap.parse_args()
     if not a.afs:
         ap.error("hace falta 0_text.afs")
@@ -967,6 +1261,13 @@ def main():
         if not a.id:
             ap.error("--obj necesita el ID de la entrada")
         exportar_obj_modelo(afs, int(a.id), a.obj)
+        if not a.salida:
+            return 0
+    if a.glb:
+        if not a.id:
+            ap.error("--glb necesita el ID de la entrada")
+        exportar_glb(afs, int(a.id), a.glb, kit=a.kit, piel=a.piel, botin=a.botin,
+                     sin_overlays=a.sin_overlays)
         if not a.salida:
             return 0
     if a.lista:
