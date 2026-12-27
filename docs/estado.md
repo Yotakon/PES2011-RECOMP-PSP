@@ -797,3 +797,5 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - **Botines vs lector PES 6 (2026-12-26):** `pes6_ps2model.chunk_mesh/triangle_runs` sobre 1232 c42/43/44 da lo mismo que el conversor (164/44/128 índices, 101/32/96 direcciones, 19/9/32 tiras, 156 tri válidos). La forma "tubo" es real: pie en marco de huesos 12/13 + 19 vértices de caña en marco de espinilla 4/5 (y≈133), igual que PES 6 c51; GS g142 n=336, adc=180 → 156 tri. Detalle en `docs/ps2-jugadores.md`.
 
 - **Botín 1232 solo pie (2026-12-26):** `exportar_pieza_obj.py --solo-rigidos` → 202 v, 122 tri, y 12.2..44.6, winding +114/−8/0; OBJ en `assets/players_ps2/botin_1232_pie.obj`, previa en `assets/reference/previa_botin_1232_pie.png`.
+
+- **Previa completa de 1232 (2026-12-26):** `assets/reference/previa_rooney_1232_completo.png`: cuerpo 1232 (kit 6685, piel 6, botín GS, sin overlays) + cara 1954 + pelo 4021 en hueso 16 (2949 v, 3013 tri, 58 mat, 5 tex), vistas 0/35/90/180°, cabeza, piernas/botines, anim 124 t=0,5 s y captura GS. `montar_jugador_ps2.py` verifica por piezas con BOUNDS a 1e-3 y pesos 4093..4096 (como el dato PS2).

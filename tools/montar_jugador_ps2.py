@@ -15,13 +15,16 @@ No se aplica escala ni desplazamiento adicional.
 
 Uso:
   montar_jugador_ps2.py --cuerpo CUERPO.p11m --cara CARA.p11m --pelo PELO.p11m \
-      --salida SALIDA.p11m [--hueso 16] [--resumen]
+      --salida SALIDA.p11m [--hueso 16] [--verificar]
 
-Los adjuntos deben ser vfmt 2 estáticos (cara/pelo). El resultado es vfmt 1 con
-el SKEL del cuerpo: los vértices de cara/pelo se escriben con joint=hueso y
-peso 4096, y sus materiales/texturas se añaden a los del cuerpo.
+Con --verificar (o siempre si hay --resumen) comprueba la integridad por piezas
+del .p11m escrito: cuerpo, cara y pelo se contrastan con sus fuentes (vértices,
+índices, secciones, materiales, texturas, SKEL y BOUNDS) y se revisa cada
+sección (rangos de índices/vértices, material y textura válidos) y cada vértice
+(sin NaN, pesos 4093..4096, joints < huesos).
 """
 import argparse
+import math
 import os
 import struct
 import sys
@@ -74,12 +77,26 @@ def xform_normal(W, n):
 
 def leer_modelo(path):
     m = P.read_p11m(path)
+    errs, res = P.validate(m)
+    if errs:
+        raise AssertionError("%s: P11M invalido: %s" % (path, "; ".join(errs)))
     return {
+        "raw": m,
         "geom": P.parse_geom(P.block_of(m, P.T_GEOM, 1)),
         "mats": P.parse_matl(P.block_of(m, P.T_MATL, 1)),
         "texs": P.parse_tex(P.block_of(m, P.T_TEX, 1)),
         "skel": P.parse_skel(P.block_of(m, P.T_SKEL, 1)) if P.T_SKEL in m["blocks"] else None,
     }
+
+
+def mat_tuple(m):
+    return (m["name"], m["shader"], m["blend"], m["atest_ref"], m["cull"],
+            m["tex_index"], m["flags"], m["src_tex_id"], m["src_slot"],
+            m["src_chunk"], tuple(m["base_color"]))
+
+
+def tex_tuple(t):
+    return (t["tex_id"], t["w"], t["h"], t["format"], t["variant"], list(t["mips"]))
 
 
 def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
@@ -92,16 +109,12 @@ def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
     verts = list(b["geom"]["verts"])
     indices = list(b["geom"]["indices"])
     sections = list(b["geom"]["sections"])
-    mats = []
-    for m in b["mats"]:
-        mats.append((m["name"], m["shader"], m["blend"], m["atest_ref"], m["cull"],
-                     m["tex_index"], m["flags"], m["src_tex_id"], m["src_slot"],
-                     m["src_chunk"], tuple(m["base_color"])))
-    texs = []
-    for t in b["texs"]:
-        texs.append((t["tex_id"], t["w"], t["h"], t["format"], t["variant"],
-                     list(t["mips"])))
-    resumen_lines = []
+    mats = [mat_tuple(m) for m in b["mats"]]
+    texs = [tex_tuple(t) for t in b["texs"]]
+    piezas = [{"nombre": "cuerpo", "path": cuerpo_path, "src": b,
+               "v0": 0, "nv": len(verts), "i0": 0, "ni": len(indices),
+               "m0": 0, "nm": len(mats), "t0": 0, "nt": len(texs),
+               "s0": 0, "ns": len(sections), "tipo": "base"}]
     for etiqueta, path in (("cara", cara_path), ("pelo", pelo_path)):
         if not path:
             continue
@@ -109,13 +122,16 @@ def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
         if a["geom"]["vertex_format"] != 2:
             raise ValueError("%s: se esperaba vfmt 2, es vfmt %d" %
                              (etiqueta, a["geom"]["vertex_format"]))
-        base_v = len(verts)
-        base_i = len(indices)
-        base_mat = len(mats)
+        piezas.append({"nombre": etiqueta, "path": path, "src": a,
+                       "v0": len(verts), "nv": a["geom"]["nverts"],
+                       "i0": len(indices), "ni": a["geom"]["nindices"],
+                       "m0": len(mats), "nm": len(a["mats"]),
+                       "t0": len(texs), "nt": len(a["texs"]),
+                       "s0": len(sections), "ns": len(a["geom"]["sections"]),
+                       "tipo": "adjunto"})
         tex_off = len(texs)
         for t in a["texs"]:
-            texs.append((t["tex_id"], t["w"], t["h"], t["format"], t["variant"],
-                         list(t["mips"])))
+            texs.append(tex_tuple(t))
         for m in a["mats"]:
             ti = -1 if m["tex_index"] == 0xFFFFFFFF else m["tex_index"] + tex_off
             mats.append(("+%s_%s" % (etiqueta, m["name"]), m["shader"], m["blend"],
@@ -131,14 +147,10 @@ def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
                           v[6], v[7], v[8], v[9], v[10], v[11], v[12],
                           hueso, 0, 0, 0, 4096, 0, 0, 0))
         for idx in a["geom"]["indices"]:
-            indices.append(idx + base_v)
+            indices.append(idx + piezas[-1]["v0"])
         for s in a["geom"]["sections"]:
-            sections.append((s[0] + base_mat, s[1] + base_i, s[2], s[3] + base_v,
-                             s[4], s[5], s[6], s[7]))
-        resumen_lines.append("%s: %d v, %d t, %d mats, %d tex (fichero %s)" %
-                             (etiqueta, a["geom"]["nverts"],
-                              a["geom"]["nindices"] // 3, len(a["mats"]),
-                              len(a["texs"]), os.path.basename(path)))
+            sections.append((s[0] + piezas[-1]["m0"], s[1] + piezas[-1]["i0"], s[2],
+                             s[3] + piezas[-1]["v0"], s[4], s[5], s[6], s[7]))
     xs = [v[0] for v in verts]
     ys = [v[1] for v in verts]
     zs = [v[2] for v in verts]
@@ -158,11 +170,12 @@ def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
         ("materiales", len(mats)),
         ("texturas", len(texs)),
     ]
+    skel_bytes = P.block_of(b["raw"], P.T_SKEL, 1)
     bloques = [
         (P.T_GEOM, 1, P.build_geom(verts, indices, sections, vertex_format=1)),
         (P.T_MATL, 1, P.build_matl(mats)),
         (P.T_TEX, 1, P.build_tex(texs)),
-        (P.T_SKEL, 1, P.block_of(P.read_p11m(cuerpo_path), P.T_SKEL, 1)),
+        (P.T_SKEL, 1, skel_bytes),
         (P.T_BOUNDS, 1, P.build_bounds(mn, mx)),
         (P.T_META, 1, P.build_meta(kv)),
     ]
@@ -180,16 +193,154 @@ def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
     with open(salida, "rb") as f:
         if f.read() != raw:
             raise IOError("escritura no coincide en %s" % salida)
-    if resumen:
-        for line in resumen_lines:
-            print(" ", line)
-        print("montado -> %s: %d v, %d t, %d sec, %d mats, %d tex, %d B" %
-              (salida, len(verts), len(indices) // 3, len(sections), len(mats),
-               len(texs), len(raw)))
-    else:
+    ok = verificar_piezas(salida, piezas, W, hueso, mn, mx, skel_bytes, resumen)
+    if not ok:
+        raise AssertionError("integridad por piezas: hay fallos")
+    if not resumen:
         print("%s: %d v, %d t, %d mats, %d tex, %d B" %
               (salida, len(verts), len(indices) // 3, len(mats), len(texs), len(raw)))
     return 0
+
+
+def verificar_piezas(salida, piezas, W, hueso, mn, mx, skel_bytes, informe):
+    """Comprueba el .p11m escrito contra cada pieza fuente y por secciones."""
+    m = P.read_p11m(salida)
+    g = P.parse_geom(P.block_of(m, P.T_GEOM, 1))
+    mats = P.parse_matl(P.block_of(m, P.T_MATL, 1))
+    texs = P.parse_tex(P.block_of(m, P.T_TEX, 1))
+    skel = P.parse_skel(P.block_of(m, P.T_SKEL, 1))
+    bounds = P.parse_bounds(P.block_of(m, P.T_BOUNDS, 1))
+    lineas = [] if informe else None
+    errores = []
+
+    def fallo(msg):
+        errores.append(msg)
+
+    # --- integridad global del archivo ---
+    if g["vertex_format"] != 1:
+        fallo("vfmt %d != 1" % g["vertex_format"])
+    if P.block_of(m, P.T_SKEL, 1) != skel_bytes:
+        fallo("SKEL distinto del cuerpo")
+    if any(abs(a - b) > 1e-3 for a, b in zip(
+            tuple(bounds["min"]) + tuple(bounds["max"]), tuple(mn) + tuple(mx))):
+        fallo("BOUNDS no coincide con la caja de los vértices")
+    nv, ni = len(g["verts"]), len(g["indices"])
+    if nv < 1 or ni % 3 != 0:
+        fallo("recuento de vértices/índices incoherente (%d/%d)" % (nv, ni))
+    # vértices: sin NaN/inf, pesos que suman 4096, joints < huesos
+    for i, v in enumerate(g["verts"]):
+        for k in range(3):
+            if not (math.isfinite(v[k]) and math.isfinite(v[7 + k])):
+                fallo("vértice %d: posición/UV no finita" % i)
+                break
+        # pesos 12 bits relativos del VIF: 4093..4096 (redondeo de origen); adjuntos 4096
+        if not (4093 <= sum(v[17:21]) <= 4096):
+            fallo("vértice %d: pesos suman %d" % (i, sum(v[17:21])))
+        for k in range(4):
+            if v[17 + k] and not (0 <= v[13 + k] < len(skel)):
+                fallo("vértice %d: joint %d fuera de SKEL" % (i, v[13 + k]))
+    # secciones: rangos, índices, material y textura
+    for si, s in enumerate(g["sections"]):
+        mi, i0, ic, v0, vc, topo, slot, chunk = s
+        if not (0 <= mi < len(mats)):
+            fallo("sección %d: material %d inválido" % (si, mi))
+        elif mats[mi]["tex_index"] != 0xFFFFFFFF and not (0 <= mats[mi]["tex_index"] < len(texs)):
+            fallo("sección %d: textura %d inválida" % (si, mats[mi]["tex_index"]))
+        if i0 + ic > ni or ic % 3:
+            fallo("sección %d: rango de índices %d+%d fuera" % (si, i0, ic))
+        if v0 + vc > nv:
+            fallo("sección %d: rango de vértices %d+%d fuera" % (si, v0, vc))
+        if topo != 3:
+            fallo("sección %d: topología %d != 3" % (si, topo))
+        if ic:
+            seg = g["indices"][i0:i0 + ic]
+            if min(seg) < v0 or max(seg) >= v0 + vc:
+                fallo("sección %d: índices fuera de [%d,%d)" % (si, v0, v0 + vc))
+
+    # --- contraste pieza a pieza con las fuentes ---
+    for pz in piezas:
+        src = pz["src"]
+        sg = src["geom"]
+        nom = pz["nombre"]
+        n = pz["nv"]
+        # vértices
+        if pz["tipo"] == "base":
+            if list(g["verts"][pz["v0"]:pz["v0"] + n]) != list(sg["verts"]):
+                fallo("%s: vértices distintos de la fuente" % nom)
+        else:
+            maxp = maxn = 0.0
+            for j, v in enumerate(sg["verts"]):
+                o = g["verts"][pz["v0"] + j]
+                e = xform_point(W, (v[0], v[1], v[2]))
+                maxp = max(maxp, max(abs(o[k] - e[k]) for k in range(3)))
+                e3 = xform_normal(W, (v[3] / 32767.0, v[4] / 32767.0, v[5] / 32767.0))
+                for k in range(3):
+                    want = int(round(max(-1.0, min(1.0, e3[k])) * 32767.0))
+                    maxn = max(maxn, abs(o[3 + k] - want))
+                if tuple(o[6:13]) != tuple(v[6:13]):
+                    fallo("%s: vértice %d: UV/color/nw cambiados" % (nom, j))
+                    break
+                if tuple(o[13:17]) != (hueso, 0, 0, 0) or tuple(o[17:21]) != (4096, 0, 0, 0):
+                    fallo("%s: vértice %d: joint/peso != hueso %d 4096" % (nom, j, hueso))
+                    break
+            if maxp > 1e-4:
+                fallo("%s: posición transformada difiere %.6g" % (nom, maxp))
+            if maxn > 0:
+                fallo("%s: normal transformada difiere %d/32767" % (nom, maxn))
+            if lineas is not None:
+                lineas.append("  %-6s v=%-5d t=%-5d sec=%-3d mat=%-3d tex=%-2d  "
+                              "pos_err=%.2g norm_err=%d/32767  joint=%d peso=4096" %
+                              (nom, n, pz["ni"] // 3, pz["ns"], pz["nm"], pz["nt"],
+                               maxp, maxn, hueso))
+        # índices
+        if list(g["indices"][pz["i0"]:pz["i0"] + pz["ni"]]) != [i + pz["v0"] for i in sg["indices"]]:
+            fallo("%s: índices distintos de la fuente" % nom)
+        # secciones
+        for j, s in enumerate(sg["sections"]):
+            o = g["sections"][pz["s0"] + j]
+            esperado = (s[0] + pz["m0"], s[1] + pz["i0"], s[2], s[3] + pz["v0"],
+                        s[4], s[5], s[6], s[7])
+            if tuple(o) != esperado:
+                fallo("%s: sección %d no coincide con la fuente" % (nom, j))
+        # materiales (sin contar desplazamiento de textura/índice/nombre)
+        for j, sm in enumerate(src["mats"]):
+            om = mats[pz["m0"] + j]
+            st = mat_tuple(sm)
+            ot = mat_tuple(om)
+            if pz["tipo"] == "base":
+                if ot != st:
+                    fallo("%s: material %d distinto de la fuente" % (nom, j))
+            else:
+                want = ("+%s_%s" % (nom, sm["name"]),) + st[1:5] + \
+                       (-1 if sm["tex_index"] == 0xFFFFFFFF else sm["tex_index"] + pz["t0"],) + st[6:]
+                if ot != want:
+                    fallo("%s: material %d distinto de la fuente" % (nom, j))
+        # texturas byte a byte
+        for j, st in enumerate(src["texs"]):
+            if tex_tuple(texs[pz["t0"] + j]) != tex_tuple(st):
+                fallo("%s: textura %d distinta de la fuente" % (nom, j))
+        if pz["tipo"] == "base" and informe:
+            lineas.append("  %-6s v=%-5d t=%-5d sec=%-3d mat=%-3d tex=%-2d  "
+                          "idéntico a la fuente" % (nom, n, pz["ni"] // 3,
+                                                    pz["ns"], pz["nm"], pz["nt"]))
+        elif informe:
+            lineas.append("%s" % "")
+    if informe:
+        print("integridad por piezas: %d piezas, %d secciones, %d materiales, %d texturas" %
+              (len(piezas), len(g["sections"]), len(mats), len(texs)))
+        for l in lineas:
+            if l:
+                print(l)
+    if errores:
+        print("FALLOS (%d):" % len(errores))
+        for e in errores[:20]:
+            print("  -", e)
+        return False
+    if informe:
+        print("OK: cuerpo + adjuntos conservan geometría, índices, secciones, materiales, "
+              "texturas, SKEL y BOUNDS; %d vértices y %d secciones válidos" %
+              (nv, len(g["sections"])))
+    return True
 
 
 def main():
@@ -200,11 +351,13 @@ def main():
     ap.add_argument("--pelo", help="pelo .p11m vfmt 2 (opcional)")
     ap.add_argument("--salida", required=True, help=".p11m de salida")
     ap.add_argument("--hueso", type=int, default=16, help="hueso de montaje (por defecto 16)")
-    ap.add_argument("--resumen", action="store_true", help="detalle de cada adjunto")
+    ap.add_argument("--resumen", action="store_true", help="informe de integridad por piezas")
+    ap.add_argument("--verificar", action="store_true", help="igual que --resumen")
     a = ap.parse_args()
     if not a.cara and not a.pelo:
         ap.error("hay que indicar --cara y/o --pelo")
-    return montar(a.cuerpo, a.cara, a.pelo, a.hueso, a.salida, a.resumen)
+    return montar(a.cuerpo, a.cara, a.pelo, a.hueso, a.salida,
+                  a.resumen or a.verificar)
 
 
 if __name__ == "__main__":
