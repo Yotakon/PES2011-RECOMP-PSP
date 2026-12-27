@@ -7,9 +7,11 @@
  *               [--yaw GRADOS] [--pitch GRADOS] [--fov GRADOS] [--dist FACTOR] [--light 0..1]
  *               [--quad] [--frames N] [--no-readback]
  *               [--cara PATH] [--pelo PATH] [--hueso N] [--escala F] [--offset x,y,z]
- *               [--centro x,y,z] [--radio R]
+ *               [--centro x,y,z] [--radio R] [--anim-file P] [--anim-track N] [--anim-time S]
+ *               [--anim-frames N] [--anim-dt S] [--no-cloth]
  *               (con --cara/--pelo carga el cuerpo y monta las piezas en el hueso, P11VK;
- *                --centro/--radio fijan el encuadre en vez del automatico)
+ *                --centro/--radio fijan el encuadre en vez del automatico; --anim-frames
+ *                avanza animacion y fisica de tela N cuadros de --anim-dt segundos)
  */
 #include "render.h"
 
@@ -82,6 +84,9 @@ static void usage(FILE *f) {
             "  --anim-file P   .p11m de animacion (ANIM v2) a aplicar a la malla\n"
             "  --anim-track N  clip/pista a aplicar (0)\n"
             "  --anim-time S   tiempo del clip en segundos (0)\n"
+            "  --anim-frames N cuadros de animacion/tela a simular (1)\n"
+            "  --anim-dt S     segundos entre cuadros de animacion (1/60)\n"
+            "  --no-cloth      desactiva la fisica de camiseta/pantaloneta (P11VK)\n"
             "  --quad          dibuja dos quads 2D encima (prueba de la capa 2D)\n"
             "  --frames N      repite el cuadro N veces y mide ms/cuadro (1)\n"
             "  --no-readback   no copia pixeles a CPU (prueba de rendimiento; no guarda PPM)\n"
@@ -104,6 +109,9 @@ int main(int argc, char **argv) {
     int has_center = 0;
     int anim_track = 0;
     float anim_time = 0.0f;
+    int anim_frames = 1;
+    float anim_dt = 1.0f / 60.0f;
+    int no_cloth = 0;
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "--entry") && i + 1 < argc) entry = strtol(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--width") && i + 1 < argc) width = atoi(argv[++i]);
@@ -132,6 +140,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--radio") && i + 1 < argc) fixed_rad = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--anim-track") && i + 1 < argc) anim_track = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--anim-time") && i + 1 < argc) anim_time = (float)atof(argv[++i]);
+        else if (!strcmp(argv[i], "--anim-frames") && i + 1 < argc) anim_frames = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--anim-dt") && i + 1 < argc) anim_dt = (float)atof(argv[++i]);
+        else if (!strcmp(argv[i], "--no-cloth")) no_cloth = 1;
         else if (!strcmp(argv[i], "--quad")) add_quads = 1;
         else if (!strcmp(argv[i], "--no-readback")) no_readback = 1;
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
@@ -140,6 +151,9 @@ int main(int argc, char **argv) {
     if (dist < 0.2f) dist = 0.2f;
     if (fov <= 1.0f || fov >= 170.0f) { fprintf(stderr, "render_test: fov invalido\n"); return 2; }
     if (frames < 1) frames = 1;
+    if (anim_frames < 1) anim_frames = 1;
+    if (anim_dt < 0.0f) anim_dt = 0.0f;
+    if (no_cloth) setenv("PES11_NO_CLOTH", "1", 1);
 
     char err[256] = "";
     render_engine *e = render_engine_create(width, height, err, sizeof err);
@@ -167,13 +181,11 @@ int main(int argc, char **argv) {
             fprintf(stderr, "render_test: pista %d fuera (hay %u)\n", anim_track, nc);
             render_mesh_destroy(e, m); render_engine_destroy(e); return 1;
         }
-        if (render_mesh_pose_animation(m, (uint32_t)anim_track, anim_time, err, sizeof err) != 0) {
-            fprintf(stderr, "render_test: %s\n", err);
-            render_mesh_destroy(e, m); render_engine_destroy(e); return 1;
-        }
-        fprintf(stderr, "render_test: anim %s pista %d (%s) t=%.3f\n", anim_file, anim_track,
-                render_mesh_anim_name(m, (uint32_t)anim_track), anim_time);
+        fprintf(stderr, "render_test: anim %s pista %d (%s) t=%.3f (%d cuadros)\n", anim_file, anim_track,
+                render_mesh_anim_name(m, (uint32_t)anim_track), anim_time, anim_frames);
     }
+    if (render_mesh_has_cloth(m))
+        fprintf(stderr, "render_test: tela P11VK activa: %u nodos\n", render_mesh_cloth_nodes(m));
     float lo[3], hi[3], center[3];
     render_mesh_bounds(m, lo, hi);
     float rad = 0.0f;
@@ -223,14 +235,28 @@ int main(int argc, char **argv) {
     }
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    for (int fi = 0; fi < frames; fi++)
-        if (render_frame_scene_quads(e, &inst, 1, mvp, light_dir, light, quads, nquads, err, sizeof err) != 0) {
-            fprintf(stderr, "render_test: %s\n", err);
-            render_texture_destroy(e, tex2d);
-            render_mesh_destroy(e, m);
-            render_engine_destroy(e);
-            return 1;
+    for (int af = 0; af < anim_frames; af++) {
+        if (anim_file) {
+            const float t = anim_time + (float)af * anim_dt;
+            if (render_mesh_pose_animation(m, (uint32_t)anim_track, t, err, sizeof err) != 0) {
+                fprintf(stderr, "render_test: %s\n", err);
+                render_texture_destroy(e, tex2d);
+                render_mesh_destroy(e, m);
+                render_engine_destroy(e);
+                return 1;
+            }
         }
+        if (render_mesh_has_cloth(m))
+            render_mesh_cloth_step(m, (uint64_t)(af + 1));
+        for (int fi = 0; fi < frames; fi++)
+            if (render_frame_scene_quads(e, &inst, 1, mvp, light_dir, light, quads, nquads, err, sizeof err) != 0) {
+                fprintf(stderr, "render_test: %s\n", err);
+                render_texture_destroy(e, tex2d);
+                render_mesh_destroy(e, m);
+                render_engine_destroy(e);
+                return 1;
+            }
+    }
     clock_gettime(CLOCK_MONOTONIC, &t1);
     const double total_ms = ((double)(t1.tv_sec - t0.tv_sec) * 1000.0 +
                              (double)(t1.tv_nsec - t0.tv_nsec) / 1e6);
@@ -241,8 +267,8 @@ int main(int argc, char **argv) {
         render_engine_destroy(e);
         return 1;
     }
-    fprintf(stderr, "render_test: %dx%d, %d frames, %.3f ms/frame, %llu draw calls -> %s\n",
-            width, height, frames, total_ms / (double)frames,
+    fprintf(stderr, "render_test: %dx%d, %d frames (%d anim), %.3f ms/frame, %llu draw calls -> %s\n",
+            width, height, frames * anim_frames, anim_frames, total_ms / (double)(frames * anim_frames),
             (unsigned long long)render_engine_draw_calls(e), out);
     render_texture_destroy(e, tex2d);
     render_mesh_destroy(e, m);

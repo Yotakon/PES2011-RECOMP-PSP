@@ -52,6 +52,18 @@ const char *render_mesh_anim_name(const render_mesh *m, uint32_t index);
 int render_mesh_load_animation(render_mesh *m, const char *path, char *err, size_t errlen);
 int render_mesh_pose_animation(render_mesh *m, uint32_t clip, float time, char *err, size_t errlen);
 
+/* Fisica de camiseta y pantaloneta en P11VK (cloth.h): se construye al cargar un cuerpo
+ * vfmt 1 con SKEL (se subdividen las secciones de kit nodo 0x68/0x0 cat 0) salvo
+ * PES11_NO_CLOTH=1. render_mesh_cloth_step avanza la simulacion con las matrices de piel
+ * actuales (las de render_mesh_pose_animation) al vblank dado (60 Hz) y actualiza el
+ * buffer de vertices. Devuelve 1 si simulo. */
+int render_mesh_has_cloth(const render_mesh *m);
+int render_mesh_cloth_step(render_mesh *m, uint64_t vblank);
+uint32_t render_mesh_cloth_nodes(const render_mesh *m);
+const float *render_mesh_cloth_q(const render_mesh *m);     /* desplazamiento mundo por nodo */
+const float *render_mesh_cloth_wt(const render_mesh *m);    /* peso de tela por nodo */
+float render_mesh_cloth_unit(const render_mesh *m);         /* unidades de modelo por metro */
+
 /* Dibuja la malla en el target con la matriz MVP column-major y una luz direccional. */
 int render_frame(render_engine *e, const render_mesh *m, const float mvp[16],
                  const float light_dir[3], float light_strength, char *err, size_t errlen);

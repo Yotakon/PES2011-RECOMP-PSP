@@ -257,6 +257,45 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
   cabeza). Pendiente de asignar a las secciones de piel de la cara (nodos
   `0x66/0x76/0x73/0x67`) la textura global de piel que usa el juego.
 
+## Fisica de camiseta y pantaloneta en P11VK (2026-12-27)
+
+- **Port de PES 6:** `runtime/render/cloth.c|h` implementa en P11VK la misma fisica que
+  `PES6-RECOMP-PSP/runtime/common/p6mcloth.c` (docs/86): subdivision por punto medio
+  de camiseta/pantaloneta, muelle 1.7 Hz, amortiguacion 0.11, alcance 14 cm, inercia
+  0.55, subpasos 120 Hz, asentado 60 pasos, umbral de quietud 1 mm, corte tras 6
+  vblancos, teletransporte 1 m, aire solo de la velocidad del jugador, aleteo y
+  gravedad; colision por triangulos con la piel del cuerpo (rejilla 4096 celdas de 32 u,
+  margen 0.75 u, 4 iteraciones de aristas).
+- **Adaptacion a PES 2011 PS2 / P11VK:** se subdivide y simula el kit `0x68 cat 0`
+  (cuerpo 1193: nodo `0x0 cat 0`, `y max > 150` para descartar el trozo de pie); las
+  componentes conexas se separan por altura media como en PES 6 (camiseta > 430,
+  pantaloneta 150..430). La camiseta de PES 2011 es la recogida (perfil `loose=0` de
+  PES 6): `wt = clip((600-y)/130)*clip((y-445)/45)*clip((545-y)/50)`; pantaloneta
+  `wt = clip((top-25-y)/(top-25-bot))`. Mangas y cuello quedan rigidos a los huesos
+  (como las mangas `wt=0` de PES 6); el inner `0x65 c54/c55` sigue rigido a los brazos.
+  El mundo de P11VK es Y arriba (`up=(0,1,0)`, gravedad hacia -Y), al reves que el
+  espacio GE de PES 6. Normales p11m hacia fuera y con el mismo sentido que el winding
+  (medido en los 73 cuerpos: 692/692 triangulos `dot(cross,nsum)>0` y radial positivo),
+  por eso el signo de colision es `+1` cuando `dot>0`. Pesos `u16/4096` normalizados en
+  el punto medio y en `skin` como en PES 6.
+- **Integracion:** `mesh_from_model` subdivide y construye la tela al cargar un cuerpo
+  vfmt 1 (`PES11_NO_CLOTH=1` la apaga); `render_mesh_cloth_step(m, vblank)` avanza la
+  simulacion con las matrices de piel actuales (las de `render_mesh_pose_animation`) y
+  escribe `pos = reposo + off` en el buffer de vertices mapeado antes del skinning del
+  shader (camino CPU, equivalente al de PES 6). API en `render.h`
+  (`render_mesh_has_cloth/cloth_step/cloth_nodes/cloth_q/cloth_wt/cloth_unit`);
+  `PES11_CLOTH_LOG=1` escribe por paso el maximo y el exceso sobre el tope blando.
+  `render_test` añade `--anim-frames N`, `--anim-dt S` y `--no-cloth`.
+- **Pruebas:** 73/73 cuerpos de `assets/body` cargan y simulan con tela (2 cuadros).
+  `1232` + animacion `124`: 458 nodos, 3427 v/2924 t tras subdividir (+1011) y
+  1152 v/692 tri de colision; 120 cuadros (2 s): max 10,43 cm, ningun NaN, exceso max
+  sobre `14 cm * peso` 3,33 cm (empujes de colision con las mangas/brazos al moverse);
+  runtime montado y `montar_jugador_ps2.py` dan el mismo PPM (`sha256 50f744bc…`) y
+  distinto de `--no-cloth` (`3eaf2d0a…`). Previa:
+  `assets/reference/previa_tela_p11vk_1232.png` (tela a 1/30/60/90/120 y sin tela 120).
+  **Pendiente:** camino GPU (compute) como el `cloth.comp` de PES 6 e integracion en el
+  host con la pose viva del juego.
+
 ## Montaje en runtime de caras y pelo en P11VK (2026-12-27)
 
 - `runtime/render` (P11VK) añade `render_mesh_load_mounted` y `render_mount`: carga el cuerpo
