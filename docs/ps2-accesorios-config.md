@@ -20,8 +20,8 @@ atlas de kit (zonas de color del kit); `0x7B` -> guantes; `0x41A` -> insignia
 | `0x71 c11` | Polaina / calzon de compresion | 57 v / 39 tri; vertices identicos al muslo `0x65 c05`; UV kit u 0.938..0.968 v 0.316..0.371 |
 | `0x71 c28, c29` | Muñequeras izquierda/derecha (anchas) | 14 tri; x ±286..299, y 595..615; UV kit u 0.971..0.982 v 0.159..0.214 |
 | `0x71 c33, c34` | Cintas finas / vendaje de muñeca izq./dcha. | 12 tri; x ±294..299, y 592..618; UV kit u 0.986..0.998 v 0.160..0.216 |
-| `0x7B c01` | Guantes para el frio: malla superpuesta a las manos normales (siempre negros), ambas manos, 2 trozos | 246 tri; x -379..379, y 585..621 (mas grandes que la mano piel `0x65 c02/c32`, x±366); rigidos a hueso mano 17/18 |
-| `0x7B c31` | Guantes para el frio: puños/cinchas (negros) | 112 tri; ambas muñecas x ±282..314; pesos mezcla antebrazo 14/15 + mano 17/18 |
+| `0x7B c01` | **Guantes para el frio**: malla superpuesta a las manos normales (siempre negros), ambas manos, 2 trozos | 246 tri; x -379..379, y 585..621 (mas grandes que la mano piel `0x65 c02/c32`, x±366); rigidos a hueso mano 17/18 |
+| `0x7B c31` | **Guantes para el frio**: puños/cinchas (negros) | 112 tri; ambas muñecas x ±282..314; pesos mezcla antebrazo 14/15 + mano 17/18 |
 | `0x70 c00, c37` | Botin + suela/tacos | c00 2 trozos; c37 y -17..3 |
 
 No hay en PES 2011 PS2: vendaje de cabeza/cuello (snood o banda del cuello),
@@ -98,16 +98,19 @@ kit, por eso se fuerza color negro 0.05 y la textura solo da sombreado). Herrami
 Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
 `assets/reference/previa_rooney_1232_cuello_pes6.png`.
 
-## Manos fijas / deformables y guantes
+## Manos fijas / deformables y guantes (dos cosas distintas)
 
+- **Guantes para el frio** (malla superpuesta a las manos normales, siempre
+  negros): van EN EL CUERPO, nodo `0x7B` categorias `1` (manos) y `31` (puños);
+  `c01` rigido a hueso mano 17/18 y `c31` (puños) mezcla antebrazo 14/15 + mano
+  17/18. Presentes en todos los cuerpos.
+- **Guantes de portero**: NO estan en el cuerpo; son los bloques 2 y 3 de la
+  entrada PS2 **6246** (modelo de mano deformable, 4 bloques: `0x65`, `0x65+0x71`,
+  `0x7b`, `0x7b`; nodo `0x7b` **cat 0**, una mano por bloque, 196/201 runs, 9
+  morph targets; misma que PSP 6279). Entrada PS2 **6245** = mano fija (6 LODs,
+  1 trozo nodo `0x71`; misma que PSP 6278).
 - Cuerpo 1232: manos de piel `0x65 c02/c32`, rigidas 100 % al hueso de mano
-  (derecha 18, izquierda 17; 4096), sin huesos de dedos. Guantes estaticos
-  `0x7B c01/c31` (guantes para el frio, negros) en el mismo cuerpo: `c01` rigido a 17/18 y `c31`
-  (puños) mezcla antebrazo 14/15 + mano 17/18.
-- Entrada PS2 **6246** = mano deformable (4 bloques: `0x65`, `0x65+0x71`, `0x7b`,
-  `0x7b`; 9 morph targets; misma que PSP 6279). Entrada PS2 **6245** = mano fija
-  (6 LODs, 1 trozo nodo `0x71`; misma que PSP 6278). No van dentro del cuerpo
-  1232: el juego las carga aparte.
+  (derecha 18, izquierda 17; 4096), sin huesos de dedos.
 - `jugador_ps2_a_p11m.py --accesorios` incluye los accesorios `0x71/0x6C` con
-  textura de kit (polaina, muñequeras, cintas, brazalete) y los guantes de frío
-  `0x7B` en negro sobre las manos normales.
+  textura de kit (polaina, muñequeras, cintas, brazalete) y los guantes para el
+  frio `0x7B c01/c31` en negro sobre las manos normales.

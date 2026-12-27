@@ -782,8 +782,9 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, dat
             elif accesorios and node_id in (0x71, 0x6C, 0x7B) and ndx_kit is not None:
                 # 0x71 (polaina, muñequeras, cintas) y 0x6C (brazalete) se
                 # colorean con zonas de color del atlas de kit (UV de kit);
-                # 0x7B es la malla de guantes para el frio sobre las manos
-                # normales, siempre negra (ver base_color abajo).
+                # 0x7B c01/c31 es la malla de guantes para el frio sobre las
+                # manos normales, siempre negra (ver base_color abajo). Los
+                # guantes de portero son otra cosa: entrada 6246 bloques 2/3.
                 ti = ndx_kit
             elif node_id == 0x70 and ndx_boot is not None:
                 ti = ndx_boot
