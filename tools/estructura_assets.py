@@ -8,6 +8,7 @@ Uso:
 Estructura (los datos grandes no se suben; `assets/` está en .gitignore):
   assets/
     stadiums/              estadios convertidos .p11m  (<ID>.p11m)
+    bodies/                cuerpos P6M de jugador        (bodyNNNN.p6m)
     players/
       faces/               caras .p11m                 (<ID>.p11m)
       hair/                pelo .p11m                  (<ID>.p11m)
@@ -31,6 +32,7 @@ import sys
 
 DIRS = [
     "stadiums",
+    "bodies",
     "players/faces",
     "players/hair",
     "players/bodies",
