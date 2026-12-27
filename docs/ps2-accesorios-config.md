@@ -1,0 +1,88 @@
+# Accesorios y configuraciones del cuerpo PS2 de PES 2011
+
+Inventario de los 73 cuerpos reales de `0_text.afs` (entradas 1185-1335; las
+otras 78 son plantillas vacias de 1632 B). Herramienta:
+`tools/listar_partes_ps2.py AFS --todo` (o `--catalogo`, `--cuerpo ID`,
+`--familias`). Cajas en unidades /16 (escala PS2), orientacion: +Z delante,
++Y arriba. Categorias en decimal (asi las imprime la herramienta: `c30` = cat 30).
+
+Texturas: nodo `0x65` -> piel (entrada 6383 + paleta de tono); nodos `0x68` y
+`0x6B` -> atlas de kit K (512x256); `0x70` -> botin; `0x71` y `0x6C` usan el
+atlas de kit (zonas de color del kit); `0x7B` -> guantes; `0x41A` -> insignia
+32x32 (img0 id `0x41a` de la entrada 6383, GS g148); `0x6A/0x6D/0x6E/0x79/0x82`
+(y `0x7C/0x7D` en algunos cuerpos) -> overlays de textura dinamica.
+
+## Accesorios (opcionales por configuracion)
+
+| Nodo:categorias | Que es | Evidencia |
+|---|---|---|
+| `0x6C c21, c23` | Brazalete de capitan (2 variantes, brazo superior izquierdo) | 14 tri; x -165..-129, y 576..626; UV sobre el parche amarillo del kit |
+| `0x71 c11` | Polaina / calzon de compresion | 57 v / 39 tri; vertices identicos al muslo `0x65 c05`; UV kit u 0.938..0.968 v 0.316..0.371 |
+| `0x71 c28, c29` | Muñequeras izquierda/derecha (anchas) | 14 tri; x ±286..299, y 595..615; UV kit u 0.971..0.982 v 0.159..0.214 |
+| `0x71 c33, c34` | Cintas finas / vendaje de muñeca izq./dcha. | 12 tri; x ±294..299, y 592..618; UV kit u 0.986..0.998 v 0.160..0.216 |
+| `0x7B c01` | Guantes de portero (ambas manos, 2 trozos) | 246 tri; x -379..379, y 585..621 (mas grandes que la mano piel `0x65 c02/c32`, x±366) |
+| `0x7B c31` | Guantes de portero: puños/cinchas | 112 tri; ambas muñecas x ±282..314 |
+| `0x70 c00, c37` | Botin + suela/tacos | c00 2 trozos; c37 y -17..3 |
+
+No hay en PES 2011 PS2: vendaje de cabeza/cuello (snood o banda del cuello),
+vendaje de dedo, tobillera ni pantalon largo. En PES 6 PS2 existian en `0x71`
+(c16 cuello/cabeza, c47/c48 cabeza, c02 dedo); no estan en los cuerpos 2011.
+
+## Overlays de textura dinamica
+
+| Nodo:categorias | Zona | Notas |
+|---|---|---|
+| `0x6A c06` | Torso delantero, capa 1 (x±82, y 433..645, z+) | UV fuera de 0..1 |
+| `0x79 c17` | Torso delantero, capa 2 (misma caja) | UV fuera de 0..1 |
+| `0x6D c15` | Espalda (dorsal/nombre; y 465..621) | UV fuera de 0..1 |
+| `0x6E c13, c14` | Pantalon, mitad izquierda/derecha | UV fuera de 0..1 |
+| `0x82 c03, c04` | Manga derecha (2 variantes, 104/72 tri) | UV fuera de 0..1; `c03` coincide con GS g147 |
+| `0x41A c09, c10` | Insignia/escudo 32x32 en pantalon delantero y medias | UV cerca de 0..1; img0 `0x41a` de 6383; GS g148 |
+| `0x7C c00, c16, c18, c19` | Espalda torso / pecho / cintura | Solo 7 cuerpos (1185-1187, 1188-1191); UV 0..1 |
+| `0x7D c35, c36` | Pantalon trasero izq./dcho. | Mismos cuerpos; UV 0..1 |
+
+## Configuraciones del cuerpo
+
+- **Manga larga:** `0x68 c03` (derecha completa + antebrazo izq.) + `0x6B c03` +
+  `0x6B c20` (izquierda). **Manga corta:** `0x68 c04` + `0x6B c04` + `0x6B c22`.
+  El kit incluye 4 paneles de manga distintos en el atlas (dcha/izq x larga/corta).
+  `0x6B c21` y `0x6B c23` son variantes alternativas de la manga izquierda (misma
+  caja, radio menor / mas densas); se superponian al mezclarlas con c20/c22.
+- **Piel de brazos** (segun manga): `0x65 c02/c32` manos; `c04` brazos completos;
+  `c03`, `c25`, `c26`, `c27`, `c28`, `c29`, `c22`, `c23` antebrazos/muñecas/brazo
+  superior izquierdo (varias coberturas para cada largo de manga).
+- **Medias:** `0x68 c10` larga (y 70..257) y `0x68 c09` media (y 70..217). Pie de
+  media/tobillo `0x68 c12` y `c24` (geometria identica, dos rangos UV: v
+  0.93..0.99 y v 0.56..0.99). No hay media corta nativa (se añade con
+  `tools/injertar_media_pes6.py`).
+- **Camiseta y pantalon corto:** `0x68 c00` (varios trozos: torso 433..648,
+  pantalon 258..434), pretina `c07`, cadera `c08`, cuello `c30` (1 o 2 trozos).
+- **Piel piernas:** muslos `0x65 c05`, rodillas `0x65 c09`.
+
+## Familias de cuerpos (73 reales, 8 firmas)
+
+- **57 estandar** (incluye 1232): nodos completos; manga izquierda en `0x6B`,
+  brazalete en `0x6C`.
+- **4** (1255-1257, 1259): manga izquierda en `0x68 c20-23`; sin `0x6B` ni
+  brazalete `0x6C`.
+- **3** (1185-1187): estandar + overlays `0x7C/0x7D`.
+- **3** (1188, 1189, 1191): manga izquierda en `0x68 c20-23` + overlays
+  `0x7C/0x7D`; sin `0x6B/0x6C` ni accesorios de muñeca `0x71 c28/29/33/34` ni
+  algunas variantes de piel de brazo (`0x65 c25/28/29`).
+- **3** (1208, 1210, 1241) y **1** (1209): estandar + piezas extra `0x68 c20/c21`
+  en la zona del brazo superior izquierdo (misma caja que `0x65 c22/c23`); 1208/
+  1210/1241 no tienen `0x6C c21`; 1209 si.
+- **1** (1190): como 1188/1189/1191 pero sin guantes `0x7B` y con `0x68 c30` de
+  un trozo.
+- **1** (1193): todo el kit bajo nodo `0x0` en vez de `0x68/0x6B`; misma UV de kit.
+
+## Pendiente / sin confirmar
+
+- Funcion exacta de las dos capas frontales `0x6A c06` y `0x79 c17`, y de las
+  variantes `0x82 c03/c04` y `0x41A c09/c10` (requiere GS o codigo del juego).
+- `0x7C/0x7D`: overlays con UV 0..1 en 7 cuerpos; falta identificar cada ranura.
+- `0x68 c20/c21` extra en 1208/1209/1210/1241: sin confirmar si son camiseta
+  interior o variante de manga.
+- **Inner** (camiseta/manga interior): no hay malla de camiseta interior en PES
+  2011 PS2; en PSP el juego no dibuja capa interior (se pinta en la textura de
+  piel). Pendiente decidir la via para el motor nativo.
