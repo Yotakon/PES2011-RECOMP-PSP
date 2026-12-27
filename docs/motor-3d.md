@@ -167,7 +167,10 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
   pendientes. (3) `vfmt 1`/`SKEL`/`ANIM v2` ya se leen, pero no hay LODs, culling por
   `BOUNDS`, ni niebla/clima. (4) Cámara/proyección son de prueba y no se leen matrices
   del juego; capa 2D/swapchain Android existe sin integrar en el host. (5) Faltan
-  texturas de kit/piel PS2 y la asignación nodo/categoría→textura/UV.
+  texturas de kit/piel PS2 y la asignación nodo/categoría→textura/UV. Nota
+  2026-12-26: esa asignación y el montaje de cara/pelo (identidad en hueso 16,
+  verificado contra GS 130952) ya están en `jugador_ps2_a_p11m.py` y
+  `montar_jugador_ps2.py` (`assets/reference/previa_rooney_1232_armado.png`).
 
 ## Fase de motor: normales estáticas y mips completos (26/12/2026)
 

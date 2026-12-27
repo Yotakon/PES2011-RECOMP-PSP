@@ -452,3 +452,35 @@ Identificacion de sub-meshes perdidos / sockets (GS de vista cercana):
   1188-1191. Queda pendiente identificar la variante de mano/guante usada.
 - LOD bajo (`bloque 1`) no va en el `.p11m` principal; las animaciones (212)
   siguen validadas con el mismo `SKEL`.
+
+
+## Montaje de cara y pelo verificado contra el GS (26/12/2026)
+
+Con el dump GS **130952** (vista cercana) y el jugador de nivel 0 (cuerpo **1232**,
+Rooney, grupos g138–g156) se verificó el montaje de cara y pelo en el hueso 16:
+
+- **Correspondencias cuerpo 1232 ↔ GS:** los 8 vértices rígidos del hueso 16 con UV
+  única en el cuerpo se emparejan con g138/g153/g155. Con sus coordenadas locales
+  (inv_bind[16] · vértice bind) y su XY de GS se ajusta una matriz proyectiva 3×4
+  A (error máximo 0,035 px en 640×480, 0,018 px medio).
+- **Cara:** la entrada **1954** proyectada con A sobre el espacio local de la cara
+  (sin escala ni desplazamiento) coincide con los vértices GS de g150 (DBP 2080):
+  error medio 0,26 px tras refinar A; su textura 128×128 coincide con la textura
+  GS de 2080 en el 87,2 % de píxeles exactos (resto por el solape del snapshot).
+  **Pelo:** la entrada **4021** coincide con g156 (DBP 2400), error medio 0,28 px
+  (54 % de vértices a <0,06 px), frente a 0,81 px del siguiente candidato de 1600.
+  Barrido de las 1681 caras y 1600 pelos con `montar_jugador_ps2.py`/
+  proyección; el pelo no se pudo confirmar por textura porque el snapshot de
+  VRAM en 2400 está solapado (diferencia mínima 64/255 con todas las entradas).
+- **Montaje:** identidad en espacio local del hueso 16:
+  `mundo_bind = inversa(inv_bind[16]) · local`; sin escala ni offset. En bind el
+  cuello del cuerpo (huesos 6/11/16) llega a y≈672 y la cara/pelo ocupan
+  y≈664–715, x≈±20, z≈−27..3 (la cabeza es un recurso aparte; el cuerpo solo
+  trae el cuello). El montaje sigue a la animación al dar a cara/pelo joint 16
+  con peso 4096.
+- **Herramienta:** `tools/montar_jugador_ps2.py` (`--cuerpo --cara --pelo --salida
+  [--hueso 16] [--resumen]`) combina cuerpo vfmt 1 + cara/pelo vfmt 2 en un
+  `.p11m` vfmt 1 validado (`p11m.py validate`) con SKEL, materiales y texturas
+  añadidas. **Previa:** `assets/reference/previa_rooney_1232_armado.png` (vistas
+  0/35/180°, recorte de cabeza y captura GS de Rooney) con cuerpo 1232 + kit 6685
+  + piel 6 + botín simple + cara 1954 + pelo 4021 (sin overlays).
