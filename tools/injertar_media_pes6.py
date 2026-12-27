@@ -62,6 +62,7 @@ def main():
                     help="nodo de la media (0x68)")
     ap.add_argument("--piel", type=lambda x: int(x, 0), default=0x65,
                     help="nodo de la piel (0x65)")
+    ap.add_argument("--origen", help=".p11m completo del mismo cuerpo si el destino no trae n0068_c09 (p. ej. assets/players_ps2/bodies/ID.p11m)")
     ap.add_argument("--resumen", action="store_true")
     a = ap.parse_args()
     if a.tipo == 3 and not a.p6m:
@@ -87,6 +88,13 @@ def main():
     verts = list(g["verts"])
     indices = []
     nat_sock = next((s for s in g["sections"] if mats[s[0]]["name"] == "n0068_c09"), None)
+    nat_geom = g
+    if nat_sock is None and a.tipo == 3 and a.origen:
+        mo = P.read_p11m(a.origen)
+        go = P.parse_geom(P.block_of(mo, P.T_GEOM, 1))
+        matso = P.parse_matl(P.block_of(mo, P.T_MATL, 1))
+        nat_sock = next((s for s in go["sections"] if matso[s[0]]["name"] == "n0068_c09"), None)
+        nat_geom = go
     for s in g["sections"]:
         if mats[s[0]]["name"] in quit:
             continue
@@ -102,9 +110,14 @@ def main():
     origen = "nativa"
     if a.tipo == 3:
         if nat_sock is None:
-            sys.exit("el cuerpo no tiene n0068_c09 nativo para recortar la media corta")
+            sys.exit("el cuerpo no tiene n0068_c09 nativo; pasa --origen con la geometria completa")
         skin_mat = next(i for i, x in enumerate(mats) if x[8] == a.piel and x[5] != 0xFFFFFFFF)
-        sock_mat = next(i for i, x in enumerate(mats) if x[0] == "n0068_c09")
+        sock_mat = next((i for i, x in enumerate(mats) if x[0] == "n0068_c09"), None)
+        if sock_mat is None:
+            sock_mat = next((i for i, x in enumerate(mats)
+                             if x[5] != 0xFFFFFFFF and x[8] in (0x68, 0x6B, 0x0)), None)
+        if sock_mat is None:
+            sys.exit("el cuerpo no tiene material de kit para la media")
         ps = p6["sections"][4]
         if ps["node"] != a.piel or ps["cat"] != 7:
             raise ValueError("sección 4 de %s: node/cat %#x/%d != %#x/7" %
@@ -114,7 +127,7 @@ def main():
         # mínimo-cuadrado y = a + c*z (simétrico en x) y se aplica a la piel y a
         # la media: contorno continuo, sin recortes en punta.
         _, i0, ic, v0, vc, topo, slot, chunk = nat_sock
-        nvs = g["verts"][v0:v0 + vc]
+        nvs = nat_geom["verts"][v0:v0 + vc]
         used_skin = set(p6["indices"][ps["first_index"]:ps["first_index"] + ps["index_count"]])
         ring_pts = []
         for u in used_skin:
@@ -167,7 +180,7 @@ def main():
             print("  piel cat 7 (pantorrilla PES6, borde plano y=%.2f%+.4f*z): %d v, %d tri" %
                   (a_plano, c_plano, len(uniq), len(vi) // 3))
         # Media corta: recorte del nativo c09 hasta el anillo de pantorrilla (y<=156.1).
-        nidx = g["indices"][i0:i0 + ic]
+        nidx = nat_geom["indices"][i0:i0 + ic]
         keep = [i for i, v in enumerate(nvs) if v[1] <= Y_CORTE_CORTA]
         idxmap = {}
         base_v = len(verts)

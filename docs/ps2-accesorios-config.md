@@ -153,6 +153,9 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   - textura 128x256 propia: color dominante de las mangas del kit
     (`pes6_inner_dominant`, en kit 6685 = `#d62c31`) x `inner_shade` de
     `PES6-RECOMP-PSP/runtime/common/inner_shade.h` (160 = sin cambio).
+  - `injertar_media_pes6.py --tipo 3 --origen <completo.p11m>` usa el c09 del cuerpo
+    completo cuando el destino (p. ej. config manga larga) no lo trae y conserva kit,
+    piel e inner del destino.
   - Los 73 `assets/bodies/*.p11m` llevan c54/c55 + textura inner embebida; para
     usarlo la configuracion muestra c54/c55 y oculta la piel tapada
     (`0x65 c04/c26/c27` y variantes de brazo). Previa de demo manga corta + inner:
