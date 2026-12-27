@@ -208,9 +208,10 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
 
 ## Materiales de jugador según el GS (26/12/2026)
 
-- **Dump GS 130952 (vista cercana, PCSX2):** todos los draws de jugador (cuerpo
-  g138–g162, cara g150/g151/g152, pelo g156 y segunda figura) usan `prim=0x7C`
-  (tira indexada), `TME=1`, `TCC=1`, `ABE=1`, filtro linear,
+- **Dump GS 130952 (vista cercana, PCSX2):** ejemplo único = jugador de LOD 0
+  (cuerpo 1232, Rooney, grupos g138–g156: cuerpo, cara g150/g151/g152, manos
+  g153/g155, pelo g156). Todos sus draws usan `prim=0x7C` (tira indexada),
+  `TME=1`, `TCC=1`, `ABE=1`, filtro linear,
   `TEST ate=1 atst=GREATER aref=0 afail=KEEP zte=1 ztst=GEQUAL` y
   `ALPHA=0x44` (`src-over`: `(Cs-Cd)*As/128+Cd`). `TFX` es 0 (modulate, alfa de
   vértice 0x80) o 3 (decal, alfa de textura; los vértices llevan alfa 0).

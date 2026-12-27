@@ -172,8 +172,8 @@ def reconstruir_modelo(m, textura_idx, blend):
         key = (node_id, cat)
         if key not in mat_by_key:
             mat_by_key[key] = len(mats)
-            # GS 2011 PS2 (dump 130952, draws g150/g151/g152/g156 de cara y pelo):
-            # ABE=1 ALPHA=0x44 (src-over) y TEST ate=1 atst=GREATER aref=0.
+            # GS 2011 PS2 (dump 130952, ejemplo: jugador LOD 0 1232, cara g150/g151/g152,
+            # pelo g156): ABE=1 ALPHA=0x44 (src-over) y TEST ate=1 atst=GREATER aref=0.
             mats.append(("n%04x_c%02d" % (node_id, cat), 0, 1, 1, 1,
                          textura_idx, raw_flags & 0xFFFFFF, 0, node_id, cat,
                          (1.0, 1.0, 1.0, 1.0)))
