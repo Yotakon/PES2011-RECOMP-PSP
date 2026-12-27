@@ -819,3 +819,5 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - **Previa manga corta (2026-12-26):** `assets/reference/previa_rooney_1232_manga_corta.png`: kit corto `0x68 c04` + `0x6b c04`, piel de brazos visible, ocultas manga larga (`0x68:3`, `0x6b:3,20,21,22,23`), media corta (`0x68:9`) y rodilla (`0x65:9`).
 
 - **Manga corta completa (2026-12-26):** brazo derecho `0x68 c04`; izquierdo `0x6b c04 + c22` (espejo exacto del derecho, error ≤0,07 u; faltaba `c22`, 0x16). Filtro: `--ocultar 0x65:9 --ocultar 0x68:9,3 --ocultar 0x6b:3,20,21,23`. Previa corregida `assets/reference/previa_rooney_1232_manga_corta.png`.
+
+- **Previa 3 tipos de media (2026-12-26):** `assets/reference/previa_medias_3_tipos_pes2021.png` con `default_body_socks_short/middle/long.p6m` del port PES6 (PES 2021): borde superior de media en y≈193 (corta), 214 (media) y 251 (larga). El 1232 PS2 solo trae media (c09, y217) y larga (c10, y257); la corta necesita fuente PES 2021 o generar piel de pantorrilla.
