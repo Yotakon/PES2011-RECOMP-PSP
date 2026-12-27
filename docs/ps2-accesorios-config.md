@@ -123,3 +123,28 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
 - **Jugadores de campo:** cargan los guantes para el frio `0x7b c01/c31` (negros,
   sobre las manos normales) **segun su configuracion** (no siempre).
 - Los guantes de portero nunca se usan en jugadores de campo.
+
+## Reglas del modelo de cuerpo PES 2011 PS2 (acordadas)
+
+- Mismas reglas de configuracion y accesorios que el modelo anterior (P6M):
+  - Manga: larga (`0x68 c03` + `0x6b c03+c20`) o corta (`0x68 c04` + `0x6b c04+c22`)
+    con la piel de brazo/muneca correspondiente (`0x65`).
+  - Medias: larga (`0x68 c10`) y media (`0x68 c09`) nativas; corta adaptada de
+    PES 6 (`injertar_media_pes6.py`: recorte nativo c09 + piel PES 6 cat 7).
+  - Botin con tacos (`0x70 c00/c37`), brazalete de capitan (`0x6c`), polaina
+    (`0x71 c11`), muñequeras (`0x71 c28/29`), cintas/vendaje de muñeca
+    (`0x71 c33/34`), insignia/overlays dinamicos (`0x41a`, `0x6a`, `0x79`,
+    `0x6d`, `0x6e`, `0x82`).
+  - Guantes para el frio (`0x7b c01/c31`, malla negra sobre las manos normales):
+    solo jugadores de campo y segun su configuracion. Guantes de portero
+    (entrada 6246 bloques 2/3): solo posicion de portero; el portero no carga
+    los guantes para el frio.
+  - Banda del cuello: negro de PES 6 (`0x71 c16`) adaptado dentro del cuello de
+    la camiseta (`injertar_accesorio_pes6.py --tipo cuello`).
+- **Inner (camiseta/manga interior):** se toma de PES 6 pero **se adapta**; no
+  puede pasar tal cual. En PES 6 PC `tools/p6m/add_inner.py` crea las piezas
+  nodo `0x65` cats 54/55 duplicando la piel de brazo (cats 3/31) y de muñeca
+  (cats 34/35) con desplazamiento radial (-4..-1.5 u, menor junto al hombro) y
+  reutilizando la UV de piel. En el cuerpo PES 2011 PS2 hay que adaptarlo a sus
+  categorias de piel de brazo/muñeca (`0x65 c04/c22/c23/c26-c29`), a la UV/atlas
+  de kit que corresponda y a la configuracion de manga; pendiente de implementar.
