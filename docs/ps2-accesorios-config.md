@@ -17,9 +17,9 @@ atlas de kit (zonas de color del kit); `0x7B` -> guantes; `0x41A` -> insignia
 | Nodo:categorias | Que es | Evidencia |
 |---|---|---|
 | `0x6C c21, c23` | Brazalete de capitan (2 variantes, brazo superior izquierdo) | 14 tri; x -165..-129, y 576..626; UV sobre el parche amarillo del kit |
-| `0x71 c11` | Polaina / calzon de compresion | 57 v / 39 tri; vertices identicos al muslo `0x65 c05`; UV kit u 0.938..0.968 v 0.316..0.371 |
-| `0x71 c28, c29` | Muñequeras izquierda/derecha (anchas) | 14 tri; x ±286..299, y 595..615; UV kit u 0.971..0.982 v 0.159..0.214 |
-| `0x71 c33, c34` | Cintas finas / vendaje de muñeca izq./dcha. | 12 tri; x ±294..299, y 592..618; UV kit u 0.986..0.998 v 0.160..0.216 |
+| `0x71 c11` | Polaina / calzon de compresion | 36 v / 32 tri convertidos (39 crudos); posiciones identicas al muslo `0x65 c05` (y 254,6..354,4); UV kit u 0,9385..0,9675 v 0,3164..0,3708; en 73/73 cuerpos |
+| `0x71 c28, c29` | Muñequeras izquierda/derecha (anchas) | 15 v / 14 tri cada una; x ±286,3..299,4, y 594,9..615,4; UV kit u 0,9707..0,9824 v 0,1594..0,2141; en 70/73 cuerpos (faltan 1188, 1189, 1191) |
+| `0x71 c33, c34` | Cintas finas / vendaje de muñeca izq./dcha. | 14 v / 12 tri cada una; x ±294,2..299,9, y 592,3..618,0; UV kit u 0,9856..0,9980 v 0,1602..0,2163; en 70/73 cuerpos (faltan 1188, 1189, 1191) |
 | `0x7B c01` | **Guante de portero estatico** (mismo contorno que 6246 bloques 2/3; no es guante de frio) | x -379..379, y 585..621; rigido a hueso mano 17/18 |
 | `0x7B c31` | **Guante de portero estatico**: puños/cinchas | x ±282..314; mezcla antebrazo 14/15 + mano 17/18 |
 | `0x70 c00, c37` | Botin + suela/tacos | c00 2 trozos; c37 y -17..3 |
@@ -27,6 +27,9 @@ atlas de kit (zonas de color del kit); `0x7B` -> guantes; `0x41A` -> insignia
 No hay en PES 2011 PS2: vendaje de cabeza/cuello (snood o banda del cuello),
 vendaje de dedo, tobillera ni pantalon largo. En PES 6 PS2 existian en `0x71`
 (c16 cuello/cabeza, c47/c48 cabeza, c02 dedo); no estan en los cuerpos 2011.
+La banda del cuello para el frio solo existe en PES 6 (`body0996` `0x71 c16`: 45 v/51
+tri, y 587..670, x ±40,4, z -43,9..36,0; UV de kit en zona negra) y se injerta con
+`tools/injertar_accesorio_pes6.py --tipo cuello` (forzada negra 0.05; probada en 1232).
 
 ## Overlays de textura dinamica
 
