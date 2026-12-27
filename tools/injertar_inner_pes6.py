@@ -5,8 +5,9 @@ Adapta la idea del inner de PES 6 PC (tools/p6m/add_inner.py + runtime/common/in
 pero con la forma del modelo PES 2011: duplicado exacto de la piel nativa, SIN el
 desplazamiento radial de PES 6 (-4..+1.5), porque la manga de PES 2011 es mas estrecha
 y aquel offset sacaba el inner por fuera de manga/puno:
-  - duplica la piel del brazo 0x65 c04 de PES 2011 como nodo 0x65 cat 54
-    (triangulos max|x|>=140, misma posicion/normal/pesos que la piel);
+  - duplica la piel del brazo 0x65 c04 de PES 2011 completa (todos sus
+    triangulos, sin recorte max|x|>=140) como nodo 0x65 cat 54, misma
+    posicion/normal/pesos que la piel (copia exacta con sus arrugas);
   - duplica la muneca 0x65 c26/c27 como cat 55, cortada exactamente en el
     anillo donde empiezan las nativas c28/c29 del cuerpo (1232: +298.892 /
     -298.960; si no hay c28/c29 se usa 298/-298 como en PES6); el tramo de piel
@@ -261,8 +262,8 @@ def main():
             for k in range(0, len(idx), 3):
                 tri = [idx[k + j] - v0 for j in range(3)]
                 vs = [go["verts"][v0 + t] for t in tri]
-                if not clip_cuff and max(abs(v[0]) for v in vs) < 140.0:
-                    continue
+                # copia completa de la piel del brazo (sin recorte en |x|<140:
+                # el recorte dejaba un borde puntiagudo al inicio de la manga corta)
                 ps = [v[:3] for v in vs]
                 fields = [vfields(v) for v in vs]
                 for f, p in zip(fields, ps):
