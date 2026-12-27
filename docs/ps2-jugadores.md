@@ -484,3 +484,24 @@ Rooney, grupos g138–g156) se verificó el montaje de cara y pelo en el hueso 1
   añadidas. **Previa:** `assets/reference/previa_rooney_1232_armado.png` (vistas
   0/35/180°, recorte de cabeza y captura GS de Rooney) con cuerpo 1232 + kit 6685
   + piel 6 + botín simple + cara 1954 + pelo 4021 (sin overlays).
+
+
+## Integridad por piezas: botines (26/12/2026)
+
+Verificación de la pieza de botines (nodo `0x70`) del ejemplo 1232 con
+`tools/verificar_botin_ps2.py` (usa `P11M --png assets/reference/botin_ps2_gs_upload.png
+--gs-uv 0.0034 0.6562 0.0039 0.9958`; sale 0 si todo es válido, 1 si no):
+
+- **Modelo:** 3 trozos VIF (c42 `n0070_c00` 101 v/106 t, c43 `n0070_c00` 32 v/18 t,
+  c44 `n0070_c37` 96 v/32 t) → 3 secciones, 229 vértices, 156 triángulos, 2
+  materiales (`n0070_c00`, `n0070_c37`, `flags=0x3`, `blend=1`, `atest_ref=1`).
+- **UV:** tras la regla U×2 del GS, rango efectivo U 0.00342..0.65625 y
+  V 0.00391..0.99585, dentro de 0..1 y idéntico al ST del draw GS g142
+  (U 0.0034..0.6562, V 0.0039..0.9958; tolerancia 1e-4).
+- **Textura:** índice 2, `tex_id=0xB007`, 256×256, 9 mips (256→1); el mip 0 es
+  idéntico byte a byte al PNG RGBA subido por el GS (`IMG65`/`IMG66`, 35..80 de
+  rampa RGB con alfa 0..255). Sin NaN, UV fuera de rango, normales nulas ni
+  triángulos degenerados; pesos 4095..4096. Los 4 vértices con normal de origen
+  0 del VIF ya salen con (0,1,0) en el `.p11m`.
+- **Previa:** `assets/reference/previa_botin_1232.png` (recorte de los dos
+  botines del cuerpo 1232 armado, vistas 0° y 35°; 640×480 cada una).
