@@ -6,6 +6,8 @@
  *   render_test <modelo.p11m|pack.p11p> <salida.ppm> [--entry ID] [--width N] [--height N]
  *               [--yaw GRADOS] [--pitch GRADOS] [--fov GRADOS] [--dist FACTOR] [--light 0..1]
  *               [--quad] [--frames N] [--no-readback]
+ *               [--cara PATH] [--pelo PATH] [--hueso N] [--escala F] [--offset x,y,z]
+ *               (con --cara/--pelo carga el cuerpo y monta las piezas en el hueso, P11VK)
  */
 #include "render.h"
 
@@ -68,6 +70,11 @@ static void usage(FILE *f) {
             "  --fov GRADOS    campo de vision (55)\n"
             "  --dist FACTOR   distancia / tamano del modelo (2.4)\n"
             "  --light 0..1    fuerza de la luz direccional (0 por defecto; color horneado)\n"
+            "  --cara PATH     cara .p11m vfmt 2 montada en el hueso (P11VK)\n"
+            "  --pelo PATH     pelo .p11m vfmt 2 montado en el hueso (P11VK)\n"
+            "  --hueso N       hueso de montaje para --cara/--pelo (16)\n"
+            "  --escala F      escala local de cara/pelo (1.0)\n"
+            "  --offset x,y,z  desplazamiento local de cara/pelo (0,0,0)\n"
             "  --anim-file P   .p11m de animacion (ANIM v2) a aplicar a la malla\n"
             "  --anim-track N  clip/pista a aplicar (0)\n"
             "  --anim-time S   tiempo del clip en segundos (0)\n"
@@ -86,6 +93,9 @@ int main(int argc, char **argv) {
     float yaw = 35.0f, pitch = -20.0f, fov = 55.0f, dist = 2.4f, light = 0.0f;
     int add_quads = 0, no_readback = 0;
     const char *anim_file = NULL;
+    const char *face_path = NULL, *hair_path = NULL;
+    int mount_bone = 16;
+    float mount_scale = 1.0f, mount_off[3] = { 0.0f, 0.0f, 0.0f };
     int anim_track = 0;
     float anim_time = 0.0f;
     for (int i = 3; i < argc; i++) {
@@ -98,6 +108,15 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--dist") && i + 1 < argc) dist = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--light") && i + 1 < argc) light = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--anim-file") && i + 1 < argc) anim_file = argv[++i];
+        else if (!strcmp(argv[i], "--cara") && i + 1 < argc) face_path = argv[++i];
+        else if (!strcmp(argv[i], "--pelo") && i + 1 < argc) hair_path = argv[++i];
+        else if (!strcmp(argv[i], "--hueso") && i + 1 < argc) mount_bone = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--escala") && i + 1 < argc) mount_scale = (float)atof(argv[++i]);
+        else if (!strcmp(argv[i], "--offset") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%f,%f,%f", &mount_off[0], &mount_off[1], &mount_off[2]) != 3) {
+                fprintf(stderr, "render_test: --offset necesita x,y,z\n"); return 2;
+            }
+        }
         else if (!strcmp(argv[i], "--anim-track") && i + 1 < argc) anim_track = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--anim-time") && i + 1 < argc) anim_time = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--quad")) add_quads = 1;
@@ -113,7 +132,17 @@ int main(int argc, char **argv) {
     render_engine *e = render_engine_create(width, height, err, sizeof err);
     if (!e) { fprintf(stderr, "render_test: %s\n", err); return 1; }
     if (no_readback) render_engine_set_readback(e, 0);
-    render_mesh *m = render_mesh_load(e, asset, entry, err, sizeof err);
+    render_mesh *m = NULL;
+    if (face_path || hair_path) {
+        render_mount parts[2];
+        uint32_t np = 0;
+        memset(parts, 0, sizeof parts);
+        if (face_path) { parts[np].path = face_path; parts[np].entry_id = -1; parts[np].bone = (uint32_t)mount_bone; parts[np].scale = mount_scale; memcpy(parts[np].offset, mount_off, sizeof mount_off); np++; }
+        if (hair_path) { parts[np].path = hair_path; parts[np].entry_id = -1; parts[np].bone = (uint32_t)mount_bone; parts[np].scale = mount_scale; memcpy(parts[np].offset, mount_off, sizeof mount_off); np++; }
+        m = render_mesh_load_mounted(e, asset, entry, parts, np, err, sizeof err);
+    } else {
+        m = render_mesh_load(e, asset, entry, err, sizeof err);
+    }
     if (!m) { fprintf(stderr, "render_test: %s\n", err); render_engine_destroy(e); return 1; }
     if (anim_file) {
         if (render_mesh_load_animation(m, anim_file, err, sizeof err) != 0) {

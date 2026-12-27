@@ -919,3 +919,8 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 ## 2026-12-27: el motor gráfico propio se llama P11VK
 
 - `runtime/render/` pasa a llamarse **P11VK**: será el motor gráfico propio del proyecto. Decisión: P11VK sustituye a GE en el juego para **caras, peinados y modelos PS2** (únicamente él los dibuja); GE deja de encargarse de esas piezas. P11VK ya lee `.p11m` con vfmt 0/1/2, SKEL, ANIM v2, TEX y skinning GPU; falta montar caras/pelo en runtime sobre el hueso 16 e integrarlo en el host retirando esos draws de GE.
+
+## 2026-12-27: P11VK monta caras y pelo en runtime (hueso 16)
+
+- `runtime/render/render.c|h`: nueva API `render_mesh_load_mounted`/`render_mount` para cargar un cuerpo PS2 vfmt 1 con SKEL y montar piezas vfmt 2 (cara, pelo) en un hueso con la transformación exacta de `montar_jugador_ps2.py` (doble precisión, normales i16, peso 4096 al hueso), fusionando geometría/materiales/texturas antes de subir la malla. `tools/render_test` admite `--cara`, `--pelo`, `--hueso`, `--escala`, `--offset`.
+- Prueba lavapipe 320x240 con `assets/body/1232.p11m` + cara 1954 + pelo 4021 y animación 124 pista 0 t=0,5: 2993 v, 2505 t, 46 mats, 6 tex, 27 draw calls; PPM idéntico byte a byte al del montaje offline `montar_jugador_ps2.py`. Falta integrar P11VK en el host y retirar de GE los draws de caras, peinados y modelos.

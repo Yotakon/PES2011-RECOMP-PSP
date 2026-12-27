@@ -25,6 +25,22 @@ int render_engine_present(render_engine *e, char *err, size_t errlen);
 
 /* Carga un p11m suelto o una entrada type=2 (modelo) de un p11p v1. entry_id < 0: primera. */
 render_mesh *render_mesh_load(render_engine *e, const char *path, long entry_id, char *err, size_t errlen);
+
+/* Pieza hija (cara, pelo, ...) que se monta en un hueso del cuerpo al cargarlo: sus vertices
+ * (vfmt 2 del p11m) pasan a mundo bind por W(hueso) * (scale*v + offset) y quedan con peso
+ * total en ese hueso, igual que montar_jugador_ps2.py. */
+typedef struct {
+    const char *path;       /* .p11m/.p11p de la pieza */
+    long entry_id;          /* -1: primera malla del pack */
+    uint32_t bone;          /* hueso del cuerpo (caras/pelo PS2: 16) */
+    float scale;            /* 1.0 */
+    float offset[3];        /* 0,0,0 */
+} render_mount;
+
+/* Carga un cuerpo (vfmt 1 con SKEL) y le monta las piezas en sus huesos antes de subir la malla. */
+render_mesh *render_mesh_load_mounted(render_engine *e, const char *body_path, long body_entry,
+                                      const render_mount *parts, uint32_t nparts,
+                                      char *err, size_t errlen);
 void render_mesh_destroy(render_engine *e, render_mesh *m);
 void render_mesh_bounds(const render_mesh *m, float lo[3], float hi[3]);
 

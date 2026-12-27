@@ -933,11 +933,10 @@ static void bounds_of(const p11m_model *m, float lo[3], float hi[3]) {
         }
 }
 
-static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_id,
-                                 char *err, size_t errlen) {
-    if (!e || !path) { fail(err, errlen, "render: argumentos invalidos"); return NULL; }
-    p11m_model M;
-    if (render_asset_load_p11m(path, entry_id, &M, err, errlen) != 0) return NULL;
+static render_mesh *mesh_from_model(render_engine *e, p11m_model *Mp, const char *path,
+                                    char *err, size_t errlen) {
+    p11m_model M = *Mp;
+    memset(Mp, 0, sizeof *Mp);
     if (!M.nv || !M.nt || !M.idx || !M.pos || !M.nrm || !M.uv || !M.sec || !M.nsec || !M.nmats || !M.mats) {
         p11m_model_free(&M);
         fail(err, errlen, "%s: p11m sin geometria/materiales", path);
@@ -1106,7 +1105,162 @@ static render_mesh *mesh_load_ex(render_engine *e, const char *path, long entry_
 }
 
 render_mesh *render_mesh_load(render_engine *e, const char *path, long entry_id, char *err, size_t errlen) {
-    return mesh_load_ex(e, path, entry_id, err, errlen);
+    if (!e || !path) { fail(err, errlen, "render: argumentos invalidos"); return NULL; }
+    p11m_model M;
+    if (render_asset_load_p11m(path, entry_id, &M, err, errlen) != 0) return NULL;
+    return mesh_from_model(e, &M, path, err, errlen);
+}
+
+/* Inversa afin de inv_bind (column-major del SKEL) en fila-mayor (mismas operaciones double que
+ * tools/montar_jugador_ps2.py para que el montaje en runtime coincida con el combinado offline). */
+static int bone_world_rm(const float inv_col[16], double Wrm[16]) {
+    double M[16];
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 4; c++) M[r * 4 + c] = (double)inv_col[c * 4 + r];
+    const double R[9] = { M[0], M[1], M[2], M[4], M[5], M[6], M[8], M[9], M[10] };
+    const double det = R[0] * (R[4] * R[8] - R[5] * R[7]) -
+                       R[1] * (R[3] * R[8] - R[5] * R[6]) +
+                       R[2] * (R[3] * R[7] - R[4] * R[6]);
+    if (fabs(det) < 1e-9) return -1;
+    double inv[9];
+    inv[0] = (R[4] * R[8] - R[5] * R[7]) / det;
+    inv[1] = (R[2] * R[7] - R[1] * R[8]) / det;
+    inv[2] = (R[1] * R[5] - R[2] * R[4]) / det;
+    inv[3] = (R[5] * R[6] - R[3] * R[8]) / det;
+    inv[4] = (R[0] * R[8] - R[2] * R[6]) / det;
+    inv[5] = (R[2] * R[3] - R[0] * R[5]) / det;
+    inv[6] = (R[3] * R[7] - R[4] * R[6]) / det;
+    inv[7] = (R[1] * R[6] - R[0] * R[7]) / det;
+    inv[8] = (R[0] * R[4] - R[1] * R[3]) / det;
+    const double tx = M[3], ty = M[7], tz = M[11];
+    Wrm[0] = inv[0]; Wrm[1] = inv[1]; Wrm[2] = inv[2];
+    Wrm[3] = -(inv[0] * tx + inv[1] * ty + inv[2] * tz);
+    Wrm[4] = inv[3]; Wrm[5] = inv[4]; Wrm[6] = inv[5];
+    Wrm[7] = -(inv[3] * tx + inv[4] * ty + inv[5] * tz);
+    Wrm[8] = inv[6]; Wrm[9] = inv[7]; Wrm[10] = inv[8];
+    Wrm[11] = -(inv[6] * tx + inv[7] * ty + inv[8] * tz);
+    Wrm[12] = 0.0; Wrm[13] = 0.0; Wrm[14] = 0.0; Wrm[15] = 1.0;
+    return 0;
+}
+
+/* Añade a M (cuerpo vfmt 1 con SKEL) la pieza P (vfmt 2) montada en `bone`. */
+static int model_append_mounted(p11m_model *M, const p11m_model *P, uint32_t bone,
+                                float scale, const float offset[3], char *err, size_t errlen) {
+    if (M->vfmt != 1 || !M->nbones || bone >= M->nbones || !M->bones)
+        return fail(err, errlen, "montaje: el cuerpo debe ser vfmt 1 con SKEL y hueso %u valido", bone);
+    if (P->vfmt != 2 || !P->pos || !P->nrm || !P->uv || !P->rgba || !P->idx || !P->sec || !P->mats)
+        return fail(err, errlen, "montaje: la pieza debe ser vfmt 2 (es vfmt %d)", P->vfmt);
+    double W[16];
+    if (bone_world_rm(M->bones[bone].inv_bind, W) != 0)
+        return fail(err, errlen, "montaje: hueso %u con inv_bind singular", bone);
+    const uint32_t ov = M->nv, oi = M->nt * 3u, om = M->nmats, ot = M->ntex, os = M->nsec;
+    const uint32_t nv = ov + P->nv, ni = oi + P->nt * 3u, nm = om + P->nmats,
+                   nt = ot + P->ntex, ns = os + P->nsec;
+    if (nv > (1u << 24) || ni > (1u << 26) || nm > 4096u || nt > 512u)
+        return fail(err, errlen, "montaje: demasiadas piezas/vertices");
+    float *npos = (float *)realloc(M->pos, (size_t)nv * 3u * sizeof(float));
+    if (npos) M->pos = npos;
+    float *nnrm = (float *)realloc(M->nrm, (size_t)nv * 3u * sizeof(float));
+    if (nnrm) M->nrm = nnrm;
+    float *nuv = (float *)realloc(M->uv, (size_t)nv * 2u * sizeof(float));
+    if (nuv) M->uv = nuv;
+    uint8_t *nrgba = (uint8_t *)realloc(M->rgba, (size_t)nv * 4u);
+    if (nrgba) M->rgba = nrgba;
+    uint8_t *njoints = (uint8_t *)realloc(M->joints, (size_t)nv * 4u);
+    if (njoints) M->joints = njoints;
+    uint16_t *nweights = (uint16_t *)realloc(M->weights, (size_t)nv * 4u * sizeof(uint16_t));
+    if (nweights) M->weights = nweights;
+    uint32_t *nidx = (uint32_t *)realloc(M->idx, (size_t)ni * sizeof(uint32_t));
+    if (nidx) M->idx = nidx;
+    p11m_section *nsec = (p11m_section *)realloc(M->sec, (size_t)(ns ? ns : 1u) * sizeof *M->sec);
+    if (nsec) M->sec = nsec;
+    p11m_mat *nmats = (p11m_mat *)realloc(M->mats, (size_t)(nm ? nm : 1u) * sizeof *M->mats);
+    if (nmats) M->mats = nmats;
+    p11m_tex *ntex = (p11m_tex *)realloc(M->tex, (size_t)(nt ? nt : 1u) * sizeof *M->tex);
+    if (ntex) M->tex = ntex;
+    if (!M->pos || !M->nrm || !M->uv || !M->rgba || !M->joints || !M->weights || !M->idx ||
+        !M->sec || !M->mats || !M->tex)
+        return fail(err, errlen, "sin memoria");
+    for (uint32_t i = 0; i < P->nv; i++) {
+        const double lx = (double)P->pos[3u * i + 0] * (double)scale + (double)offset[0];
+        const double ly = (double)P->pos[3u * i + 1] * (double)scale + (double)offset[1];
+        const double lz = (double)P->pos[3u * i + 2] * (double)scale + (double)offset[2];
+        const uint32_t d = ov + i;
+        M->pos[3u * d + 0] = (float)(W[0] * lx + W[1] * ly + W[2] * lz + W[3]);
+        M->pos[3u * d + 1] = (float)(W[4] * lx + W[5] * ly + W[6] * lz + W[7]);
+        M->pos[3u * d + 2] = (float)(W[8] * lx + W[9] * ly + W[10] * lz + W[11]);
+        const double nx = (double)P->nrm[3u * i + 0], ny = (double)P->nrm[3u * i + 1], nz = (double)P->nrm[3u * i + 2];
+        const double wx = W[0] * nx + W[1] * ny + W[2] * nz;
+        const double wy = W[4] * nx + W[5] * ny + W[6] * nz;
+        const double wz = W[8] * nx + W[9] * ny + W[10] * nz;
+        const long qx = lrint(fmin(fmax(wx, -1.0), 1.0) * 32767.0);
+        const long qy = lrint(fmin(fmax(wy, -1.0), 1.0) * 32767.0);
+        const long qz = lrint(fmin(fmax(wz, -1.0), 1.0) * 32767.0);
+        M->nrm[3u * d + 0] = (float)qx / 32767.0f;
+        M->nrm[3u * d + 1] = (float)qy / 32767.0f;
+        M->nrm[3u * d + 2] = (float)qz / 32767.0f;
+        M->uv[2u * d + 0] = P->uv[2u * i + 0];
+        M->uv[2u * d + 1] = P->uv[2u * i + 1];
+        memcpy(M->rgba + 4u * d, P->rgba + 4u * i, 4);
+        M->joints[4u * d + 0] = (uint8_t)bone; M->joints[4u * d + 1] = 0;
+        M->joints[4u * d + 2] = 0; M->joints[4u * d + 3] = 0;
+        M->weights[4u * d + 0] = 4096; M->weights[4u * d + 1] = 0;
+        M->weights[4u * d + 2] = 0; M->weights[4u * d + 3] = 0;
+    }
+    for (uint32_t i = 0; i < P->nt * 3u; i++) M->idx[oi + i] = P->idx[i] + ov;
+    for (uint32_t i = 0; i < P->nsec; i++) {
+        p11m_section s = P->sec[i];
+        s.mat += om; s.first_index += oi; s.first_vertex += ov;
+        M->sec[os + i] = s;
+    }
+    for (uint32_t i = 0; i < P->nmats; i++) {
+        M->mats[om + i] = P->mats[i];
+        M->mats[om + i].tex = P->mats[i].tex >= 0 ? P->mats[i].tex + (int)ot : -1;
+    }
+    for (uint32_t i = 0; i < P->ntex; i++) {
+        M->tex[ot + i] = P->tex[i];
+        M->tex[ot + i].mips = (p11m_mip *)malloc((size_t)P->tex[i].nmips * sizeof(p11m_mip));
+        if (!M->tex[ot + i].mips) return fail(err, errlen, "sin memoria");
+        for (uint32_t j = 0; j < P->tex[i].nmips; j++) {
+            p11m_mip *dst = &M->tex[ot + i].mips[j];
+            const p11m_mip *src = &P->tex[i].mips[j];
+            dst->w = src->w; dst->h = src->h; dst->len = src->len;
+            dst->data = (uint8_t *)malloc(src->len ? src->len : 1u);
+            if (!dst->data) return fail(err, errlen, "sin memoria");
+            if (src->len) memcpy(dst->data, src->data, src->len);
+        }
+        M->tex[ot + i].nmips = P->tex[i].nmips;
+    }
+    M->nv = nv; M->nt = ni / 3u; M->nmats = nm; M->ntex = nt; M->nsec = ns;
+    return 0;
+}
+
+render_mesh *render_mesh_load_mounted(render_engine *e, const char *body_path, long body_entry,
+                                      const render_mount *parts, uint32_t nparts,
+                                      char *err, size_t errlen) {
+    if (!e || !body_path) { fail(err, errlen, "montaje: argumentos invalidos"); return NULL; }
+    p11m_model M;
+    if (render_asset_load_p11m(body_path, body_entry, &M, err, errlen) != 0) return NULL;
+    if (M.vfmt != 1 || !M.nbones) {
+        p11m_model_free(&M);
+        fail(err, errlen, "%s: el cuerpo debe ser vfmt 1 con SKEL", body_path);
+        return NULL;
+    }
+    for (uint32_t i = 0; i < nparts; i++) {
+        if (!parts[i].path || !parts[i].path[0]) continue;
+        p11m_model P;
+        if (render_asset_load_p11m(parts[i].path, parts[i].entry_id, &P, err, errlen) != 0) {
+            p11m_model_free(&M);
+            return NULL;
+        }
+        if (model_append_mounted(&M, &P, parts[i].bone, parts[i].scale, parts[i].offset, err, errlen) != 0) {
+            p11m_model_free(&P);
+            p11m_model_free(&M);
+            return NULL;
+        }
+        p11m_model_free(&P);
+    }
+    return mesh_from_model(e, &M, body_path, err, errlen);
 }
 
 static float rd_fl(const uint8_t *p) { float f; memcpy(&f, p, 4); return f; }
