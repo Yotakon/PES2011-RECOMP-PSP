@@ -117,9 +117,9 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
 
 ### Reglas de carga de guantes (comprobado/indicado por el usuario)
 
-- **Portero:** solo guantes de portero (entrada **6246 bloques 2/3**, nodo
-  `0x7b cat 0`). El portero **no** carga los guantes para el frio del cuerpo
-  (`0x7b c01/c31`).
+- **Solo a la posicion de portero** se aplican los guantes de portero (entrada
+  **6246 bloques 2/3**, nodo `0x7b cat 0`). El portero **no** carga los guantes
+  para el frio del cuerpo (`0x7b c01/c31`).
 - **Jugadores de campo:** cargan los guantes para el frio `0x7b c01/c31` (negros,
   sobre las manos normales) **segun su configuracion** (no siempre).
 - Los guantes de portero nunca se usan en jugadores de campo.
