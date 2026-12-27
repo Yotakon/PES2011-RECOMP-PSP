@@ -24,12 +24,17 @@ atlas de kit (zonas de color del kit); `0x7B` -> guantes; `0x41A` -> insignia
 | `0x7B c31` | **Guante de portero estatico**: puños/cinchas | x ±282..314; mezcla antebrazo 14/15 + mano 17/18 |
 | `0x70 c00, c37` | Botin + suela/tacos | c00 2 trozos; c37 y -17..3 |
 
-No hay en PES 2011 PS2: vendaje de cabeza/cuello (snood o banda del cuello),
-vendaje de dedo, tobillera ni pantalon largo. En PES 6 PS2 existian en `0x71`
-(c16 cuello/cabeza, c47/c48 cabeza, c02 dedo); no estan en los cuerpos 2011.
-La banda del cuello para el frio solo existe en PES 6 (`body0996` `0x71 c16`: 45 v/51
-tri, y 587..670, x ±40,4, z -43,9..36,0; UV de kit en zona negra) y se injerta con
-`tools/injertar_accesorio_pes6.py --tipo cuello` (forzada negra 0.05; probada en 1232).
+No hay en PES 2011 PS2 de origen: banda del cuello (snood), vendaje de cabeza,
+vendaje de dedo ni pantalon largo. El **vendaje de tobillo** si esta en el cuerpo:
+`0x68 c24` (ver Medias). En PES 6 PS2 habia ademas `0x71 c16` cuello/cabeza,
+c47/c48 cabeza y c02 dedo.
+La **banda del cuello para el frio ya esta implementada** desde PES 6:
+`tools/injertar_accesorio_pes6.py --tipo cuello` copia `body0996` `0x71 c16`
+(45 v/51 tri, y 587..670, x ±40,4, z -43,9..36,0; UV de kit en zona negra) al
+cuerpo 2011, forzada negra 0.05; probada en 1232 (`r1232_cuello.p11m`, 34
+secciones, validada) con previa `assets/reference/previa_rooney_1232_cuello_pes6.png`.
+No va en `assets/body` por defecto porque esos 73 assets se generaron antes y sin
+el injerto.
 
 ## Overlays de textura dinamica
 

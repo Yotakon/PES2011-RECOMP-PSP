@@ -121,7 +121,8 @@ el juego real (volcado GE del headless, `docs/ps2-jugadores.md`).
 | `0x68` | 3 | manga derecha + antebrazo izq. | 145 / 193 | 549,5..637,2 |
 | `0x68` | 7, 8 | pretina / cadera | 25 / 23 cada una | 392,3..439,0 |
 | `0x68` | 10 | medias | 153 / 184 | 70,4..256,6 |
-| `0x68` | 12, 24 | pie de media/tobillo (2 rangos UV) | 46 / 52, 60 / 52 | 35,6..74,4 |
+| `0x68` | 12 | pie de media | 46 / 52 | 35,6..74,4 |
+| `0x68` | 24 | **vendaje de tobillo** (banda blanca sobre la bota) | 60 / 52 | 35,6..74,4 |
 | `0x68` | 30 | cuello de camiseta | 120 / 106 | 605,8..660,3 |
 | `0x6b` | 3, 20 | manga izquierda (larga) | 47 / 48, 36 / 47 | 549,5..637,2 |
 | `0x70` | 0 | bota | 133 / 124 (2 trozos) | −1,3..48,2 |
@@ -171,6 +172,7 @@ de modelo) se montan igual: identidad en el hueso 16.
 - **Fuente 1232:** bloque 0 de la entrada PS2 = **51 pares (nodo, categoria)** y 62
   trozos. **Asset `assets/body/1232.p11m` = 21 pares** (19 de la fuente + inner
   `0x65 c54/c55`): kit base (`0x68 c0/c3/c7/c8/c10/c12/c24/c30`, `0x6b c3/c20`),
+  con `0x68 c24` = vendaje de tobillo,
   piel visible con manga larga (`0x65 c0/c2/c5/c28/c29/c30/c32`), botin+**tacos**
   (`0x70 c0/c37`) e inner.
 - **Omitidos a proposito en la previa (`--sin-overlays` y `--ocultar`)**: vendajes/cintas
