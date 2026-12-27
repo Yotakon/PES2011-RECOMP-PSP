@@ -13,6 +13,8 @@ Uso:
       --cara assets/players_ps2/faces/1954.p11m \
       --pelo assets/players_ps2/hair/4021.p11m \
       --salida assets/reference/previa_rooney_1232_p11vk_cara_pelo.png
+  previa_jugador_p11vk.py --cuerpo assets/body/1232.p11m \
+      --salida assets/reference/previa_cuerpo_1232_p11vk.png    # solo cuerpo, sin cabeza
   previa_jugador_p11vk.py --help
 
 Opciones de diagnostico: --sin-textura quita todas las texturas (materiales sin TEX) y
@@ -59,14 +61,17 @@ def bounds_montado(cuerpo, hueso, piezas, escala, off):
 def modelo_diagnostico(cuerpo, cara, pelo, hueso, escala, off, td, verde):
     """Monta el jugador y reescribe el .p11m sin texturas (y piezas en verde si verde=True)."""
     tmp = os.path.join(td, "diag.p11m")
-    old = sys.stdout
-    try:
-        import io
-        sys.stdout = io.StringIO()
-        M.montar(cuerpo, cara, pelo, hueso, tmp, False, escala, off)
-    finally:
-        sys.stdout = old
-    m = P.read_p11m(tmp)
+    if cara or pelo:
+        old = sys.stdout
+        try:
+            import io
+            sys.stdout = io.StringIO()
+            M.montar(cuerpo, cara, pelo, hueso, tmp, False, escala, off)
+        finally:
+            sys.stdout = old
+        m = P.read_p11m(tmp)
+    else:
+        m = P.read_p11m(cuerpo)
     g = P.parse_geom(P.block_of(m, P.T_GEOM, 1))
     body = M.leer_modelo(cuerpo)
     nbody = body["geom"]["nverts"]
@@ -115,7 +120,7 @@ def main():
                "--cara assets/players_ps2/faces/1954.p11m --pelo assets/players_ps2/hair/4021.p11m "
                "--salida assets/reference/previa_rooney_1232_p11vk_cara_pelo.png")
     ap.add_argument("--cuerpo", required=True, help="cuerpo .p11m vfmt 1 con SKEL")
-    ap.add_argument("--cara", required=True, help="cara .p11m vfmt 2 (en unidades /16)")
+    ap.add_argument("--cara", help="cara .p11m vfmt 2 (en unidades /16); opcional (solo cuerpo si se omite)")
     ap.add_argument("--pelo", help="pelo .p11m vfmt 2 (en unidades /16)")
     ap.add_argument("--salida", required=True, help="PNG de salida")
     ap.add_argument("--render", default=os.path.join(HERE, "..", "build", "render", "render_test"))
@@ -137,7 +142,7 @@ def main():
     ap.add_argument("--font", default=None, help="TTF para las etiquetas (por defecto Montserrat-Bold si existe)")
     a = ap.parse_args()
 
-    if not os.path.exists(a.cara):
+    if a.cara and not os.path.exists(a.cara):
         raise SystemExit("no existe la cara: %s" % a.cara)
     if a.pelo and not os.path.exists(a.pelo):
         raise SystemExit("no existe el pelo: %s" % a.pelo)
@@ -151,13 +156,16 @@ def main():
     L = a.lado
     vistas = [("Frontal", 0.0), ("3/4", 35.0), ("Lateral", 90.0), ("Espalda", 180.0)]
     cab = []
+    hay_cabeza = bool(a.cara or a.pelo)
     if a.perfil_cercano:
+        if not hay_cabeza:
+            raise SystemExit("--perfil-cercano necesita --cara y/o --pelo")
         c, r = bounds_montado(a.cuerpo, a.hueso, [a.cara, a.pelo], a.escala, off)
         if c is None:
             raise SystemExit("sin geometria de cara/pelo para el encuadre de cabeza")
         vistas = []
         cab = [("Cabeza perfil", 90.0, c, r)]
-    elif not a.sin_cabeza:
+    elif not a.sin_cabeza and hay_cabeza:
         c, r = bounds_montado(a.cuerpo, a.hueso, [a.cara, a.pelo], a.escala, off)
         if c is None:
             raise SystemExit("sin geometria de cara/pelo para el encuadre de cabeza")
