@@ -6,8 +6,9 @@ cuerpos PES 2011 PS2.
 Usa los lectores probados de PES-PSP (pes6_models/pes6_malla):
   - entrada 1220 extraida de 0TEXT.cpk como fichero .bin (formato contenedor cpk),
     p. ej. en ~/PES2011-RECOMP-PSP/tmp/psp_models/1220.bin;
-  - posiciones int16/32768*1024, bind world de la tabla 1 (+0x80) ponderado por
-    CALL/slots (misma matematica que psp_malla.py);
+  - posiciones int16/32768*2048 (raw/16, misma escala que PS2), bind world de la
+    tabla 1 (+0x80) ponderado por CALL/slots (misma matematica que psp_malla.py
+    pero con la escala correcta: raw/32 dejaba el cuerpo a media anchura);
   - configuracion manga corta (--config corta): camiseta 0x68 c00/c30/c04 + torso,
     manga corta 0x82 c04 / 0x6b c04+c22, piel 0x65 c00/c04/c05/c09/c11/c22/c23/
     c25/c26/c27/c30, pantalon/cintas 0x68 c07/c08/c09/c10/c12/c24 y 0x71 c11,
@@ -133,13 +134,13 @@ def main():
         if k in (12, 17):
             bone = 18 if k == 12 else 17
             for v in c["verts"]:
-                loc = [x * 32768 / 32.0 for x in v["p"]]
+                loc = [x * 32768 / 16.0 for x in v["p"]]
                 pos.append([mv(cu.Rb[bone], loc)[i] + cu.Tb[bone][i] for i in range(3)])
         elif not c["calls"]:
             continue
         else:
             for v in c["verts"]:
-                loc = [x * 32768 / 32.0 for x in v["p"]]
+                loc = [x * 32768 / 16.0 for x in v["p"]]
                 ws = v.get("w", [1.0])
                 acc = [0.0, 0.0, 0.0]
                 tot = 0.0
