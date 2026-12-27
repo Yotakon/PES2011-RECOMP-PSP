@@ -53,7 +53,7 @@ def main():
     if si is None:
         sys.exit("no existe (0x%x, %d) en %s" % (node, cat, a.p6m))
     kit_idx = next((x["tex_index"] for x in mats
-                    if x["tex_index"] != 0xFFFFFFFF and x["src_slot"] in (0x68, 0x6B)), None)
+                    if x["tex_index"] != 0xFFFFFFFF and x["src_slot"] in (0x68, 0x6B, 0x0)), None)
     if kit_idx is None:
         sys.exit("el cuerpo no tiene textura de kit embebida: conviertelo con --kit ID")
     s = p6["sections"][si]
@@ -65,7 +65,8 @@ def main():
     cx, cz = 0.0, 2.0
     rim = {}
     if a.tipo == "cuello":
-        col = [v for sec in g["sections"] if mats[sec[0]]["name"] == "n0068_c30"
+        col = [v for sec in g["sections"]
+               if (mats[sec[0]]["src_slot"] in (0x68, 0x0) and mats[sec[0]]["src_chunk"] == 30)
                for v in g["verts"][sec[3]:sec[3] + sec[4]]]
         if not col:
             sys.exit("el cuerpo no tiene cuello n0068_c30 para ajustar la banda")

@@ -127,6 +127,7 @@ el juego real (volcado GE del headless, `docs/ps2-jugadores.md`).
 | `0x6b` | 3, 20 | manga izquierda (larga) | 47 / 48, 36 / 47 | 549,5..637,2 |
 | `0x70` | 0 | bota | 133 / 124 (2 trozos) | −1,3..48,2 |
 | `0x70` | 37 | **tacos** | 96 / 32 (16 por pie) | −16,7..3,5 |
+| `0x71` | 16 | **banda de cuello** (snood PES 6, negra 0.05) | 45 / 51 | 587..670 |
 
 - Las prendas de manga larga son `0x68 c03` + `0x6b c03` + `0x6b c20`; las
   variantes de manga corta (`0x68 c04`, `0x6b c04/c22`) y categorías de piel
@@ -175,6 +176,11 @@ de modelo) se montan igual: identidad en el hueso 16.
   con `0x68 c24` = vendaje de tobillo,
   piel visible con manga larga (`0x65 c0/c2/c5/c28/c29/c30/c32`), botin+**tacos**
   (`0x70 c0/c37`) e inner.
+- **Incluidos ya en los 73 `assets/body`:** el **inner** (`0x65 c54/c55`), la
+  **banda de cuello** PES 6 (`0x71 c16`, 45 v/51 tri, negra 0.05; inyectada con
+  `injertar_accesorio_pes6.py --tipo cuello`, que soporta tambien el 1193 con kit en
+  nodo `0x0`), botin+tacos y kit/piel/medias de la config de previa. La banda aun no
+  la consume el host/juego, pero el modelo ya la lleva.
 - **Omitidos a proposito en la previa (`--sin-overlays` y `--ocultar`)**: vendajes/cintas
   de muñeca `0x71 c33/c34` (12 tri cada uno; 70/73 cuerpos; con muñequeras `0x71
   c28/29` y polaina `c11`), overlays
@@ -185,10 +191,12 @@ de modelo) se montan igual: identidad en el hueso 16.
   `0x68 c9`). Para cargarlas: convertir sin `--sin-overlays`, sin los `--ocultar` de
   esas variantes y con `--accesorios` (las UV de overlays fuera de 0..1 quedan
   pendientes de textura dinamica).
-- **Respuesta:** el modelo carga bien todas las piezas que contiene el `.p11m` (y los
-  tacos), pero **no** lee aun por si solo todas las piezas que deberia cargar para un
-  jugador concreto: falta el manifiesto/selector por jugador y los assets completos
-  con variantes y overlays. La forma geometrica (seccion 3) es la correcta para la
+- **Respuesta:** el modelo carga bien todas las piezas que contiene el `.p11m` (kit,
+  piel, medias, botin+tacos, inner y banda de cuello ya incluidos), pero **no** lee aun
+  por si solo todas las piezas que deberia cargar para un jugador concreto: falta el
+  manifiesto/selector por jugador (la banda y el inner se dibujan siempre si estan,
+  pero el juego aun no los pide por jugador) y los assets completos con accesorios,
+  variantes y overlays. La forma geometrica (seccion 3) es la correcta para la
   configuracion de los 73 assets actuales.
 
 ## 5. Comprobaciones rápidas

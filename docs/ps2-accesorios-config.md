@@ -33,8 +33,8 @@ La **banda del cuello para el frio ya esta implementada** desde PES 6:
 (45 v/51 tri, y 587..670, x ±40,4, z -43,9..36,0; UV de kit en zona negra) al
 cuerpo 2011, forzada negra 0.05; probada en 1232 (`r1232_cuello.p11m`, 34
 secciones, validada) con previa `assets/reference/previa_rooney_1232_cuello_pes6.png`.
-No va en `assets/body` por defecto porque esos 73 assets se generaron antes y sin
-el injerto.
+Ya esta injertada en los 73 `assets/body/*.p11m` (junto con el inner); el host aun no
+la consume por jugador.
 
 ## Overlays de textura dinamica
 
