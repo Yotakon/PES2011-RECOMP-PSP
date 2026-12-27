@@ -11,7 +11,7 @@ mano del esqueleto PS2 de 19 huesos (el mismo de los 73 cuerpos), con joint = 18
 peso 4096, para que sigan la animacion del cuerpo. Salidas:
   manos_deformables.p11m        (bloques 0+1; jugadores de campo)
   guantes_portero_deformables.p11m (bloques 2+3; solo posicion de portero)
-Texturas: piel 6383 (--piel, por defecto 6) para 0x65; kit K (--kit, por defecto 6685)
+Texturas: piel 6383 (--piel, por defecto 0) para 0x65; kit K (--kit, por defecto 6685)
 para 0x71 y para los guantes 0x7b con color base negro (0.05).
 
 Uso:
@@ -150,7 +150,7 @@ def main():
     ap.add_argument("--manos", required=True, help="salida .p11m manos deformables (bloques 0+1)")
     ap.add_argument("--guantes", required=True, help="salida .p11m guantes portero deformables (bloques 2+3)")
     ap.add_argument("--cuerpo", type=int, default=1232, help="cuerpo PS2 de referencia para el esqueleto (1232)")
-    ap.add_argument("--piel", type=int, default=6, help="tono de piel 0..11 (6)")
+    ap.add_argument("--piel", type=int, default=0, help="tono de piel 0..11 (0; 6..11 llevan la tira de guantes negros)")
     ap.add_argument("--kit", type=int, default=6685, help="entrada K de kit para 0x71/guantes (6685)")
     ap.add_argument("--resumen", action="store_true")
     a = ap.parse_args()

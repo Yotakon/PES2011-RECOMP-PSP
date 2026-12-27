@@ -113,7 +113,7 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   (bloques 2/3) son **solo para la posicion de portero** (oculta manos y guantes
   estaticos del cuerpo y no carga guantes de frio). Entrada PS2 **6245** = mano
   fija (6 LODs, 1 trozo nodo 0x71; misma que PSP 6278).
-  Convertidas con `tools/manos_ps2_a_p11m.py` a
+  Convertidas con `tools/manos_ps2_a_p11m.py` (piel tono 0 por defecto; 6..11 llevan la tira de guantes negros y dejaban dedos de piel) a
   `assets/bodies/manos_deformables.p11m` (406 v/435 tri, 5 secs) y
   `assets/bodies/guantes_portero_deformables.p11m` (186 v/300 tri, 2 secs),
   ambos con SKEL de 19 huesos (mismo de los cuerpos), vertices en bind mundial y
