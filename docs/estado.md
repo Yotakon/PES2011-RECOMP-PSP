@@ -767,8 +767,10 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
   (v0.62): misma versión obligatoria. Comprobado con dos instancias (`PruebaA`/`PruebaB`) hasta
   unión, sala, configuración personal, equipo/uniforme, configuración general, grupo `GAMEFBF` y
   PDP en ambos sentidos; el partido en juego se verificó con el mismo flujo en P11N1.
-- **Fuente del rótulo**: «Online» está dibujado con Montserrat SemiBold 27, la misma fuente y
-  cuerpo que el resto de rótulos del menú (comprobado ajustando contra «Datos»/«Controles»).
+- **Fuente y tamaño del rótulo/icono**: «Online» está dibujado con Montserrat Bold 30 y escala
+  horizontal 0,86, que reproduce el cuerpo y grosor del resto de rótulos del menú (ajustado por
+  MSE contra «Datos»/«Controles»/«Audio»); el icono de globo ocupa la misma caja de 54x54 que el
+  resto de iconos (x 62..115, y 593..646).
 
 - **P11M vfmt 2 (normales estáticas) + motor con normales y mips (2026-12-26):** `tools/p11m.py` añade `vertex_format=2` (`<3f4h2f4B`, 32 B: pos, normal i16x4 /32767, uv, rgba; prefijo de vfmt 1 sin skin) con validación de normal no nula; `tools/estadio_ps2_a_p11m.py` escribe los estadios PS2 en vfmt 2 con normales VIF `V3-16` y las verifica contra la reconstrucción (`8914`: 17 004 v, 10 893 t, 4 118 564 B, `verificado=True`; barrido 101/101 con `sin_normal=0` y `sin_uv=0`). En `runtime/render`, `asset.c`/`model.h` leen vfmt 2 y guardan la cadena completa de mips de `TEX`; `render.c` crea imágenes con `mipLevels=nmips`, sube todos los niveles y muestrea trilineal (`mipmapMode=LINEAR`, `maxLod=16`). Prueba lavapipe: 8885 y 8914 vfmt 0 cargan; 8914 vfmt 2 con `--light 0` da PPM idéntico bit a bit al vfmt 0 y con `--light 1` difiere en 69 459 bytes (usa normales). Sigue pendiente luz/color VU1 real, flags `+0x40`, alpha/cull/blend, LOD/BOUNDS, texturas ausentes y bloques auxiliares. Detalle en `docs/fase1-estadios-ps2.md` y `docs/motor-3d.md`.
 
