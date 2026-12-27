@@ -5,7 +5,7 @@ Creada el 2026-12-26. `tools/estructura_assets.py` crea y comprueba el árbol
 
 ```
 assets/
-  bodies/                cuerpos P6M de jugador (bodyNNNN.p6m; 149 de PES 6 PC)
+  bodies/                cuerpos P6M de jugador (bodyNNNN.p6m; 73 de PES 2011 PS2, cuerpo_ps2_a_p6m.py)
   stadiums/              estadios convertidos .p11m (<ID>.p11m)
   players/
     faces/               caras .p11m (<ID>.p11m)
