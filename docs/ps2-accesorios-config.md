@@ -104,11 +104,20 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   negros): van EN EL CUERPO, nodo `0x7B` categorias `1` (manos) y `31` (puños);
   `c01` rigido a hueso mano 17/18 y `c31` (puños) mezcla antebrazo 14/15 + mano
   17/18. Presentes en todos los cuerpos.
-- **Guantes de portero**: NO estan en el cuerpo; son los bloques 2 y 3 de la
-  entrada PS2 **6246** (modelo de mano deformable, 4 bloques: `0x65`, `0x65+0x71`,
-  `0x7b`, `0x7b`; nodo `0x7b` **cat 0**, una mano por bloque, 196/201 runs, 9
-  morph targets; misma que PSP 6279). Entrada PS2 **6245** = mano fija (6 LODs,
-  1 trozo nodo `0x71`; misma que PSP 6278).
+- **Manos deformables y guantes de portero deformables (entrada PS2 6246):**
+  bloque 0 = mano derecha (0x65, hueso 18), bloque 1 = mano izquierda (0x65 + pieza
+  0x71, hueso 17), bloque 2 = guante de portero derecho (0x7b cat 0, hueso 18),
+  bloque 3 = guante de portero izquierdo (0x7b cat 0, hueso 17); misma que PSP
+  6279. **Regla:** jugadores de campo usan la mano deformable (bloques 0/1) y se
+  ocultan las manos estaticas del cuerpo (`0x65 c02/c32`); los guantes de portero
+  (bloques 2/3) son **solo para la posicion de portero** (oculta manos y guantes
+  estaticos del cuerpo y no carga guantes de frio). Entrada PS2 **6245** = mano
+  fija (6 LODs, 1 trozo nodo 0x71; misma que PSP 6278).
+  Convertidas con `tools/manos_ps2_a_p11m.py` a
+  `assets/bodies/manos_deformables.p11m` (406 v/435 tri, 5 secs) y
+  `assets/bodies/guantes_portero_deformables.p11m` (186 v/300 tri, 2 secs),
+  ambos con SKEL de 19 huesos (mismo de los cuerpos), vertices en bind mundial y
+  joint 18/17 peso 4096; previa `assets/reference/previa_manos_deformables_vs_guantes_portero.png`.
 - Cuerpo 1232: manos de piel `0x65 c02/c32`, rigidas 100 % al hueso de mano
   (derecha 18, izquierda 17; 4096), sin huesos de dedos.
 - `jugador_ps2_a_p11m.py --accesorios` incluye los accesorios `0x71/0x6C` con
