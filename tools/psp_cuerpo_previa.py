@@ -26,7 +26,7 @@ quitar_manos_fijas.py) y los modulos de PES2011-RECOMP-PSP/tools.
 
 Uso:
   psp_cuerpo_previa.py ENTRADA_1220.bin --salida psp_1220_corta.p11m
-      [--config corta|larga] [--skel assets/bodies/1232.p11m]
+      [--config corta|larga] [--skel assets/body/1232.p11m]
 """
 import argparse
 import math
@@ -76,7 +76,7 @@ def main():
     ap.add_argument("bin", help="entrada 1220 extraida de 0TEXT.cpk (.bin contenedor cpk)")
     ap.add_argument("--salida", required=True, help=".p11m de salida")
     ap.add_argument("--config", choices=("corta", "larga"), default="corta")
-    ap.add_argument("--skel", default=os.path.join(HERE, "..", "assets", "bodies", "1232.p11m"),
+    ap.add_argument("--skel", default=os.path.join(HERE, "..", "assets", "body", "1232.p11m"),
                     help="cuerpo .p11m del que tomar el bloque SKEL de 19 huesos")
     a = ap.parse_args()
     carpeta = os.path.dirname(os.path.abspath(a.bin))

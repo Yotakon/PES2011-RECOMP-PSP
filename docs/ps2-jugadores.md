@@ -16,7 +16,7 @@ python3 tools/jugador_ps2_a_p11m.py ~/ps2work/0_text.afs --todos assets/players_
 
 python3 tools/anim_ps2_a_p11m.py ~/ps2work/0_text.afs --lista
 python3 tools/anim_ps2_a_p11m.py ~/ps2work/0_text.afs 124 salida.p11m
-python3 tools/anim_ps2_a_p11m.py ~/ps2work/0_text.afs --todos assets/players_ps2/animations
+python3 tools/anim_ps2_a_p11m.py ~/ps2work/0_text.afs --todos assets/animations/body
 ```
 
 ## Formato `.p11m` ampliado
@@ -58,7 +58,7 @@ python3 tools/anim_ps2_a_p11m.py ~/ps2work/0_text.afs --todos assets/players_ps2
 - Ejemplo 1187: 3068 vértices, 3205 triángulos, 67 secciones, 57 materiales,
   164 844 B.
 
-## Animaciones PS2 (`assets/players_ps2/animations/`)
+## Animaciones PS2 (`assets/animations/body/`)
 
 - **No se convierten ni transforman:** son las pistas originales de PES 2011 PS2 hechas
   para el esqueleto de 19 huesos de estos modelos. El bloque `ANIM v2` del `.p11m`
@@ -105,7 +105,7 @@ python3 tools/anim_ps2_a_p11m.py ~/ps2work/0_text.afs --todos assets/players_ps2
   de animación (`ANIM v2` original) y aplica la pose en GPU:
   ```sh
   ./build/render/render_test assets/players_ps2/bodies/1187.p11m salida.ppm \
-    --anim-file assets/players_ps2/animations/124.p11m --anim-track 0 --anim-time 0 \
+    --anim-file assets/animations/body/124.p11m --anim-track 0 --anim-time 0 \
     --width 400 --height 400 --yaw 20 --pitch 0 --fov 50 --dist 2.2 --light 0
   ```
 - Verificado en lavapipe: en reposo sale la T-pose del cuerpo 1187 y con la pista 0 de
@@ -122,7 +122,7 @@ y la pista 0 de la animacion 124 (181 fotogramas, 6 s):
 ```sh
 VK_ICD_FILENAMES=$PREFIX/share/vulkan/icd.d/lvp_icd.aarch64.json \
 python3 tools/previa_anim_ps2.py --model assets/players_ps2/bodies/1185.p11m \
-  --anim assets/players_ps2/animations/124.p11m --track 0 \
+  --anim assets/animations/body/124.p11m --track 0 \
   --out assets/reference/previa_ps2_model0_anim124_t0
 ```
 

@@ -141,7 +141,7 @@ heredado o sin comprobar no se da por bueno hasta contrastarlo con PES 2011
   `render_mesh_pose_animation`; `render_test` añade `--anim-file`, `--anim-track` y
   `--anim-time`.
 - Probado en lavapipe: `assets/players_ps2/bodies/1187.p11m` en reposo (T-pose) y con
-  `--anim-file assets/players_ps2/animations/124.p11m --anim-track 0 --anim-time 0`
+  `--anim-file assets/animations/body/124.p11m --anim-track 0 --anim-time 0`
   (pose de celebración, brazos arriba); captura en
   `assets/reference/render_ps2_body_1187_anim124.png`.
 

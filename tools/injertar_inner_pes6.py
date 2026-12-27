@@ -17,7 +17,7 @@ y aquel offset sacaba el inner por fuera de manga/puno:
     dominante de la manga del kit (pes6_inner_dominant) multiplicado por inner_shade
     (PES6 runtime/common/inner_shade.h, 160 = sin cambio).
 
-El cuerpo destino debe tener atlas de kit (p.ej. assets/bodies, --kit) y la geometria
+El cuerpo destino debe tener atlas de kit (p.ej. assets/body, --kit) y la geometria
 de piel nativa c28/c29; --origen es un .p11m con toda la geometria del mismo cuerpo
 (p. ej. assets/players_ps2/bodies/<ID>.p11m). Para usarlo, la configuracion muestra
 0x65 c54/c55 y oculta la piel de brazo/muneca tapada (c04/c26/c27; y variantes).
@@ -141,7 +141,7 @@ def arm_uv(frame, p):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cuerpo", help="cuerpo PES 2011 .p11m con textura de kit (p. ej. assets/bodies/ID.p11m)")
+    ap.add_argument("cuerpo", help="cuerpo PES 2011 .p11m con textura de kit (p. ej. assets/body/ID.p11m)")
     ap.add_argument("--origen", required=True, help=".p11m completo del mismo cuerpo (assets/players_ps2/bodies/ID.p11m)")
     ap.add_argument("--salida", required=True)
     ap.add_argument("--shade", default=os.path.join(os.path.dirname(HERE), "..", "PES6-RECOMP-PSP",

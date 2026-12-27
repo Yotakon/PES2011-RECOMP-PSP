@@ -8,12 +8,14 @@ Uso:
 Estructura (los datos grandes no se suben; `assets/` está en .gitignore):
   assets/
     stadiums/              estadios convertidos .p11m  (<ID>.p11m)
-    bodies/                cuerpos PES 2011 PS2 .p11m (<ID>.p11m) con piel 6 + kit 6685 Manchester United
+    body/                  cuerpos PES 2011 PS2 .p11m (<ID>.p11m) con piel 6 + kit 6685 Manchester United
     players/
       faces/               caras .p11m                 (<ID>.p11m)
       hair/                pelo .p11m                  (<ID>.p11m)
       bodies/              cuerpos .p11m               (<ID>.p11m)
       kits/                equipaciones .p11m
+    animations/
+      body/                animaciones PS2 .p11m (212, solo SKEL+ANIM v2)
     textures/              texturas sueltas compartidas (PNG/RGBA)
     balls/                 balones .p11m
     audio/                 audio convertido
@@ -32,11 +34,12 @@ import sys
 
 DIRS = [
     "stadiums",
-    "bodies",
+    "body",
     "players/faces",
     "players/hair",
     "players/bodies",
     "players/kits",
+    "animations/body",
     "textures",
     "balls",
     "audio",

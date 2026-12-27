@@ -5,7 +5,9 @@ Creada el 2026-12-26. `tools/estructura_assets.py` crea y comprueba el árbol
 
 ```
 assets/
-  bodies/                cuerpos de jugador PES 2011 PS2 .p11m (+ manos_deformables.p11m, manos_deformables_frio.p11m, guantes_portero_deformables.p11m, guantes_portero_estaticos.p11m) (<ID>.p11m; 73, jugador_ps2_a_p11m.py, textura piel 0 + kit 6685 Manchester United + botin + inner PES 6 adaptado (0x65 c54/c55 + textura), filtro manga larga/media larga)
+  body/                  cuerpos de jugador PES 2011 PS2 .p11m (+ manos_deformables.p11m, manos_deformables_frio.p11m, guantes_portero_deformables.p11m, guantes_portero_estaticos.p11m) (<ID>.p11m; 73, jugador_ps2_a_p11m.py, textura piel 0 + kit 6685 Manchester United + botin + inner PES 6 adaptado (0x65 c54/c55 + textura), filtro manga larga/media larga)
+  animations/
+    body/                animaciones PS2 .p11m (212, solo SKEL + ANIM v2, sin geometria)
   stadiums/              estadios convertidos .p11m (<ID>.p11m)
   players/
     faces/               caras .p11m (<ID>.p11m)
@@ -13,7 +15,7 @@ assets/
     bodies/              cuerpos .p11m (<ID>.p11m)
     kits/               equipaciones .p11m
   players_ps2/
-    bodies/              cuerpos PS2 .p11m (73)
+    bodies/              cuerpos PS2 .p11m sin texturas (73)
     animations/          animaciones PS2 .p11m (212)
     faces/               caras PS2 .p11m (1681: 1501-3100 + 8699-8779)
     hair/                pelos PS2 .p11m (1600: 3568-5167)

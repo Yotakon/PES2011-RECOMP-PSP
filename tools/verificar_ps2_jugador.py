@@ -71,7 +71,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bodies", default=os.path.join(ROOT, "assets/players_ps2/bodies"))
-    ap.add_argument("--anims", default=os.path.join(ROOT, "assets/players_ps2/animations"))
+    ap.add_argument("--anims", default=os.path.join(ROOT, "assets/animations/body"))
     ap.add_argument("--faces", default=os.path.join(ROOT, "assets/players_ps2/faces"))
     ap.add_argument("--hair", default=os.path.join(ROOT, "assets/players_ps2/hair"))
     a = ap.parse_args()
