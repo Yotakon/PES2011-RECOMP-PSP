@@ -31,6 +31,9 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <pthread.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #include "ge_vk_spv.h"
 
 /* Vulkan is resolved at run time through the system's libvulkan.so: every call below is a function
@@ -415,9 +418,14 @@ typedef struct {
     VkCommandPool pool;
     VkFence fence;
     VkBuffer vbuf, stage, tstage;
+    VkBuffer rawbuf, idx16buf, idx32buf;
     VkDeviceMemory vmem, smem, tmem;
+    VkDeviceMemory rawmem, idx16mem, idx32mem;
     void *vmap, *smap, *tmap;
+    void *rawmap, *idx16map, *idx32map;
     VkDeviceSize voff, ssize, toff, vsize;
+    VkDeviceSize rawsize, idx16size, idx32size;
+    int direct_started;
     VkDeviceSize xoff;               /* bytes written so far */
     VkCommandBuffer upcb;            /* the frame's texture uploads: one command buffer, one submit */
     VkCommandBuffer dcb[8];          /* the draws' command buffers, made once and reused: allocating them
@@ -725,7 +733,7 @@ static void vk_write_sets(gl_tex *e) {
  * read as raw bytes by ge_pull.vert. One set per frame slot: the buffer changes with the slot. */
 static void vk_write_frame_set1(vk_frame *f) {
     VkDescriptorBufferInfo b0 = { G.xfbuf, 0, VK_XF_BLOCK };
-    VkDescriptorBufferInfo b1 = { f->vbuf, 0, f->vsize };
+    VkDescriptorBufferInfo b1 = { f->rawbuf, 0, VK_WHOLE_SIZE };
     VkWriteDescriptorSet w[2] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
     w[0].dstSet = f->set1; w[0].dstBinding = 0; w[0].descriptorCount = 1;
     w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC; w[0].pBufferInfo = &b0;
@@ -1649,6 +1657,13 @@ static int vk_init_frames(void) {
         if (vk_make_buffer(vstart, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &f->vbuf, &f->vmem, &f->vmap) != 0) return -1;
         f->vsize = vstart;
+        f->rawsize = (VkDeviceSize)2 << 20;
+        f->idx16size = (VkDeviceSize)512 << 10;
+        f->idx32size = (VkDeviceSize)64 << 10;
+        if (vk_make_buffer(f->rawsize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &f->rawbuf, &f->rawmem, &f->rawmap) != 0) return -1;
+        if (vk_make_buffer(f->idx16size, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, &f->idx16buf, &f->idx16mem, &f->idx16map) != 0) return -1;
+        if (vk_make_buffer(f->idx32size, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, &f->idx32buf, &f->idx32mem, &f->idx32map) != 0) return -1;
+        f->direct_started = 0;
         {
             VkDescriptorSetAllocateInfo ai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
             ai.descriptorPool = G.dpool; ai.descriptorSetCount = 1; ai.pSetLayouts = &G.dsl1;
@@ -1698,6 +1713,7 @@ static void vk_frame_ready(void) {
     f->dcb_n = 0;
     f->voff = 0;
     f->toff = 0;
+    f->direct_started = 0;
 
     f->ready = 1;
 }
@@ -2231,8 +2247,9 @@ static int gl_full_clear(const gl_cmd *cmd) {
 typedef struct {
     int tgt; VkPipeline pipe; VkDescriptorSet set; VkBuffer vbuf; VkDeviceSize vbase;
     VkDescriptorSet s1;              /* this frame slot's set 1 */
-    VkDeviceSize rawbase, idxbase16, idxbase32; /* raw verts / index arrays of this flush in the slot's vertex buffer */
-    VkDeviceSize ibuf;               /* index buffer bound (offset in the slot's vertex buffer) */
+    VkBuffer idx16buf, idx32buf;     /* this frame slot's index buffers */
+    VkDeviceSize rawbase, idxbase16, idxbase32; /* bases of this flush (0: raw/indices are direct per-frame buffers) */
+    VkBuffer ibuf;                   /* index buffer bound (slot's idx16/idx32 buffer) */
     int have_ib, ibuf16;
     VkDeviceSize xbase;              /* this flush's first block in the ring */
     uint32_t xoff;                   /* the dynamic offset bound for binding 1 */
@@ -2395,7 +2412,10 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, G.pl, 1, 1, &rs->s1, 1, &xoff);
         rs->xoff = xoff; rs->have_s1 = 1;
     }
-    pc.raw[0] = st->pull ? (uint32_t)(rs->rawbase + cmd->raw_base) : 0;
+    /* El desplazamiento variable de cada primitiva va en baseVertex de vkCmdDrawIndexed:
+     * asi pc.raw.x queda fijo (0) y no hay que reenviar push constants en cada dibujo cuando
+     * el resto del estado no cambia. */
+    pc.raw[0] = 0;
     pc.raw[1] = st->pull ? cmd->raw_stride : 0;
     pc.raw[2] = (st->pull && st->pull_through) ? 1u : 0u;
     pc.raw[3] = 0;
@@ -2405,12 +2425,14 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
     }
     if (st->pull) {
         const int idx16 = cmd->idx16;
-        const VkDeviceSize ibase = idx16 ? rs->idxbase16 : rs->idxbase32;
-        if (!rs->have_ib || rs->ibuf != ibase || rs->ibuf16 != idx16) {
-            vkCmdBindIndexBuffer(cb, rs->vbuf, ibase, idx16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
-            rs->ibuf = ibase; rs->ibuf16 = idx16; rs->have_ib = 1;
+        const VkBuffer ibuf = idx16 ? rs->idx16buf : rs->idx32buf;
+        const VkDeviceSize ibase = 0;
+        if (!rs->have_ib || rs->ibuf != ibuf || rs->ibuf16 != idx16) {
+            vkCmdBindIndexBuffer(cb, ibuf, ibase, idx16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+            rs->ibuf = ibuf; rs->ibuf16 = idx16; rs->have_ib = 1;
         }
-        vkCmdDrawIndexed(cb, cmd->count, 1, cmd->first, 0, 0);
+        const uint32_t stride = cmd->raw_stride ? cmd->raw_stride : 1u;
+        vkCmdDrawIndexed(cb, cmd->count, 1, cmd->first, (int32_t)(cmd->raw_base / stride), 0);
     } else {
         vkCmdDraw(cb, cmd->count, 1, cmd->first, 0);
     }
@@ -2434,6 +2456,8 @@ typedef struct {
     gl_state settled[2];             /* base_st after gl_settle_opaque, per vopaque result */
     uint8_t settled_ok[2];
     int last_ncmds, last_vopaque;    /* previous pull command used this settled state */
+    int flat_expand, topo, corner_list, direct_idx;  /* derivados de c/f/type, fijos en los aciertos */
+    uint32_t raw_align;
 } gl_pull_cache;
 static gl_pull_cache g_pullc;
 static void pull_cache_drop(void) { g_pullc.valid = 0; }
@@ -2564,11 +2588,7 @@ static void gl_flush(void) {
     vk_frame_ready();
     vk_frame *f = &G.fr[G.fidx];
     const VkDeviceSize vbytes = (VkDeviceSize)g_nverts * sizeof(gl_vert);
-    const VkDeviceSize rbytes = (VkDeviceSize)g_nraw;
-    const VkDeviceSize ibytes16 = (VkDeviceSize)g_nidx16 * 2u;
-    const VkDeviceSize ibytes32 = (VkDeviceSize)g_nidx32 * 4u;
-    const VkDeviceSize bytes = vbytes + ((rbytes + 15) & ~(VkDeviceSize)15) +
-                               ((ibytes16 + 15) & ~(VkDeviceSize)15) + ((ibytes32 + 15) & ~(VkDeviceSize)15);
+    const VkDeviceSize bytes = (vbytes + 15) & ~(VkDeviceSize)15;
     /* Room for this flush in the slot's vertex buffer. A frame that needs more than the buffer grows
      * it once (a queue wait, once) instead of waiting the GPU every frame; a mid-frame wrap (several
      * flushes in one frame) waits, and it is counted so the log says whether it happens. */
@@ -2581,9 +2601,8 @@ static void gl_flush(void) {
             if (vk_make_buffer(need, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &f->vbuf, &f->vmem, &f->vmap) != 0) return;
             f->vsize = need;
-            vk_write_frame_set1(f);
             g_vgrow++;
-            fprintf(stderr, "ge_vk: vertex buffer %llu MB (%d grows)\n", (unsigned long long)(need >> 20), g_vgrow);
+            fprintf(stderr, "ge_vk: vertex buffer (CPU) %llu MB (%d grows)\n", (unsigned long long)(need >> 20), g_vgrow);
         } else {
             vk_wait_idle();                       /* mid-frame wrap: earlier flush of this frame is in flight */
             g_vwrap++;
@@ -2594,12 +2613,6 @@ static void gl_flush(void) {
     for (uint32_t i = 0; i < g_ncmds; i++) gl_stretch_2d(&g_cmds[i]);
     const VkDeviceSize vbase = f->voff;
     if (vbytes) memcpy((char *)f->vmap + vbase, G.verts, (size_t)vbytes);
-    const VkDeviceSize rawBase = vbase + ((vbytes + 15) & ~(VkDeviceSize)15);
-    if (rbytes) memcpy((char *)f->vmap + rawBase, g_raw, (size_t)rbytes);
-    const VkDeviceSize idxBase16 = rawBase + ((rbytes + 15) & ~(VkDeviceSize)15);
-    if (ibytes16) memcpy((char *)f->vmap + idxBase16, g_idx16, (size_t)ibytes16);
-    const VkDeviceSize idxBase32 = idxBase16 + ((ibytes16 + 15) & ~(VkDeviceSize)15);
-    if (ibytes32) memcpy((char *)f->vmap + idxBase32, g_idx32, (size_t)ibytes32);
     f->voff += bytes;
     /* The skinned blocks of this flush go into the frame's region; the draw binds its own. */
     const VkDeviceSize xbytes = (VkDeviceSize)g_xf_nblocks * VK_XF_BLOCK;
@@ -2620,7 +2633,8 @@ static void gl_flush(void) {
     }
     vk_rs rs = { 0 };
     rs.vbuf = f->vbuf; rs.vbase = vbase; rs.s1 = f->set1; rs.xoff = ~0u;
-    rs.rawbase = rawBase; rs.idxbase16 = idxBase16; rs.idxbase32 = idxBase32;
+    rs.idx16buf = f->idx16buf; rs.idx32buf = f->idx32buf;
+    rs.rawbase = 0; rs.idxbase16 = 0; rs.idxbase32 = 0;
     rs.xbase = xbase;
     GL_T(3);                         /* vertex copy */
     VkCommandBuffer cb;
@@ -2631,7 +2645,7 @@ static void gl_flush(void) {
         VkCommandBufferAllocateInfo ai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
         ai.commandPool = f->pool; ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ai.commandBufferCount = 1;
         if (vkAllocateCommandBuffers(G.dev, &ai, &cb) != VK_SUCCESS) {
-            g_ncmds = g_nverts = g_nidx16 = g_nidx32 = g_nraw = g_xf_nblocks = 0; g_xf_last1 = -1; g_flush_seq++;
+            g_ncmds = g_nverts = g_xf_nblocks = 0; g_xf_last1 = -1; g_flush_seq++;
             return;
         }
     }
@@ -2677,7 +2691,7 @@ static void gl_flush(void) {
     GL_T(4);                         /* record + submit */
     g_gl_flushes++;
     g_gl_ns[0] += g_ncmds;           /* reused as a command counter */
-    g_ncmds = g_nverts = g_nidx16 = g_nidx32 = g_nraw = g_xf_nblocks = 0;
+    g_ncmds = g_nverts = g_xf_nblocks = 0;
     g_xf_last1 = -1;
     g_flush_seq++;
 }
@@ -2686,70 +2700,69 @@ GE_STAGE static int gl_state_of(const draw_ctx *c, uint32_t type, gl_state *out)
     const int through = (int)((S.cmd[C_VTYPE] >> 23) & 1);
     const int screen = through || type == 6;     /* sprites are projected on the CPU */
 
-    gl_state st;
-    memset(&st, 0, sizeof st);                   /* padding too: states are compared with memcmp */
-    st.bone = -1;                                /* no block: the draw reads the zero one */
+    gl_state *st = out;
+    memset(st, 0, sizeof *st);                   /* padding too: states are compared with memcmp */
+    st->bone = -1;                               /* no block: the draw reads the zero one */
     const uint32_t fbp = ((S.cmd[C_FBW] & 0xFF0000u) << 8) | S.cmd[C_FBP];
     gl_target *tg = gl_find_target(fbp, 1);
     if (!tg) return 0;
     tg->drawn_at = G.tick + 1;
-    st.fbo = (int)(tg - G.target) + 1;
-    st.sx0 = c->sx0; st.sy0 = c->sy0; st.sx1 = c->sx1; st.sy1 = c->sy1;
-    st.wide = G.wide;
-    st.screen2d = screen;
+    st->fbo = (int)(tg - G.target) + 1;
+    st->sx0 = c->sx0; st->sy0 = c->sy0; st->sx1 = c->sx1; st->sy1 = c->sy1;
+    st->wide = G.wide;
+    st->screen2d = screen;
     if (!screen && g_xf_prim) {          /* the matrix and the mode travel in the draw's block */
-        st.gx = g_xf_prim;
-        st.bone = g_xf_bone;
+        st->gx = g_xf_prim;
+        st->bone = g_xf_bone;
     }
     const float pad = (float)(G.wide - 480) / 2.0f;
     if (screen) {
-        st.xf[0] = 1; st.xf[2] = 1; st.zf[0] = 1;
+        st->xf[0] = 1; st->xf[2] = 1; st->zf[0] = 1;
     } else {
-        st.xf[0] = vp_xscale();
-        st.xf[1] = f24(S.cmd[C_VPXCENTER]) - (float)(S.cmd[C_OFFSETX] & 0xFFFF) / 16.0f;
-        st.xf[2] = f24(S.cmd[C_VPYSCALE]);
-        st.xf[3] = f24(S.cmd[C_VPYCENTER]) - (float)(S.cmd[C_OFFSETY] & 0xFFFF) / 16.0f;
-        st.zf[0] = f24(S.cmd[C_VPZSCALE]);
-        st.zf[1] = f24(S.cmd[C_VPZCENTER]);
+        st->xf[0] = vp_xscale();
+        st->xf[1] = f24(S.cmd[C_VPXCENTER]) - (float)(S.cmd[C_OFFSETX] & 0xFFFF) / 16.0f;
+        st->xf[2] = f24(S.cmd[C_VPYSCALE]);
+        st->xf[3] = f24(S.cmd[C_VPYCENTER]) - (float)(S.cmd[C_OFFSETY] & 0xFFFF) / 16.0f;
+        st->zf[0] = f24(S.cmd[C_VPZSCALE]);
+        st->zf[1] = f24(S.cmd[C_VPZCENTER]);
     }
-    st.flat = !c->gouraud;
-    st.tex_size[0] = st.tex_size[1] = 1;
+    st->flat = !c->gouraud;
+    st->tex_size[0] = st->tex_size[1] = 1;
     /* The same triangles the software raster drops (draw_triangle): never sprites, clears or 2D. */
     if (g_cull_mode && (S.cmd[C_CULLENABLE] & 1) && !c->clear && !through && type >= 3 && type <= 5)
-        st.cull = ((int)(S.cmd[C_CULL] & 1) ^ (g_cull_mode == 2)) ? 1 : 2;
+        st->cull = ((int)(S.cmd[C_CULL] & 1) ^ (g_cull_mode == 2)) ? 1 : 2;
     if (c->clear) {
-        st.clear = 1; st.clear_color = c->clear_color; st.clear_alpha = c->clear_alpha; st.clear_depth = c->clear_depth;
+        st->clear = 1; st->clear_color = c->clear_color; st->clear_alpha = c->clear_alpha; st->clear_depth = c->clear_depth;
     } else {
         if (c->textured) {
             /* A cache miss uploads a texture, which flushes the queued commands: do it
              * before anything is queued under the new state. */
-            st.tex = gl_texture(c);
-            if (st.tex) {
-                st.clamp_u = c->tex.clamp_u; st.clamp_v = c->tex.clamp_v;
-                st.tex_size[0] = (float)c->tex.w; st.tex_size[1] = (float)c->tex.h;
-                st.tex_func = c->tex_func; st.tex_alpha = c->tex_alpha; st.linear = c->linear; st.mip = c->nmip > 0; st.min_linear = c->min_linear;
-                if (c->tex_func == 2) st.env = c->env & 0xFFFFFFu;
+            st->tex = gl_texture(c);
+            if (st->tex) {
+                st->clamp_u = c->tex.clamp_u; st->clamp_v = c->tex.clamp_v;
+                st->tex_size[0] = (float)c->tex.w; st->tex_size[1] = (float)c->tex.h;
+                st->tex_func = c->tex_func; st->tex_alpha = c->tex_alpha; st->linear = c->linear; st->mip = c->nmip > 0; st->min_linear = c->min_linear;
+                if (c->tex_func == 2) st->env = c->env & 0xFFFFFFu;
             }
         }
-        if (c->atest) { st.atest = 1; st.atest_func = c->atest_func; st.atest_ref = c->atest_ref; st.atest_mask = c->atest_mask; }
-        if (c->ztest) { st.ztest = 1; st.ztest_func = c->ztest_func; st.zwrite = c->zwrite; }
+        if (c->atest) { st->atest = 1; st->atest_func = c->atest_func; st->atest_ref = c->atest_ref; st->atest_mask = c->atest_mask; }
+        if (c->ztest) { st->ztest = 1; st->ztest_func = c->ztest_func; st->zwrite = c->zwrite; }
         if (c->blend) {
-            st.blend = 1; st.blend_a = c->blend_a; st.blend_b = c->blend_b; st.blend_eq = c->blend_eq;
-            if (c->blend_a >= 10 || c->blend_b >= 10) st.fix = (c->blend_a >= 10 ? c->fix_a : c->fix_b) & 0xFFFFFFu;
+            st->blend = 1; st->blend_a = c->blend_a; st->blend_b = c->blend_b; st->blend_eq = c->blend_eq;
+            if (c->blend_a >= 10 || c->blend_b >= 10) st->fix = (c->blend_a >= 10 ? c->fix_a : c->fix_b) & 0xFFFFFFu;
         }
-        st.mask = c->write_mask;
-        if (c->fog) st.fog_col = c->fog_col;
+        st->mask = c->write_mask;
+        if (c->fog) st->fog_col = c->fog_col;
         /* The target is RGBA8, so the quantization is ours, and it is right only for a pixel that
          * nothing is mixed into: unblended draws, and the opaque pixels of ordinary alpha blending
          * (a match frame is drawn entirely with blending on). */
         const int over = c->blend && c->blend_a == 2 && c->blend_b == 3 && c->blend_eq == 0;
         if (c->dither && c->fb_fmt == 1 && (!c->blend || over)) {
-            st.dither = over ? 2 : 1;
-            for (int y = 0; y < 4; y++) st.dmx[y] = (uint16_t)S.cmd[C_DITHER0 + y];
+            st->dither = over ? 2 : 1;
+            for (int y = 0; y < 4; y++) st->dmx[y] = (uint16_t)S.cmd[C_DITHER0 + y];
         }
     }
 
-    *out = st;                                   /* whole bytes: compared with memcmp */
     return 1;
 }
 
@@ -2778,23 +2791,63 @@ static int reserve_u32(uint32_t **p, uint32_t *cap, uint32_t need) {
     return 1;
 }
 
-static int reserve_u16(uint16_t **p, uint32_t *cap, uint32_t need) {
-    if (need <= *cap) return 1;
-    uint32_t nc = *cap ? *cap : 1024u;
-    while (nc < need) { if (nc > (1u << 30)) return 0; nc <<= 1; }
-    uint16_t *q = (uint16_t *)realloc(*p, (size_t)nc * sizeof *q);
-    if (!q) return 0;
-    *p = q; *cap = nc;
+/* Direct frame buffers: raw vertices and index arrays live in the slot's mapped buffers
+ * from the moment the PRIM is decoded; nothing is copied again in gl_flush. They grow on
+ * demand with the current frame's data preserved. */
+static void vk_direct_begin(void) {
+    vk_frame *f = &G.fr[G.fidx];
+    if (f->direct_started) return;
+    if (!f->ready) vk_frame_ready();
+    f->direct_started = 1;
+    g_raw = (uint8_t *)f->rawmap; g_raw_cap = (uint32_t)f->rawsize;
+    g_idx16 = (uint16_t *)f->idx16map; g_idx16_cap = (uint32_t)(f->idx16size / 2u);
+    g_idx32 = (uint32_t *)f->idx32map; g_idx32_cap = (uint32_t)(f->idx32size / 4u);
+    g_nraw = g_nidx16 = g_nidx32 = 0;
+}
+static int vk_raw_reserve(uint32_t need) {
+    vk_frame *f = &G.fr[G.fidx];
+    if ((VkDeviceSize)need <= f->rawsize) return 1;
+    VkDeviceSize want = 1;
+    while (want < (VkDeviceSize)need * 2) want <<= 1;
+    vk_wait_idle();
+    VkBuffer nb; VkDeviceMemory nm; void *nmap;
+    if (vk_make_buffer(want, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &nb, &nm, &nmap) != 0) return 0;
+    if (g_nraw) memcpy(nmap, f->rawmap, g_nraw);
+    vk_free_buffer(&f->rawbuf, &f->rawmem);
+    f->rawbuf = nb; f->rawmem = nm; f->rawmap = nmap; f->rawsize = want;
+    g_raw = (uint8_t *)nmap; g_raw_cap = (uint32_t)want;
+    vk_write_frame_set1(f);
+    fprintf(stderr, "ge_vk: raw buffer %llu MB\n", (unsigned long long)(want >> 20));
     return 1;
 }
-
-static int reserve_bytes(uint8_t **p, uint32_t *cap, uint32_t need) {
-    if (need <= *cap) return 1;
-    uint32_t nc = *cap ? *cap : 65536u;
-    while (nc < need) { if (nc > (1u << 30)) return 0; nc <<= 1; }
-    uint8_t *q = (uint8_t *)realloc(*p, (size_t)nc);
-    if (!q) return 0;
-    *p = q; *cap = nc;
+static int vk_idx16_reserve(uint32_t need) {
+    vk_frame *f = &G.fr[G.fidx];
+    if ((VkDeviceSize)need * 2u <= f->idx16size) return 1;
+    VkDeviceSize want = 1;
+    while (want < (VkDeviceSize)need * 4u) want <<= 1;
+    vk_wait_idle();
+    VkBuffer nb; VkDeviceMemory nm; void *nmap;
+    if (vk_make_buffer(want, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, &nb, &nm, &nmap) != 0) return 0;
+    if (g_nidx16) memcpy(nmap, f->idx16map, (size_t)g_nidx16 * 2u);
+    vk_free_buffer(&f->idx16buf, &f->idx16mem);
+    f->idx16buf = nb; f->idx16mem = nm; f->idx16map = nmap; f->idx16size = want;
+    g_idx16 = (uint16_t *)nmap; g_idx16_cap = (uint32_t)(want / 2u);
+    fprintf(stderr, "ge_vk: idx16 buffer %llu KB\n", (unsigned long long)(want >> 10));
+    return 1;
+}
+static int vk_idx32_reserve(uint32_t need) {
+    vk_frame *f = &G.fr[G.fidx];
+    if ((VkDeviceSize)need * 4u <= f->idx32size) return 1;
+    VkDeviceSize want = 1;
+    while (want < (VkDeviceSize)need * 8u) want <<= 1;
+    vk_wait_idle();
+    VkBuffer nb; VkDeviceMemory nm; void *nmap;
+    if (vk_make_buffer(want, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, &nb, &nm, &nmap) != 0) return 0;
+    if (g_nidx32) memcpy(nmap, f->idx32map, (size_t)g_nidx32 * 4u);
+    vk_free_buffer(&f->idx32buf, &f->idx32mem);
+    f->idx32buf = nb; f->idx32mem = nm; f->idx32map = nmap; f->idx32size = want;
+    g_idx32 = (uint32_t *)nmap; g_idx32_cap = (uint32_t)(want / 4u);
+    fprintf(stderr, "ge_vk: idx32 buffer %llu KB\n", (unsigned long long)(want >> 10));
     return 1;
 }
 
@@ -2862,20 +2915,47 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
      * is an existing shader matter and is kept unchanged here. A strip/fan with native topology
      * needs n indices instead of 3*(n-2), and a primitive restart index separates merged
      * strips/fans. */
-    const int flat = !c->gouraud;
-    const int flat_expand = flat && (type == 4 || type == 5);
-    const int topo = flat ? 0 : (type == 4 ? 1 : type == 5 ? 2 : 0);
+    int flat_expand, topo, corner_list, direct_idx;
+    uint32_t raw_align;
+    if (from_cache) {
+        const gl_pull_cache *k = &g_pullc;
+        flat_expand = k->flat_expand; topo = k->topo;
+        corner_list = k->corner_list; direct_idx = k->direct_idx;
+        raw_align = k->raw_align;
+    } else {
+        const int flat = !c->gouraud;
+        flat_expand = flat && (type == 4 || type == 5);
+        topo = flat ? 0 : (type == 4 ? 1 : type == 5 ? 2 : 0);
+        corner_list = f->idx || flat_expand;
+        direct_idx = f->idx && !flat_expand;   /* índice nativo: se lee ip dos veces, sin g_corners */
+        raw_align = (uint32_t)f->size;
+        if (raw_align & 1u) raw_align <<= 2; else if (raw_align & 3u) raw_align <<= 1;
+        if (raw_align < 4u) raw_align = 4u;
+        g_pullc.flat_expand = flat_expand; g_pullc.topo = topo;
+        g_pullc.corner_list = corner_list; g_pullc.direct_idx = direct_idx;
+        g_pullc.raw_align = raw_align;
+    }
     const uint32_t nidx = (type == 3 || flat_expand) ? ntri * 3u : n;
-    const uint32_t cap_idx = nidx + (topo ? 1u : 0u);
-    const int corner_list = f->idx || flat_expand;
-    const int direct_idx = f->idx && !flat_expand;   /* índice nativo: se lee ip dos veces, sin g_corners */
     uint32_t vmin = 0, vmax = n - 1;
     if (direct_idx) {
         /* Dominant case (u16-indexed list/strip/fan): one tight loop for min/max; the second
          * pass reads the index buffer again and writes the vertex numbers straight to g_idx. */
         uint32_t mn = UINT32_MAX, mx = 0;
         if (f->idx == 2) {
-            for (uint32_t i = 0; i < nidx; i++) {
+            uint32_t i = 0;
+#if defined(__aarch64__)
+            if (((uintptr_t)ip & 1u) == 0) {
+                const uint16_t *sp = (const uint16_t *)(const void *)ip;
+                uint16x8_t vmn = vdupq_n_u16(0xFFFFu), vmx = vdupq_n_u16(0u);
+                for (; i + 8u <= nidx; i += 8u) {
+                    const uint16x8_t v = vld1q_u16(sp + i);
+                    vmn = vminq_u16(vmn, v);
+                    vmx = vmaxq_u16(vmx, v);
+                }
+                mn = vminvq_u16(vmn); mx = vmaxvq_u16(vmx);
+            }
+#endif
+            for (; i < nidx; i++) {
                 const uint32_t sv = (uint32_t)rdu16(ip + i * 2u);
                 if (sv < mn) mn = sv;
                 if (sv > mx) mx = sv;
@@ -2928,8 +3008,7 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
     uint32_t ambient = 0;
     if (from_cache) {
         /* A flush here would reset the blocks this cache points at: let draw_prim redo it fresh. */
-        if (g_ncmds >= GL_MAX_CMDS || g_nidx16 + g_nidx32 + cap_idx > GL_MAX_IDX ||
-            g_nraw + raw_bytes + 8u > GL_MAX_RAW) return 0;
+        if (g_ncmds >= GL_MAX_CMDS) return 0;
         bst = &g_pullc.base_st;
         bi = g_pullc.xf_bone;
         mode = g_pullc.xf_mode;
@@ -2941,10 +3020,10 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
         g_pullc.valid = 0;
         if (!gl_state_of(c, type, &st)) return 1;
         if (!g_cmds && !(g_cmds = (gl_cmd *)malloc(sizeof(gl_cmd) * GL_MAX_CMDS))) { g_xf_prim = 0; return 0; }
-        /* Room for this draw in the flush being built (a full flush or command table starts another). */
-        if (g_ncmds >= GL_MAX_CMDS || g_nidx16 + g_nidx32 + cap_idx > GL_MAX_IDX || g_nraw + raw_bytes + 8u > GL_MAX_RAW) {
+        /* Room for this draw in the flush being built (a full command table starts another). */
+        if (g_ncmds >= GL_MAX_CMDS) {
             gl_flush();
-            if (g_nidx16 + g_nidx32 + cap_idx > GL_MAX_IDX || g_nraw + raw_bytes + 8u > GL_MAX_RAW) return 0;
+            if (g_ncmds >= GL_MAX_CMDS) return 0;
         }
         g_xf_prim = mode; g_xf_bone = -1;
         bi = xf_block_new(sh, f->col >= 4, mode, f, (uint32_t)f->size, c->textured, sh->ambient);
@@ -2967,12 +3046,11 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
     /* Cada trozo crudo empieza en un multiplo del tamano de vertice (y de 4): asi los indices
      * pueden ser numeros de vertice relativos a la base del comando y el shader multiplica por
      * el paso (pc.raw.y), en vez de multiplicar por vertice en la CPU. */
-    uint32_t align = vsz;
-    if (align & 1u) align <<= 2; else if (align & 3u) align <<= 1;
-    if (align < 4u) align = 4u;
+    const uint32_t align = raw_align;
+    vk_direct_begin();
     const uint32_t old_raw = g_nraw;
     const uint32_t raw_start = (old_raw + align - 1u) / align * align;
-    if (!reserve_bytes(&g_raw, &g_raw_cap, raw_start + raw_bytes + 4u)) { g_xf_prim = 0; return 0; }
+    if (!vk_raw_reserve(raw_start + raw_bytes + 4u)) { g_xf_prim = 0; return 0; }
     if (raw_start > old_raw) memset(g_raw + old_raw, 0, raw_start - old_raw);
     /* ¿Hace falta saber si el alfa de los vértices es 255 para gl_settle_opaque? */
     const int alpha_of_tex = bst->tex && bst->tex_alpha && bst->tex_func != 1;
@@ -3056,10 +3134,10 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
     const uint32_t pad16 = (idx16 && !merge && (g_nidx16 & 1u)) ? 1u : 0u;
     const uint32_t idx_start = (idx16 ? g_nidx16 : g_nidx32) + pad16;
     if (idx16) {
-        if (!reserve_u16(&g_idx16, &g_idx16_cap, idx_start + need_idx)) { g_nraw = old_raw; g_xf_prim = 0; return 0; }
+        if (!vk_idx16_reserve(idx_start + need_idx)) { g_nraw = old_raw; g_xf_prim = 0; return 0; }
         if (pad16) g_idx16[g_nidx16] = 0;
     } else {
-        if (!reserve_u32(&g_idx32, &g_idx32_cap, idx_start + need_idx)) { g_nraw = old_raw; g_xf_prim = 0; return 0; }
+        if (!vk_idx32_reserve(idx_start + need_idx)) { g_nraw = old_raw; g_xf_prim = 0; return 0; }
     }
     const uint32_t base_v = (raw_start - cmd_base) / vsz;
 #define FILL_INDEX(T, D) do { \
@@ -3096,7 +3174,14 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
             memcpy(dp, ip, (size_t)nidx * 2u);
         } else if (((uintptr_t)ip & 1u) == 0) {
             const uint16_t *const sp = (const uint16_t *)(const void *)ip;
-            for (uint32_t i = 0; i < nidx; i++) dp[i] = (uint16_t)((uint32_t)sp[i] + _base);
+            const uint16_t b16 = (uint16_t)_base;
+            uint32_t i = 0;
+#if defined(__aarch64__)
+            const uint16x8_t vb = vdupq_n_u16(b16);
+            for (; i + 8u <= nidx; i += 8u)
+                vst1q_u16(dp + i, vaddq_u16(vld1q_u16(sp + i), vb));
+#endif
+            for (; i < nidx; i++) dp[i] = (uint16_t)(sp[i] + b16);
         } else {
             for (uint32_t i = 0; i < nidx; i++) dp[i] = (uint16_t)(_base + (uint32_t)rdu16(ip + i * 2u));
         }
@@ -3403,6 +3488,7 @@ void pes11_vk_swap(void) {
         if (sr != VK_SUCCESS) fprintf(stderr, "ge_vk: vkQueueSubmit (fin de cuadro) devolvio %d\n", (int)sr);
     }
     f->ready = 0;
+    f->direct_started = 0;
     G.fidx = (G.fidx + 1) % VK_NFRAMES;
     VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
     pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &G.sc_done[idx]; pi.swapchainCount = 1; pi.pSwapchains = &G.sc; pi.pImageIndices = &idx;
@@ -3516,7 +3602,7 @@ static void mem_dump(const char *why) {
 }
 
 
-int pes11_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
+static int gl_present_sync(uint32_t display_addr, int win_w, int win_h) {
     (void)win_w; (void)win_h;
     static int finish = -1;
     if (finish < 0) finish = getenv("PES11_GPU_FINISH") != NULL;
@@ -3542,6 +3628,7 @@ int pes11_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
      * (sin esto se acumulaban command buffers hasta agotar el driver en pruebas largas). */
     vkQueueWaitIdle(G.queue);
     G.fr[G.fidx].ready = 0;
+    G.fr[G.fidx].direct_started = 0;
     G.fidx = (G.fidx + 1) % VK_NFRAMES;
     return 1;
 #endif
@@ -3574,6 +3661,29 @@ int pes11_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
         gl_finish_report((t1 - t0) / 1e6, (gl_now() - t1) / 1e6);
     }
     return 1;
+}
+
+static void gl_present_job(uint64_t a, uint64_t b) {
+    (void)gl_present_sync((uint32_t)a, (int)(a >> 32), (int)b);
+}
+
+int pes11_ge_gl_present(uint32_t display_addr, int win_w, int win_h) {
+    static int async = -1;
+    if (async < 0) {
+        const char *e = getenv("PES11_VK_ASYNC_PRESENT");
+        if (e && *e) async = atoi(e) != 0;
+        else
+#ifdef PES11_VK_HEADLESS
+            async = 1;                           /* el APK ya presenta en el hilo del GE (show_job) */
+#else
+            async = 0;
+#endif
+    }
+    if (async && ge_elsewhere()) {
+        pes11_ge_post(gl_present_job, (uint64_t)display_addr | ((uint64_t)(uint32_t)win_w << 32), (uint64_t)(uint32_t)win_h);
+        return 1;
+    }
+    return gl_present_sync(display_addr, win_w, win_h);
 }
 
 void pes11_ge_gl_present_pixels(const uint32_t *rgba, int win_w, int win_h) {

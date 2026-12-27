@@ -281,12 +281,15 @@ static void tex_hash(texture *t) {
     }
     const size_t bytes = (size_t)t->bufw * (size_t)t->h * (size_t)(t->fmt == 8 ? 4 : BITS[t->fmt & 7]) / 8;
     uint64_t acc = 1469598103934665603ull;
-    if (bytes >= 8)
+    if (bytes >= 8) {
+        for (int i = 0; i < 48; i++)
+            __builtin_prefetch(t->data + (bytes - 8) * (size_t)i / 47, 0, 3);
         for (int i = 0; i < 48; i++) {
             uint64_t v;
             memcpy(&v, t->data + (bytes - 8) * (size_t)i / 47, 8);
             acc = (acc ^ v) * 1099511628211ull;
         }
+    }
     /* The game's glyph caches (128x128, 4-bit, menu text) gain a character in place, a few hundred
      * bytes the samples rarely hit: small 4-bit textures are hashed whole, once per vblank and
      * address. */

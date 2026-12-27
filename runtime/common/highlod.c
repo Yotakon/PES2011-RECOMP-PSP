@@ -12,6 +12,7 @@
 #include <psprecomp/mem.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #define LOD_TABLE 0x08AD67A0u
 #define LOD_ALTO  0x0884F140u
@@ -22,6 +23,14 @@ static const uint32_t k_lod_orig[6] = {
 };
 
 void pes11_highlod_enable(void) {
+    /* Por defecto se deja la tabla original del EBOOT (LOD por distancia del juego): el parche
+     * de LOD alto forzado multiplica las primitivas y la CPU del guest en los planos de camara
+     * alejados (panorama del estadio). PES11_HIGHLOD=1 lo activa como antes. */
+    const char *e = getenv("PES11_HIGHLOD");
+    if (!e || !*e || *e == '0') {
+        fprintf(stderr, "[highlod] inactivo: LOD original del juego (PES11_HIGHLOD=1 fuerza LOD alto)\n");
+        return;
+    }
     uint32_t v[6];
     int orig = 1, alto = 1;
     for (int i = 0; i < 6; i++) {
