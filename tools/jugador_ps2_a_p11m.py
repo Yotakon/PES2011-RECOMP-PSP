@@ -779,9 +779,11 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, dat
                 ti = ndx_skin
             elif node_id in (0x68, 0x6B) and ndx_kit is not None:
                 ti = ndx_kit
-            elif accesorios and node_id in (0x71, 0x6C) and ndx_kit is not None:
+            elif accesorios and node_id in (0x71, 0x6C, 0x7B) and ndx_kit is not None:
                 # 0x71 (polaina, muñequeras, cintas) y 0x6C (brazalete) se
-                # colorean con zonas de color del atlas de kit (UV de kit).
+                # colorean con zonas de color del atlas de kit (UV de kit);
+                # 0x7B es la malla de guantes para el frio sobre las manos
+                # normales, siempre negra (ver base_color abajo).
                 ti = ndx_kit
             elif node_id == 0x70 and ndx_boot is not None:
                 ti = ndx_boot
@@ -790,8 +792,10 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, dat
             # GS 2011 PS2 (dump 130952, ejemplo: jugador LOD 0 1232, g138-g156):
             # ABE=1 ALPHA=0x44 (src-over) y TEST ate=1 atst=GREATER aref=0 (descarta alfa 0).
             mat_by_key[key] = len(mats)
+            color = ((0.05, 0.05, 0.05, 1.0) if (accesorios and node_id == 0x7B)
+                     else (1.0, 1.0, 1.0, 1.0))
             mats.append(("n%04x_c%02d" % (node_id, cat), 0, 1, 1, 1, ti,
-                         raw_flags & 0xFFFFFF, 0, node_id, cat, (1.0, 1.0, 1.0, 1.0)))
+                         raw_flags & 0xFFFFFF, 0, node_id, cat, color))
         if sin_overlays and mats[mat_by_key[key]][5] == 0xFFFFFFFF:
             continue
         try:
@@ -1258,7 +1262,7 @@ def main():
     ap.add_argument("--sin-overlays", action="store_true",
                     help="omite trozos sin textura (impresiones/overlays dinamicos) solo para previa")
     ap.add_argument("--accesorios", action="store_true",
-                    help="incluye accesorios 0x71/0x6C (polaina, muñequeras, cintas, brazalete) con textura de kit; sin --ocultar se dibujan todos")
+                    help="incluye accesorios 0x71/0x6C (polaina, muñequeras, cintas, brazalete) con textura de kit y guantes 0x7B negros; sin --ocultar se dibujan todos")
     ap.add_argument("--vif", action="store_true",
                     help="inspecciona la cadena VIF del modelo (no convierte)")
     ap.add_argument("--chunk", type=lambda x: int(x, 0), default=None,

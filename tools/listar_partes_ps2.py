@@ -94,7 +94,7 @@ IDENT = {
     (0x71, 33): "accesorio: cinta fina/vendaje de muneca izquierda (UV kit u 0.986..0.998)",
     (0x71, 34): "accesorio: cinta fina/vendaje de muneca derecha",
     (0x79, 17): "overlay dinamico: torso delantero, capa 2 (misma caja que 0x6a c06)",
-    (0x7B, 1): "guantes para el frio/portero (ambas manos, 2 trozos; rigidos a mano 17/18)",
+    (0x7B, 1): "guantes para el frio: malla sobre las manos normales, siempre negros (rigidos a mano 17/18)",
     (0x7B, 31): "guantes de portero: puños/cinchas (ambas munecas, x±282..314)",
     (0x7C, 0): "overlay dinamico (UV 0..1): espalda torso (solo cuerpos 1185-1187)",
     (0x7C, 16): "overlay dinamico (UV 0..1): pecho",

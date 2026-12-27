@@ -58,6 +58,53 @@ def main():
         sys.exit("el cuerpo no tiene textura de kit embebida: conviertelo con --kit ID")
     s = p6["sections"][si]
     vi = p6["indices"][s["first_index"]:s["first_index"] + s["index_count"]]
+    # Ajuste al cuello de la camiseta destino: perfil del borde superior del
+    # cuello (n0068_c30) por sector angular (radio interior y altura del borde).
+    # Por debajo del borde la banda se mete dentro del cuello (no lo atraviesa);
+    # por encima se mantiene visible.
+    cx, cz = 0.0, 2.0
+    rim = {}
+    if a.tipo == "cuello":
+        col = [v for sec in g["sections"] if mats[sec[0]]["name"] == "n0068_c30"
+               for v in g["verts"][sec[3]:sec[3] + sec[4]]]
+        if not col:
+            sys.exit("el cuerpo no tiene cuello n0068_c30 para ajustar la banda")
+        import math
+        bins = {}
+        for v in col:
+            ang = math.degrees(math.atan2(v[2] - cz, v[0] - cx))
+            b = round(ang / 15.0) * 15
+            bins.setdefault(b, []).append(v)
+        for b, ps in bins.items():
+            top = max(p[1] for p in ps)
+            band = [p for p in ps if p[1] >= top - 8.0]
+            rmin = min(math.hypot(p[0] - cx, p[2] - cz) for p in band)
+            rim[b] = (top, rmin)
+        # rellena sectores vacios con el vecino mas cercano
+        for k in range(-180, 181, 15):
+            if k not in rim:
+                cand = min(rim, key=lambda x: abs(((x - k + 180) % 360) - 180))
+                rim[k] = rim[cand]
+
+    def ajustar_cuello(pos):
+        import math
+        x, y, z = pos
+        ang = math.degrees(math.atan2(z - cz, x - cx))
+        b = round(ang / 15.0) * 15
+        if b == 180:
+            b = -180
+        top, rmin = rim[b]
+        r = math.hypot(x - cx, z - cz)
+        # Toda la banda por dentro del radio interior del cuello (margen 2.5 u):
+        # no puede cruzar el cuello ni la camisa; el borde superior asoma por
+        # encima del cuello pero sin salirse de su abertura.
+        allowed = max(1.0, rmin - 2.5)
+        if r > allowed and r > 1e-6:
+            f = allowed / r
+            x = cx + (x - cx) * f
+            z = cz + (z - cz) * f
+        return (x, y, z)
+
     verts = list(g["verts"])
     indices = []
     secs = []
@@ -81,6 +128,8 @@ def main():
         if u in uniq:
             continue
         pos, n, uv, rgba, j, w = p6["vertices"][u]
+        if a.tipo == "cuello":
+            pos = ajustar_cuello(pos)
         js = list(j) + [0] * (4 - len(j))
         ws = list(w) + [0] * (4 - len(w))
         wt = [int(round(x * 32)) for x in ws]
