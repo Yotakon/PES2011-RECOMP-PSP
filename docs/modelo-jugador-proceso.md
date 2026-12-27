@@ -161,7 +161,33 @@ delgado y de menor poligonía; el PSP **no trae tacos** (los añade Kitserver co
 el botín PS2) ni inner. La cara/pelo PSP (1534/3601, `int16/32` = misma escala
 de modelo) se montan igual: identidad en el hueso 16.
 
-## 4. Comprobaciones rápidas
+## 4. Que piezas lee el modelo y cuales faltan
+
+- **Lo que lee P11VK hoy:** todas las secciones presentes en el `.p11m` que se le pasa
+  (`render_mesh_load` / `render_mesh_load_mounted`); ademas, las piezas hijas (cara,
+  pelo) solo si se pasan en `render_mount` / `--cara` `--pelo`. No hay todavia
+  seleccion por jugador (ni manifiesto jugador→cuerpo/kit/piel/cara/pelo/botin ni
+  lectura de la configuracion de manga/medias/accesorios/overlays).
+- **Fuente 1232:** bloque 0 de la entrada PS2 = **51 pares (nodo, categoria)** y 62
+  trozos. **Asset `assets/body/1232.p11m` = 21 pares** (19 de la fuente + inner
+  `0x65 c54/c55`): kit base (`0x68 c0/c3/c7/c8/c10/c12/c24/c30`, `0x6b c3/c20`),
+  piel visible con manga larga (`0x65 c0/c2/c5/c28/c29/c30/c32`), botin+**tacos**
+  (`0x70 c0/c37`) e inner.
+- **Omitidos a proposito en la previa (`--sin-overlays` y `--ocultar`)**: overlays
+  (`0x6a c6`, `0x6d c15`, `0x6e c13/14`, `0x79 c17`, `0x82 c3/4`, `0x41a c9/10`),
+  accesorios (`0x6c c21/23` brazalete, `0x71 c11/28/29/33/34`, `0x7b c1/31` guantes),
+  y variantes de configuracion que no toca la manga/medias elegidas (piel
+  `0x65 c3/4/9/22/23/25/26/27`, manga corta `0x68 c4`, `0x6b c4/21/22/23`, media
+  `0x68 c9`). Para cargarlas: convertir sin `--sin-overlays`, sin los `--ocultar` de
+  esas variantes y con `--accesorios` (las UV de overlays fuera de 0..1 quedan
+  pendientes de textura dinamica).
+- **Respuesta:** el modelo carga bien todas las piezas que contiene el `.p11m` (y los
+  tacos), pero **no** lee aun por si solo todas las piezas que deberia cargar para un
+  jugador concreto: falta el manifiesto/selector por jugador y los assets completos
+  con variantes y overlays. La forma geometrica (seccion 3) es la correcta para la
+  configuracion de los 73 assets actuales.
+
+## 5. Comprobaciones rápidas
 
 ```sh
 # 73 cuerpos + 212 animaciones + caras/pelos
