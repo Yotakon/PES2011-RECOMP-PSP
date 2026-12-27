@@ -730,7 +730,18 @@ def exportar_obj_modelo(afs, rid, path):
     return 0
 
 
-def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, datos=None):
+def parse_ocultar(items):
+    """['0x65:3,4,9', ...] -> {0x65: {3,4,9}}"""
+    out = {}
+    for it in (items or []):
+        nodo, _, cats = it.partition(":")
+        n = int(nodo, 0)
+        out.setdefault(n, set()).update(int(c, 0) for c in cats.split(",") if c)
+    return out
+
+
+def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, datos=None,
+              ocultar=None):
     bs, rawlen = read_blocks(afs, rid)
     if len(bs) < 1 or len(bs[0]) <= 0x80:
         raise ValueError("entrada %d: sin bloque de modelo" % rid)
@@ -760,6 +771,8 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, dat
         if node_i >= len(node_ids):
             raise ValueError("trozo %d: nodo %d fuera" % (ci, node_i))
         node_id = node_ids[node_i]
+        if ocultar and cat in ocultar.get(node_id, ()):
+            continue
         key = (node_id, cat)
         if key not in mat_by_key:
             if node_id == 0x65 and ndx_skin is not None:
@@ -1235,6 +1248,9 @@ def main():
     ap.add_argument("--kit", type=int, metavar="ID", help="entrada K de kit a incrustar (p. ej. 6685)")
     ap.add_argument("--piel", type=int, metavar="TONO", help="tono de piel 0..11 (entrada 6383)")
     ap.add_argument("--botin", metavar="PNG", help="PNG 256x256 del botin simple a incrustar")
+    ap.add_argument("--ocultar", action="append", default=[], metavar="NODO:CATS",
+                    help="oculta trozos por (nodo, categoria), p.ej. --ocultar 0x65:3,4,9 "
+                         "--ocultar 0x68:9 (variantes de piel/medias que atraviesan el kit)")
     ap.add_argument("--sin-overlays", action="store_true",
                     help="omite trozos sin textura (impresiones/overlays dinamicos) solo para previa")
     ap.add_argument("--vif", action="store_true",
@@ -1285,7 +1301,8 @@ def main():
         for rid in ids:
             try:
                 raw, info = convertir(afs, rid, kit=a.kit, piel=a.piel, botin=a.botin,
-                                      sin_overlays=a.sin_overlays)
+                                      sin_overlays=a.sin_overlays,
+                                      ocultar=parse_ocultar(a.ocultar))
                 ruta = os.path.join(a.todos, "%d.p11m" % rid)
                 escribir_p11m(ruta, raw)
                 m = P.read_p11m(ruta)
@@ -1305,7 +1322,8 @@ def main():
     if not a.id or not a.salida:
         ap.error("hacen falta ID y SALIDA (o --lista / --todos DIR)")
     raw, info = convertir(afs, int(a.id), kit=a.kit, piel=a.piel, botin=a.botin,
-                          sin_overlays=a.sin_overlays)
+                          sin_overlays=a.sin_overlays,
+                          ocultar=parse_ocultar(a.ocultar))
     escribir_p11m(a.salida, raw)
     print("ID %d -> %s: %d verts, %d tris, %d secs, %d mats, %d tex, %d B"
           " (degenerados omitidos %d, verificado=%s)" % (
