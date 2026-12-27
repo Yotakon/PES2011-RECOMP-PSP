@@ -141,10 +141,19 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
     los guantes para el frio.
   - Banda del cuello: negro de PES 6 (`0x71 c16`) adaptado dentro del cuello de
     la camiseta (`injertar_accesorio_pes6.py --tipo cuello`).
-- **Inner (camiseta/manga interior):** se toma de PES 6 pero **se adapta**; no
-  puede pasar tal cual. En PES 6 PC `tools/p6m/add_inner.py` crea las piezas
-  nodo `0x65` cats 54/55 duplicando la piel de brazo (cats 3/31) y de muñeca
-  (cats 34/35) con desplazamiento radial (-4..-1.5 u, menor junto al hombro) y
-  reutilizando la UV de piel. En el cuerpo PES 2011 PS2 hay que adaptarlo a sus
-  categorias de piel de brazo/muñeca (`0x65 c04/c22/c23/c26-c29`), a la UV/atlas
-  de kit que corresponda y a la configuracion de manga; pendiente de implementar.
+- **Inner (camiseta/manga interior) — implementado (`tools/injertar_inner_pes6.py`):**
+  adaptacion directa de PES 6 (`add_inner.py` + `inner.c`):
+  - `0x65 c54`: copia de la piel de brazos `0x65 c04` con triangulos `max|x|>=140`,
+    desplazamiento radial `off=-4+5.5*clamp((|x|-175)/25,0,1)`;
+  - `0x65 c55`: copia de las muñecas `0x65 c26/c27` con el mismo offset, cortada en
+    `|x|<=298` (INNER_CUFF); el tramo de piel tras el puño son las nativas
+    `0x65 c28/c29` (equiv. cat 56 de PES 6); si el cuerpo no las trae se
+    genera `0x65 c56` recortando c26/c27 en `|x|>=298` (igual que PES 6);
+  - UV cilindricas por triangulo (`arm_axis`/`arm_uv` de inner.c, costura con u+1);
+  - textura 128x256 propia: color dominante de las mangas del kit
+    (`pes6_inner_dominant`, en kit 6685 = `#d62c31`) x `inner_shade` de
+    `PES6-RECOMP-PSP/runtime/common/inner_shade.h` (160 = sin cambio).
+  - Los 73 `assets/bodies/*.p11m` llevan c54/c55 + textura inner embebida; para
+    usarlo la configuracion muestra c54/c55 y oculta la piel tapada
+    (`0x65 c04/c26/c27` y variantes de brazo). Previa de demo manga corta + inner:
+    `assets/reference/previa_inner_1232.png` (c54 372 v/124 t, c55 120 v/40 t).

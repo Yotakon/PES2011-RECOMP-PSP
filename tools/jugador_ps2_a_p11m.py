@@ -777,7 +777,8 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, dat
         if key not in mat_by_key:
             if node_id == 0x65 and ndx_skin is not None:
                 ti = ndx_skin
-            elif node_id in (0x68, 0x6B) and ndx_kit is not None:
+            elif node_id in (0x68, 0x6B, 0x0) and ndx_kit is not None:
+                # 0x0: kit del cuerpo 1193 (mismo atlas/UV que 0x68)
                 ti = ndx_kit
             elif accesorios and node_id in (0x71, 0x6C, 0x7B) and ndx_kit is not None:
                 # 0x71 (polaina, muñequeras, cintas) y 0x6C (brazalete) se
