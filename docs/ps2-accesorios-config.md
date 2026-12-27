@@ -91,8 +91,9 @@ vendaje de dedo, tobillera ni pantalon largo. En PES 6 PS2 existian en `0x71`
 
 PES 2011 PS2 no la trae. Se extrae de PES 6 PS2 `body0996.p6m`, nodo `0x71`
 categoria 16: 45 v / 51 tri, y 587..670, x ±40.4, z -43.9..36.0; UV
-u 0.9395..0.9980 v 0.2216..0.3078 sobre el atlas de kit (se colorea con la zona
-de color del kit, p. ej. rojo en el kit 6685). Herramienta:
+u 0.9395..0.9980 v 0.2216..0.3078 sobre el atlas de kit, pero en PES 6 esa zona
+es negra: la banda es **siempre negra** (en PES 2011 esa UV cae sobre tela del
+kit, por eso se fuerza color negro 0.05 y la textura solo da sombreado). Herramienta:
 `tools/injertar_accesorio_pes6.py CUERPO.p11m BODY0996.p6m --tipo cuello --salida OUT.p11m`.
 Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
 `assets/reference/previa_rooney_1232_cuello_pes6.png`.

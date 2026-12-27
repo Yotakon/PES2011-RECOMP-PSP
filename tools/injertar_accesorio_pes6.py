@@ -5,7 +5,8 @@ PES 2011 PS2 no trae banda del cuello. PES 6 PS2 (cuerpo 0996, convertido a P6M)
 la trae en el nodo 0x71, categoria 16 (45 vertices, 51 triangulos, y 587..670,
 x±40.4, z -43.9..36.0). Sus UV (u 0.9395..0.9980, v 0.2216..0.3078) caen sobre
 el atlas de kit, igual que los demas accesorios 0x71 (polaina, muñequeras,
-cintas): el color sale de la zona de color del kit (en el kit 6685, rojo).
+cintas): en PES 6 esa zona del kit es negra: la banda es siempre negra, asi que se
+fuerza color negro (0.05) con la textura solo como sombreado.
 
 La pieza se copia con esqueleto de 19 huesos y unidades /16 comunes a PES 6 y
 PES 2011; el cuerpo destino debe tener el atlas de kit embebido (--kit).
@@ -68,7 +69,11 @@ def main():
     mats2 = [(x["name"], x["shader"], x["blend"], x["atest_ref"], x["cull"], x["tex_index"],
               x["flags"], x["src_tex_id"], x["src_slot"], x["src_chunk"],
               tuple(x["base_color"])) for x in mats]
-    mats2.append((a.tipo + "_pes6", 0, 1, 1, 1, kit_idx, 0, 0, node, cat, (1.0, 1.0, 1.0, 1.0)))
+    # El snood de PES 6 usa una zona del atlas de kit que alli es negra; el atlas
+    # de PES 2011 no tiene esa zona (cae sobre tela del kit), asi que se fuerza
+    # color negro (la textura solo aporta el sombreado).
+    color = (0.05, 0.05, 0.05, 1.0) if a.tipo == "cuello" else (1.0, 1.0, 1.0, 1.0)
+    mats2.append((a.tipo + "_pes6", 0, 1, 1, 1, kit_idx, 0, 0, node, cat, color))
     uniq = {}
     base_v = len(verts)
     base_i = len(indices)
