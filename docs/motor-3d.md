@@ -205,3 +205,20 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
   `aux32_TODO_VERIFICAR=299` en 8914; V3-32/V3-16/V2-16/V4-16 no cambian.
 - Sigue pendiente: flags `+0x40` (solo se conoce el byte de categoria), alpha test y
   cull reales, LOD/BOUNDS, camara del juego, texturas ausentes y bloques auxiliares.
+
+## Materiales de jugador según el GS (26/12/2026)
+
+- **Dump GS 130952 (vista cercana, PCSX2):** todos los draws de jugador (cuerpo
+  g138–g162, cara g150/g151/g152, pelo g156 y segunda figura) usan `prim=0x7C`
+  (tira indexada), `TME=1`, `TCC=1`, `ABE=1`, filtro linear,
+  `TEST ate=1 atst=GREATER aref=0 afail=KEEP zte=1 ztst=GEQUAL` y
+  `ALPHA=0x44` (`src-over`: `(Cs-Cd)*As/128+Cd`). `TFX` es 0 (modulate, alfa de
+  vértice 0x80) o 3 (decal, alfa de textura; los vértices llevan alfa 0).
+- **Implementado:** `jugador_ps2_a_p11m.py` y `cara_pelo_ps2_a_p11m.py` escriben
+  `blend=1` y `atest_ref=1` (descarta alfa 0) en esos materiales; `render.c`
+  activa la prueba de alpha de `mesh.frag` cuando `atest_ref != 0`. `cull=1` de
+  los conversores no lo aplica el motor ni se deduce del GS (el GS no hace culling).
+- **Pruebas:** `1187` con kit 6685 y piel 6, `1501` y `3568` regenerados y
+  verificados; PPM 320×240 de `1187` cambia en 19 bytes al activar la mezcla
+  (antes opaco) y `8885` sigue idéntico bit a bit. `assets/players_ps2/`
+  regenerado completo.

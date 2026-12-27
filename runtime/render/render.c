@@ -1331,7 +1331,8 @@ int render_frame_scene_quads(render_engine *e, const render_instance *inst, uint
             pc.uv_xf[0] = 1.0f; pc.uv_xf[1] = 1.0f;
             pc.uv_xf[2] = 0.0f; pc.uv_xf[3] = 0.0f;
             pc.params[0] = mat->atest_ref / 255.0f;
-            pc.params[1] = 0.0f;    /* alpha test desactivado hasta validar MATL en PES 2011 */
+            /* atest_ref = 0 sin test; 1 = GS ATST GREATER, AREF 0 (descarta alfa 0) */
+            pc.params[1] = mat->atest_ref ? 1.0f : 0.0f;
             const VkPipeline want = mat->pipe;
             if (want != cur_pipe) { p_vkCmdBindPipeline(e->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, want); cur_pipe = want; }
             p_vkCmdBindDescriptorSets(e->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, e->pl, 0, 1, &mat->set, 0, NULL);

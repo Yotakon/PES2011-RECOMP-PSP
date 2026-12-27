@@ -770,8 +770,10 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, dat
                 ti = ndx_boot
             else:
                 ti = 0xFFFFFFFF
+            # GS 2011 PS2 (dump 130952, todos los draws de cuerpo): ABE=1 ALPHA=0x44
+            # (src-over) y TEST ate=1 atst=GREATER aref=0 (descarta alfa 0).
             mat_by_key[key] = len(mats)
-            mats.append(("n%04x_c%02d" % (node_id, cat), 0, 0, 0, 1, ti,
+            mats.append(("n%04x_c%02d" % (node_id, cat), 0, 1, 1, 1, ti,
                          raw_flags & 0xFFFFFF, 0, node_id, cat, (1.0, 1.0, 1.0, 1.0)))
         if sin_overlays and mats[mat_by_key[key]][5] == 0xFFFFFFFF:
             continue
@@ -911,7 +913,8 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, dat
         ("normales", "negadas (PS2 opuesta a PSP, medido en PES6; validar en PES 2011)"),
         ("pesos", "u16 relativos sin normalizar (12 bits originales; suma 4093..4096)"),
         ("tabla2", "slots t2: marco/padre de +0x18; L_m * T1[padre] = T1[marco] comprobado"),
-        ("faltan", "texturas de kit/piel, categoria/estado de material PS2 y LOD bajo"),
+        ("estado_material", "GS 130952: blend=1 ALPHA=0x44, atest_ref=1 (ATST GREATER, AREF 0)"),
+        ("faltan", "LOD bajo y montaje en hueso 0x10 (pendiente de verificar contra el GS)"),
     ]
     skel_bytes = P.build_skel(sk["bones"])
     if datos is not None:

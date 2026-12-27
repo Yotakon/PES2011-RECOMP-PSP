@@ -172,7 +172,9 @@ def reconstruir_modelo(m, textura_idx, blend):
         key = (node_id, cat)
         if key not in mat_by_key:
             mat_by_key[key] = len(mats)
-            mats.append(("n%04x_c%02d" % (node_id, cat), 0, blend, 0, 1,
+            # GS 2011 PS2 (dump 130952, draws g150/g151/g152/g156 de cara y pelo):
+            # ABE=1 ALPHA=0x44 (src-over) y TEST ate=1 atst=GREATER aref=0.
+            mats.append(("n%04x_c%02d" % (node_id, cat), 0, 1, 1, 1,
                          textura_idx, raw_flags & 0xFFFFFF, 0, node_id, cat,
                          (1.0, 1.0, 1.0, 1.0)))
         runs = J.ps2_triangle_runs(m, c, size)
@@ -308,9 +310,8 @@ def convertir(afs, rid, lod=0):
         m = bs[0]
         lod1 = None
     mips, min_a, tex_det = decodificar_textura(bs, tipo)
-    blend = 1 if min_a < 255 else 0
     verts, indices, secciones, mats, bounds, stats, chunks = reconstruir_modelo(
-        m, 0, blend)
+        m, 0, 1)
     texs = [(rid, 128, 128, 0, lod, mips)]
     mn, mx = bounds
     kv = [
@@ -328,6 +329,7 @@ def convertir(afs, rid, lod=0):
         ("normales_cero", stats["normal_cero"]),
         ("secciones", len(secciones)),
         ("materiales", len(mats)),
+        ("estado_material", "GS 130952: blend=1 ALPHA=0x44, atest_ref=1 (ATST GREATER, AREF 0)"),
         ("texturas", 1),
         ("textura", tex_det),
         ("textura_alfa_min", min_a),

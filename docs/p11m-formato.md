@@ -97,8 +97,11 @@ bloque van en little-endian:
   `first_vertex`, `vertex_count`, `topology` (3 = triángulos), `source_slot`,
   `source_chunk`.
 - **MATL (2, v1):** `u32 n` + `n` registros `<32s9I4f`: nombre (32 B), shader (0 =
-  estadio con luz horneada en color de vértice), blend (0 opaco, 1 alfa), atest_ref,
-  cull (0 ninguno, 1 trasera, 2 delantera), tex_index (0xFFFFFFFF = sin textura),
+  estadio con luz horneada en color de vértice), blend (0 opaco, 1 alfa: en los
+  materiales de jugador PS2 equivale al `ALPHA=0x44` de GS, `Cs*As + Cd*(1-As)`),
+  atest_ref (0 = sin prueba; valor 1..255 descarta fragmentos con alfa < ref/255;
+  el `TEST ate=1 atst=GREATER aref=0` de GS es `atest_ref=1`), cull (0 ninguno,
+  1 trasera, 2 delantera), tex_index (0xFFFFFFFF = sin textura),
   flags crudos del trozo (`+0x40`), src_tex_id (ID PSP original), src_slot, src_chunk,
   color base RGBA f32x4.
 - **TEX (3, v1):** `u32 n` + `n` registros `<6I`: `tex_id`, `w`, `h`, `format`
