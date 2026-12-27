@@ -398,7 +398,7 @@ typedef struct {
     int32_t tm[4], at[4];
     float env2[4];
     uint32_t dither[4];
-    uint32_t raw[4];                 /* x: byte offset of the draw's raw vertices (GPU vertex pull) */
+    uint32_t raw[4];                 /* x: byte offset of the draw's raw vertices; y: vertex stride */
 } vk_pc;
 /* What the device takes; == sizeof(vk_pc) unless it is one of the rare ones with 128 bytes. */
 static uint32_t g_pc_bytes = sizeof(vk_pc);
@@ -2045,7 +2045,7 @@ static inline uint64_t gl_now(void) {
  * a mobile driver (measured on Adreno 610) every write to a vertex buffer in
  * mid-frame costs ~0.7 ms, however it is done (glBufferData, glBufferSubData
  * or an unsynchronized map): ~200 batches made a match frame take 180 ms. */
-typedef struct { gl_state st; uint32_t first, count; uint32_t raw_base; int idx16; } gl_cmd;
+typedef struct { gl_state st; uint32_t first, count; uint32_t raw_base, raw_stride; int idx16; } gl_cmd;
 #define GL_MAX_CMDS 16384
 static gl_cmd *g_cmds;
 static uint32_t g_ncmds, g_nverts;
@@ -2396,7 +2396,7 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
         rs->xoff = xoff; rs->have_s1 = 1;
     }
     pc.raw[0] = st->pull ? (uint32_t)(rs->rawbase + cmd->raw_base) : 0;
-    pc.raw[1] = 0;
+    pc.raw[1] = st->pull ? cmd->raw_stride : 0;
     pc.raw[2] = (st->pull && st->pull_through) ? 1u : 0u;
     pc.raw[3] = 0;
     if (!rs->have_pc || memcmp(&rs->pc, &pc, sizeof pc)) {
@@ -2479,7 +2479,7 @@ GE_STAGE static void gl_settle_opaque(gl_state *st, const gl_vert *v, uint32_t c
 /* One place where a draw command enters the flush queue: same state as the previous command simply
  * grows it (CPU-decoded vertices and GPU vertex-pull draws share this). */
 GE_STAGE static void gl_cmd_push(const gl_state *st, uint32_t first, uint32_t count, uint32_t raw_base,
-                                 int idx16, int allow_merge) {
+                                 uint32_t raw_stride, int idx16, int allow_merge) {
     if (allow_merge && g_ncmds && memcmp(st, &g_cmds[g_ncmds - 1].st, sizeof *st) == 0) {
         g_cmds[g_ncmds - 1].count += count;
     } else {
@@ -2487,6 +2487,7 @@ GE_STAGE static void gl_cmd_push(const gl_state *st, uint32_t first, uint32_t co
         g_cmds[g_ncmds].first = first;
         g_cmds[g_ncmds].count = count;
         g_cmds[g_ncmds].raw_base = raw_base;
+        g_cmds[g_ncmds].raw_stride = raw_stride;
         g_cmds[g_ncmds].idx16 = idx16;
         g_ncmds++;
     }
@@ -2537,9 +2538,10 @@ static void pull_check(void) {
             if (c->st.topo && (c->idx16 ? v == 0xFFFFu : v == 0xFFFFFFFFu)) continue;   /* primitive restart */
             if (v > maxidx) maxidx = v;
             if (v >= 65535u) high++;
-            if ((uint64_t)c->raw_base + v >= g_nraw || c->raw_base + v < c->raw_base) {
-                fprintf(stderr, "[pullcheck] vb=%llu cmd %u k %u: raw_base %u idx %u g_nraw %u idx16=%d\n",
-                        (unsigned long long)psp_display_vblanks(), i, k, c->raw_base, v, g_nraw, c->idx16);
+            const uint64_t abs = (uint64_t)c->raw_base + (uint64_t)v * c->raw_stride;
+            if (abs >= g_nraw || abs < c->raw_base) {
+                fprintf(stderr, "[pullcheck] vb=%llu cmd %u k %u: raw_base %u stride %u idx %u g_nraw %u idx16=%d\n",
+                        (unsigned long long)psp_display_vblanks(), i, k, c->raw_base, c->raw_stride, v, g_nraw, c->idx16);
                 fflush(stderr); abort();
             }
         }
@@ -2760,9 +2762,10 @@ static inline void gl_put_vert(gl_vert *o, const svert *v, int through) {
 /* ---- GPU vertex pull ----------------------------------------------------------------------------
  * The raw PSP vertices are copied into the frame's GPU buffer (compact stride: one copy of the first
  * morph target a vertex) and the primitive becomes an indexed triangle list whose indices are the
- * byte offsets of the source vertices relative to the draw's raw base (a push constant). ge_pull.vert
- * decodes position, colour, normal, weights and texture coordinates and does the transform, so the
- * CPU does not decode or expand anything here. */
+ * source vertex numbers relative to the command's raw base; the shader multiplies by the vertex
+ * stride (push constants) to get the byte offset. ge_pull.vert decodes position, colour, normal,
+ * weights and texture coordinates and does the transform, so the CPU does not decode or expand
+ * anything here. */
 
 static int reserve_u32(uint32_t **p, uint32_t *cap, uint32_t need) {
     if (need <= *cap) return 1;
@@ -2864,30 +2867,34 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
     const uint32_t nidx = (type == 3 || flat_expand) ? ntri * 3u : n;
     const uint32_t cap_idx = nidx + (topo ? 1u : 0u);
     const int corner_list = f->idx || flat_expand;
+    const int direct_idx = f->idx && !flat_expand;   /* índice nativo: se lee ip dos veces, sin g_corners */
     uint32_t vmin = 0, vmax = n - 1;
-    if (corner_list) {
+    if (direct_idx) {
+        /* Dominant case (u16-indexed list/strip/fan): one tight loop for min/max; the second
+         * pass reads the index buffer again and writes the vertex numbers straight to g_idx. */
+        uint32_t mn = UINT32_MAX, mx = 0;
+        if (f->idx == 2) {
+            for (uint32_t i = 0; i < nidx; i++) {
+                const uint32_t sv = (uint32_t)rdu16(ip + i * 2u);
+                if (sv < mn) mn = sv;
+                if (sv > mx) mx = sv;
+            }
+        } else {
+            for (uint32_t i = 0; i < nidx; i++) {
+                const uint32_t sv = pull_src(f, ip, i);
+                if (sv < mn) mn = sv;
+                if (sv > mx) mx = sv;
+            }
+        }
+        vmin = mn; vmax = mx;
+    } else if (corner_list) {
         if (!reserve_u32(&g_corners, &g_corners_cap, nidx)) return 0;
         uint32_t k = 0;
         vmin = UINT32_MAX; vmax = 0;
 #define PULL_CORNER(I) do { uint32_t _s = (I); \
                             g_corners[k++] = _s; \
                             if (_s < vmin) vmin = _s; if (_s > vmax) vmax = _s; } while (0)
-        if (!flat_expand && f->idx == 2) {
-            /* Dominant case (u16-indexed strip/fan/list): read the index buffer in one tight loop. */
-            uint32_t mn = UINT32_MAX, mx = 0;
-            for (uint32_t i = 0; i < nidx; i++) {
-                const uint32_t sv = (uint32_t)rdu16(ip + i * 2u);
-                g_corners[i] = sv;
-                if (sv < mn) mn = sv;
-                if (sv > mx) mx = sv;
-            }
-            vmin = mn; vmax = mx;
-        } else if (type == 3) {
-            for (uint32_t i = 0; i < nidx; i++)
-                PULL_CORNER(f->idx ? pull_src(f, ip, i) : i);
-        } else if (!flat_expand) {        /* native strip/fan with an index list: raw source indices */
-            for (uint32_t i = 0; i < nidx; i++) PULL_CORNER(pull_src(f, ip, i));
-        } else if (type == 4) {           /* flat strip: expanded triangles, as before */
+        if (type == 4) {                  /* flat strip: expanded triangles, as before */
             for (uint32_t i = 0; i + 2 < n; i++) {
                 PULL_CORNER(f->idx ? pull_src(f, ip, i + (i & 1)) : i + (i & 1));
                 PULL_CORNER(f->idx ? pull_src(f, ip, i + 1 - (i & 1)) : i + 1 - (i & 1));
@@ -2910,7 +2917,7 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
     if (span > 0xFFFFFFFFull || raw_bytes64 > GL_MAX_RAW) return 0;
     const uint32_t raw_bytes = (uint32_t)raw_bytes64;
     const uint32_t vaddr = S.vaddr + vmin * (uint32_t)ostride;
-    const uint8_t *vp = (const uint8_t *)psp_mem_ptr(vaddr, (uint32_t)span);
+    const uint8_t *vp = ge_host_ptr(vaddr, (uint32_t)span);
     if (!vp) return 0;
 
     gl_state st;
@@ -2955,8 +2962,15 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
         bst = &st;
     }
 
+    const uint32_t vsz = (uint32_t)f->size;
+    /* Cada trozo crudo empieza en un multiplo del tamano de vertice (y de 4): asi los indices
+     * pueden ser numeros de vertice relativos a la base del comando y el shader multiplica por
+     * el paso (pc.raw.y), en vez de multiplicar por vertice en la CPU. */
+    uint32_t align = vsz;
+    if (align & 1u) align <<= 2; else if (align & 3u) align <<= 1;
+    if (align < 4u) align = 4u;
     const uint32_t old_raw = g_nraw;
-    const uint32_t raw_start = (old_raw + 3u) & ~3u;
+    const uint32_t raw_start = (old_raw + align - 1u) / align * align;
     if (!reserve_bytes(&g_raw, &g_raw_cap, raw_start + raw_bytes + 4u)) { g_xf_prim = 0; return 0; }
     if (raw_start > old_raw) memset(g_raw + old_raw, 0, raw_start - old_raw);
     /* ¿Hace falta saber si el alfa de los vértices es 255 para gl_settle_opaque? */
@@ -3015,28 +3029,26 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
         }
         pst = &g_pullc.settled[vopaque];
     }
-    /* Index entries are byte offsets into the raw slice; u16 whenever the whole draw's raw span stays
-     * below the 0xFFFF restart value (almost all draws), with u32 for the rare large ones. Merging
-     * with the previous same-state command is only possible if the combined span also fits its index
-     * width; a strip/fan merge inserts the restart index (0xFFFF / 0xFFFFFFFF) between primitives. */
-    const uint32_t raw_max_off = (uint32_t)((uint64_t)(vmax - vmin) * (uint64_t)f->size);
-    const uint32_t raw_end = raw_start + raw_max_off;
+    /* Index entries are vertex numbers relative to the command's raw base (the shader multiplies
+     * by the stride); u16 whenever the combined vertex range stays below the 0xFFFF restart value,
+     * with u32 for the rare large ones. A strip/fan merge inserts the restart index between
+     * primitives. */
+    const uint32_t raw_max_idx = vmax - vmin;
     int merge = 0, idx16 = 0;
     uint32_t cmd_base = raw_start;
     const int fast_merge = from_cache && g_pullc.last_ncmds == (int)g_ncmds && g_pullc.last_ncmds > 0 &&
                            g_pullc.last_vopaque == vopaque;
-    if (fast_merge) {
+    const int prev_ok = g_ncmds && g_cmds[g_ncmds - 1].raw_stride == vsz &&
+                        raw_start >= g_cmds[g_ncmds - 1].raw_base;
+    if (prev_ok) {
         const gl_cmd *prev = &g_cmds[g_ncmds - 1];
-        if (!prev->idx16 || raw_end - prev->raw_base <= 65534u) {
-            merge = 1; cmd_base = prev->raw_base; idx16 = prev->idx16;
-        }
-    } else if (g_ncmds && memcmp(pst, &g_cmds[g_ncmds - 1].st, sizeof *pst) == 0) {
-        const gl_cmd *prev = &g_cmds[g_ncmds - 1];
-        if (!prev->idx16 || raw_end - prev->raw_base <= 65534u) {
+        const uint32_t bv = (raw_start - prev->raw_base) / vsz;
+        const int fits = !prev->idx16 || (uint64_t)bv + raw_max_idx <= 65534u;
+        if (fits && (fast_merge || memcmp(pst, &prev->st, sizeof *pst) == 0)) {
             merge = 1; cmd_base = prev->raw_base; idx16 = prev->idx16;
         }
     }
-    if (!merge) idx16 = pull_u16_wanted() && raw_max_off <= 65534u;
+    if (!merge) idx16 = pull_u16_wanted() && raw_max_idx <= 65534u;
     const int sep = merge && topo;
     const uint32_t need_idx = nidx + (uint32_t)sep;
     /* New u16 commands start on an even index so their binding offset is 4-byte aligned too. */
@@ -3048,24 +3060,51 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
     } else {
         if (!reserve_u32(&g_idx32, &g_idx32_cap, idx_start + need_idx)) { g_nraw = old_raw; g_xf_prim = 0; return 0; }
     }
-    const uint32_t relbase = raw_start - cmd_base, vsz = (uint32_t)f->size;
+    const uint32_t base_v = (raw_start - cmd_base) / vsz;
 #define FILL_INDEX(T, D) do { \
         uint32_t _k = 0; \
         if (sep) (D)[_k++] = (T)(idx16 ? 0xFFFFu : 0xFFFFFFFFu); \
-        if (corner_list) { \
-            const uint32_t _base = relbase - vmin * vsz; \
-            for (uint32_t i = 0; i < nidx; i++) (D)[_k + i] = (T)(_base + g_corners[i] * vsz); \
+        if (direct_idx) { \
+            const uint32_t _base = base_v - vmin; \
+            if (f->idx == 2) { \
+                for (uint32_t i = 0; i < nidx; i++) \
+                    (D)[_k + i] = (T)(_base + (uint32_t)rdu16(ip + i * 2u)); \
+            } else if (f->idx == 1) { \
+                for (uint32_t i = 0; i < nidx; i++) \
+                    (D)[_k + i] = (T)(_base + (uint32_t)ip[i]); \
+            } else { \
+                for (uint32_t i = 0; i < nidx; i++) \
+                    (D)[_k + i] = (T)(_base + pull_src(f, ip, i)); \
+            } \
+        } else if (corner_list) { \
+            const uint32_t _base = base_v - vmin; \
+            for (uint32_t i = 0; i < nidx; i++) (D)[_k + i] = (T)(_base + g_corners[i]); \
         } else { \
-            uint32_t _v = relbase; \
-            for (uint32_t i = 0; i < nidx; i++, _v += vsz) (D)[_k + i] = (T)_v; \
+            uint32_t _v = base_v; \
+            for (uint32_t i = 0; i < nidx; i++) (D)[_k + i] = (T)_v++; \
         } \
     } while (0)
-    if (idx16) FILL_INDEX(uint16_t, g_idx16 + idx_start);
-    else       FILL_INDEX(uint32_t, g_idx32 + idx_start);
+    if (idx16 && direct_idx && f->idx == 2) {
+        /* Índices u16 nativos al índice de salida: copia directa si el sesgo es 0, o suma
+         * vectorizable del sesgo base_v - vmin (en vez de multiplicar por el paso). */
+        const uint32_t _base = base_v - vmin;
+        uint32_t _k = 0;
+        if (sep) g_idx16[idx_start + _k++] = 0xFFFFu;
+        uint16_t *const dp = g_idx16 + idx_start + _k;
+        if (_base == 0) {
+            memcpy(dp, ip, (size_t)nidx * 2u);
+        } else if (((uintptr_t)ip & 1u) == 0) {
+            const uint16_t *const sp = (const uint16_t *)(const void *)ip;
+            for (uint32_t i = 0; i < nidx; i++) dp[i] = (uint16_t)((uint32_t)sp[i] + _base);
+        } else {
+            for (uint32_t i = 0; i < nidx; i++) dp[i] = (uint16_t)(_base + (uint32_t)rdu16(ip + i * 2u));
+        }
+    } else if (idx16) FILL_INDEX(uint16_t, g_idx16 + idx_start);
+    else              FILL_INDEX(uint32_t, g_idx32 + idx_start);
 #undef FILL_INDEX
     if (idx16) g_nidx16 = idx_start + need_idx; else g_nidx32 = idx_start + need_idx;
     if (merge) g_cmds[g_ncmds - 1].count += need_idx;      /* already compared above */
-    else       gl_cmd_push(pst, idx_start, need_idx, cmd_base, idx16, 0);
+    else       gl_cmd_push(pst, idx_start, need_idx, cmd_base, vsz, idx16, 0);
     g_pullc.last_ncmds = (int)g_ncmds;
     g_pullc.last_vopaque = vopaque;
     G.pull_prims++; G.pull_idx += need_idx; G.pull_raw += raw_bytes;
@@ -3095,7 +3134,11 @@ GE_STAGE static int gl_draw_pull(const draw_ctx *c, uint32_t type, uint32_t coun
 static int gl_draw_pull_from_cache(uint32_t type, uint32_t count) {
     static const uint32_t ISZ[4] = { 0, 1, 2, 4 };
     const gl_pull_cache *k = &g_pullc;
+#if defined(PSP_MEM_FAST) && !defined(PSPRECOMP_TRACE)
+    const uint8_t *ip = k->f.idx ? (const uint8_t *)PSP_HOST(S.iaddr) : NULL;
+#else
     const uint8_t *ip = k->f.idx ? (const uint8_t *)psp_mem_ptr(S.iaddr, count * ISZ[k->f.idx]) : NULL;
+#endif
     return gl_draw_pull_ex(&k->c, type, count, &k->f, NULL, k->xf_mode, ip, 1);
 }
 
@@ -3139,7 +3182,7 @@ GE_STAGE static void gl_draw(const draw_ctx *c, uint32_t type, uint32_t n) {
 #undef PUT
     if (count) {
         gl_settle_opaque(&st, out, count, 0);
-        gl_cmd_push(&st, g_nverts, count, 0, 0, 1);
+        gl_cmd_push(&st, g_nverts, count, 0, 0, 0, 1);
         g_nverts += count;
     }
     G.prims++;
@@ -3611,6 +3654,9 @@ static void gl_report(FILE *f) {
             fprintf(f, "ge gpu pull2: indexed %llu, morph1 %llu, morph-many %llu\n",
                     (unsigned long long)G.pull_indexed, (unsigned long long)G.pull_morph1,
                     (unsigned long long)G.pull_morph_many);
+        if (g_gl_timing > 0)
+            fprintf(f, "ge vk timing: copy %.1f ms, record+submit %.1f ms, gpu wait %.1f ms\n",
+                    (double)g_gl_ns[3] / 1e6, (double)g_gl_ns[4] / 1e6, (double)g_gl_ns[5] / 1e6);
         if (G.tex_gpu_uploads)
             fprintf(f, "ge gpu tex: %llu uploads decoded on GPU\n", (unsigned long long)G.tex_gpu_uploads);
         if (g_frame_submits || g_up_standalone)

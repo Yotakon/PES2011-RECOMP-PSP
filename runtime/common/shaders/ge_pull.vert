@@ -14,7 +14,7 @@ layout(push_constant) uniform PC {
     ivec4 at;       // alpha test: enabled, function, reference, mask
     vec4 env2;      // env colour b (x), fog colour (yzw)
     uvec4 dither;   // a row each: 4 signed nibbles, bit 16 = on, 17 = opaque pixels only, bits 24.. = internal scale
-    uvec4 raw;      // x: raw vertex byte base, y: 0, z: through flag (screen coords/raw uv), w: 0
+    uvec4 raw;      // x: raw vertex byte base, y: vertex stride (indices are vertex numbers), z: through flag, w: 0
 } pc;
 layout(set = 1, binding = 0) uniform DrawData {
     vec4 bone[32];
@@ -46,7 +46,7 @@ float f32at(uint o) { return uintBitsToFloat(raw.w[o >> 2]); }
 int i8at(uint o)  { uint v = u8at(o); return v >= 128u ? int(v) - 256 : int(v); }
 int i16at(uint o) { uint v = u16at(o); return v >= 32768u ? int(v) - 65536 : int(v); }
 void main() {
-    const uint voff = pc.raw.x + uint(gl_VertexIndex);
+    const uint voff = pc.raw.x + uint(gl_VertexIndex) * pc.raw.y;
     const bool through = (pc.raw.z & 1u) != 0u;
     const uint packed = dd.vfmt1.z;
     const uint ptype = packed & 15u, ttype = (packed >> 4) & 15u,

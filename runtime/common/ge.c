@@ -105,15 +105,33 @@ static float f24(uint32_t arg) {
 }
 
 static inline uint32_t rd32(uint32_t a) {
+#if defined(PSP_MEM_FAST) && !defined(PSPRECOMP_TRACE)
+    uint32_t v;
+    memcpy(&v, PSP_HOST(a), 4);                 /* toda la reserva de 1 GB es accesible en linea */
+    return v;
+#else
     const uint8_t *p = (const uint8_t *)psp_mem_ptr(a, 4);
     uint32_t v = 0;
     if (p) memcpy(&v, p, 4);
     return v;
+#endif
 }
 
 /* The GE addresses VRAM by offset as readily as by absolute address. */
 static uint32_t vram_addr(uint32_t a) {
     return 0x04000000u | (a & 0x001FFFFFu);
+}
+
+/* Inline PSP address check for the hot paths (same rule as psp_mem_ptr; the module/FR are rare
+ * and fall through to it). */
+static inline const uint8_t *ge_host_ptr(uint32_t addr, uint32_t size) {
+#if defined(PSP_MEM_FAST) && !defined(PSPRECOMP_TRACE)
+    const uint32_t a = addr & PSP_ADDR_MASK;
+    if (a >= PSP_RAM_BASE && (uint64_t)a + size <= (uint64_t)PSP_RAM_BASE + PSP_RAM_SIZE) return psp_mem_base + a;
+    if (a >= PSP_VRAM_BASE && (uint64_t)a + size <= (uint64_t)PSP_VRAM_BASE + PSP_VRAM_SIZE) return psp_mem_base + a;
+    if (a >= PSP_SCRATCH_BASE && (uint64_t)a + size <= (uint64_t)PSP_SCRATCH_BASE + PSP_SCRATCH_SIZE) return psp_mem_base + a;
+#endif
+    return (const uint8_t *)psp_mem_ptr(addr, size);
 }
 
 /* ---- 2. pixel formats ---------------------------------------------------- */
@@ -344,7 +362,7 @@ static int texture_setup_slow(texture *t, uint32_t addr) {
     static const int bytes_per_texel_x2[8] = { 4, 4, 4, 8, 1, 2, 4, 8 };
     if (t->fmt == 8) {                          /* DXT1: 8 bytes per 4x4 block */
         if (t->bufw < 4) t->bufw = 4;
-        t->data = (const uint8_t *)psp_mem_ptr(addr, (uint32_t)(t->bufw >> 2) * (uint32_t)((t->h + 3) >> 2) * 8);
+        t->data = ge_host_ptr(addr, (uint32_t)(t->bufw >> 2) * (uint32_t)((t->h + 3) >> 2) * 8);
         t->swizzled = 0;
         return t->data != NULL;
     }
@@ -357,7 +375,7 @@ static int texture_setup_slow(texture *t, uint32_t addr) {
     uint32_t rows = (uint32_t)(t->swizzled ? (t->h + 7) & ~7 : t->h);
     uint32_t need = rowbytes * rows;
     if (t->swizzled) need = (need + 127) & ~127u;
-    t->data = (const uint8_t *)psp_mem_ptr(addr, need ? need : 4);
+    t->data = ge_host_ptr(addr, need ? need : 4);
     return t->data != NULL;
 }
 
@@ -630,13 +648,13 @@ GE_STAGE static int draw_setup(draw_ctx *c) {
     c->fb_fmt = (int)(S.cmd[C_FBFORMAT] & 3);
     if (c->fb_stride <= 0) return 0;
     uint32_t bpp = c->fb_fmt == 3 ? 4 : 2;
-    c->fb = (uint8_t *)psp_mem_ptr(vram_addr(fbp), (uint32_t)c->fb_stride * 272u * bpp);
+    c->fb = (uint8_t *)ge_host_ptr(vram_addr(fbp), (uint32_t)c->fb_stride * 272u * bpp);
     if (!c->fb) return 0;
 
     uint32_t zbp = ((S.cmd[C_ZBW] & 0xFF0000u) << 8) | S.cmd[C_ZBP];
     c->zb_stride = (int)(S.cmd[C_ZBW] & 0xFFFF);
     c->zb = c->zb_stride > 0
-          ? (uint16_t *)psp_mem_ptr(vram_addr(zbp), (uint32_t)c->zb_stride * 272u * 2u) : NULL;
+          ? (uint16_t *)ge_host_ptr(vram_addr(zbp), (uint32_t)c->zb_stride * 272u * 2u) : NULL;
 
     c->sx0 = (int)(S.cmd[C_SCISSOR1] & 0x3FF);
     c->sy0 = (int)((S.cmd[C_SCISSOR1] >> 10) & 0x3FF);
@@ -1725,8 +1743,7 @@ static void draw_timed(uint32_t arg) {
 GE_STAGE static void draw_prim(uint32_t arg) {
     uint32_t count = arg & 0xFFFF, type = (arg >> 16) & 7;
     vformat f;
-    vformat_decode(S.cmd[C_VTYPE], &f);
-    const uint32_t stride = (uint32_t)(f.size * f.morph);
+    uint32_t stride;
     static const uint32_t ISZ[4] = { 0, 1, 2, 4 };
 
     g_stats.prims++;
@@ -1740,6 +1757,7 @@ GE_STAGE static void draw_prim(uint32_t arg) {
     if (G.on && count && !g_nodraw && g_debug_prims <= 0 && pull_wanted() &&
         (type == 3 || type == 4 || type == 5) && pull_cache_ok(type)) {
         const int idx = g_pullc.f.idx;
+        stride = (uint32_t)(g_pullc.f.size * g_pullc.f.morph);
         if (g_pullc.c.textured) g_stats.textured_prims++;
         if (gl_draw_pull_from_cache(type, count)) {
             if (idx) S.iaddr += count * ISZ[idx];
@@ -1752,6 +1770,8 @@ GE_STAGE static void draw_prim(uint32_t arg) {
     }
 #endif
 
+    vformat_decode(S.cmd[C_VTYPE], &f);
+    stride = (uint32_t)(f.size * f.morph);
     draw_ctx c;
     int drawable = !g_nodraw && count && stride && f.pos && draw_setup(&c);
     if (drawable && !(type == 3 || type == 4 || type == 5 || type == 6)) {
@@ -1761,7 +1781,11 @@ GE_STAGE static void draw_prim(uint32_t arg) {
 
     if (drawable) {
         if (c.textured) g_stats.textured_prims++;
+#if defined(PSP_MEM_FAST) && !defined(PSPRECOMP_TRACE)
+        const uint8_t *ip = f.idx ? (const uint8_t *)PSP_HOST(S.iaddr) : NULL;
+#else
         const uint8_t *ip = f.idx ? (const uint8_t *)psp_mem_ptr(S.iaddr, count * ISZ[f.idx]) : NULL;
+#endif
         vshared sh;
         sh.su = f24(S.cmd[C_TEXSCALEU]); sh.ou = f24(S.cmd[C_TEXOFFSETU]);
         sh.sv = f24(S.cmd[C_TEXSCALEV]); sh.ov = f24(S.cmd[C_TEXOFFSETV]);
@@ -1971,15 +1995,17 @@ static uint32_t g_next_id = 1;
 
 static uint32_t rel_addr(uint32_t arg) { return ((S.base | arg) + S.offset) & 0x0FFFFFFFu; }
 
-static void matrix_data(float *m, uint32_t *n, uint32_t count, uint32_t arg) {
-    if (*n < count) {
-        const float v = f24(arg);
-        if (memcmp(&m[*n], &v, sizeof v) != 0) {      /* state cache: only a real change counts */
-            m[*n] = v;
+static inline void matrix_data(float *m, uint32_t *n, uint32_t count, uint32_t arg) {
+    const uint32_t i = *n;
+    if (i < count) {
+        uint32_t old, nb = arg << 8;                  /* f24 sin pasar por float ni memcmp */
+        memcpy(&old, &m[i], 4);
+        if (old != nb) {
+            memcpy(&m[i], &nb, 4);
             g_state_ver++;
         }
     }
-    (*n)++;
+    *n = i + 1;
 }
 
 /* sceGeSetCallback: PspGeCallbackData = { signal_func, signal_arg,
@@ -2043,6 +2069,8 @@ static void run_list(ge_list *l) {
      * while it builds the next frame), so execution is bounded. */
     uint64_t budget = 1u << 24;
 
+    static int hist_on = -1;
+    if (hist_on < 0) hist_on = getenv("PES11_GE_OPHIST") != NULL;
     g_stats.lists++;
     g_tex_epoch++;                   /* the CPU may have written texels since the last list */
     while (budget--) {
@@ -2053,7 +2081,7 @@ static void run_list(ge_list *l) {
         const uint32_t at = l->pc;
         l->pc += 4;
         g_stats.commands++;
-        g_ophist[cmd]++;
+        if (hist_on) g_ophist[cmd]++;
 
         const uint32_t pending_signal = l->signal;
         l->signal = 0;
