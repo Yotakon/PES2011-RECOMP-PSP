@@ -10,12 +10,16 @@ PES 6 PS2 body0996 (convertido a P6M), que trae las 3:
   cat 6 = media  (y 70..217) + piel de rodilla 0x65 cat 6  [no se usa: la nativa es c09]
   cat 7 = corta  (y 70..155) + piel de pantorrilla 0x65 cat 7 (y 148..262)
 Para la corta se retiran las medias nativas y la piel de rodilla nativa (0x65
-c09); se conserva el muslo nativo (0x65 c05, y 255..354). La media PES 6 se
-remapea linealmente al rectángulo UV de la media nativa de PES 2011:
-  PES 6 cat 5/6/7: u 0.7207..0.9473, v 0.0011..0.2461 (v alta = tobillo)
-  PES 2011 c09/c10: u 0.6208..0.9958, v 0.7422..0.9348 (v alta = tobillo)
-sin invertir V. La piel PES 6 comparte la orientación de la textura de piel
-256x128 de PES 2011 (UV sin cambios).
+c09); se conserva el muslo nativo (0x65 c05, y 255..354). La media corta usa
+el recorte de la media nativa n0068_c09 hasta su anillo de pantorrilla
+existente (y<=156.1; quedan tobillo + pantorrilla, se eliminan los anillos
+>=166), sin generar vértices; sus UV V se remapean del tramo nativo
+v 0.841..0.935 al atlas completo de media v 0.7422..0.9348 (mismo rango que
+la media PES 6 cat 7, para que el puño rojo quede arriba). La piel de
+pantorrilla (y 148..262) sí se toma de PES 6 cat 7 (misma orientación V que
+la textura de piel 256x128 de PES 2011). El recorte nativo conserva la forma,
+pesos y esqueleto de PES 2011 (el calcetín PES 6 cat 7 era de 36 tri frente a
+94 del nativo y se veía como un tubo).
 
 Uso:
   injertar_media_pes6.py CUERPO.p11m [BODY0996.p6m] --tipo 1|2|3 --salida OUT.p11m
@@ -31,9 +35,15 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "..", "PES6-RECOMP-PSP", "tools", "p6m"))
 import p11m as P  # noqa: E402
 
-# Rectángulo UV de la media nativa PES 2011 (c09/c10) y de la media PES 6 cat 7.
+# Rectángulo UV de la media nativa PES 2011 (c09/c10: v 0.7422..0.9348) y
+# anclas del recorte corto (anillo de pantorrilla de c09 v=0.841..0.935).
 UV2011 = (0.6208, 0.9958, 0.7422, 0.9348)  # u0, u1, v0, v1
-UV_P6 = (0.7207, 0.9473, 0.0011, 0.2461)   # u0, u1, v0, v1
+Y_CORTE_CORTA = 160.0  # corta el nativo c09 antes de los anillos >=166 (conserva tobillo<=74 y pantorrilla 151.9..156.1)
+
+
+def remapear_v_nativo(v):
+    """v de c09 en el tramo tobillo (0.9348) .. anillo pantorrilla (0.841) al atlas completo."""
+    return UV2011[2] + (v - 0.841) * (UV2011[3] - UV2011[2]) / (0.9348 - 0.841)
 
 
 def main():
@@ -51,7 +61,7 @@ def main():
     ap.add_argument("--resumen", action="store_true")
     a = ap.parse_args()
     if a.tipo == 3 and not a.p6m:
-        ap.error("--tipo 3 necesita BODY0996.p6m (media corta PES 6)")
+        ap.error("--tipo 3 necesita BODY0996.p6m (piel de pantorrilla PES 6)")
     p6 = None
     if a.tipo == 3:
         try:
@@ -72,6 +82,7 @@ def main():
     secs = []
     verts = list(g["verts"])
     indices = []
+    nat_sock = next((s for s in g["sections"] if mats[s[0]]["name"] == "n0068_c09"), None)
     for s in g["sections"]:
         if mats[s[0]]["name"] in quit:
             continue
@@ -86,49 +97,64 @@ def main():
             for t in P.parse_tex(P.block_of(m, P.T_TEX, 1))]
     origen = "nativa"
     if a.tipo == 3:
+        if nat_sock is None:
+            sys.exit("el cuerpo no tiene n0068_c09 nativo para recortar la media corta")
         skin_mat = next(i for i, x in enumerate(mats) if x[8] == a.piel and x[5] != 0xFFFFFFFF)
-        sock_mat = next(i for i, x in enumerate(mats) if x[8] == a.base and x[5] != 0xFFFFFFFF)
-        piezas = [
-            (4, "piel cat 7 (pantorrilla)", skin_mat, a.piel, 7),
-            (28, "media cat 7 (corta)", sock_mat, a.base, 7),
-        ]
-        for si, etiqueta, mi, node, ccat in piezas:
-            s = p6["sections"][si]
-            if s["node"] != node or s["cat"] != ccat:
-                raise ValueError("sección %d de %s: node/cat %#x/%d != %#x/%d" %
-                                 (si, a.p6m, s["node"], s["cat"], node, ccat))
-            vi = p6["indices"][s["first_index"]:s["first_index"] + s["index_count"]]
-            uniq = {}
-            base_v = len(verts)
-            base_i = len(indices)
-            for u in vi:
-                if u in uniq:
-                    continue
-                pos, n, uv, rgba, j, w = p6["vertices"][u]
-                js = list(j) + [0] * (4 - len(j))
-                ws = list(w) + [0] * (4 - len(w))
-                wt = [int(round(x * 32)) for x in ws]
-                uniq[u] = len(verts)
-                if node == a.base:
-                    # Media: remapear al rectángulo UV de la media nativa PES 2011
-                    uu = UV2011[0] + (uv[0] - UV_P6[0]) * (UV2011[1] - UV2011[0]) / (UV_P6[1] - UV_P6[0])
-                    vv = UV2011[2] + (uv[1] - UV_P6[2]) * (UV2011[3] - UV2011[2]) / (UV_P6[3] - UV_P6[2])
-                    uu = max(UV2011[0], min(UV2011[1], uu))
-                    vv = max(UV2011[2], min(UV2011[3], vv))
-                else:
-                    uu, vv = uv[0], uv[1]  # piel: misma orientación que 2011
-                verts.append((pos[0], pos[1], pos[2],
-                              int(round(max(-1.0, min(1.0, n[0])) * 32767.0)),
-                              int(round(max(-1.0, min(1.0, n[1])) * 32767.0)),
-                              int(round(max(-1.0, min(1.0, n[2])) * 32767.0)), 0,
-                              uu, vv, 255, 255, 255, 255,
-                              js[0], js[1], js[2], js[3], wt[0], wt[1], wt[2], wt[3]))
-            for k in range(0, len(vi), 3):
-                indices.extend((uniq[vi[k]], uniq[vi[k + 1]], uniq[vi[k + 2]]))
-            secs.append((mi, base_i, len(vi), base_v, len(uniq), 3, node, ccat))
-            if a.resumen:
-                print("  %s: %d v, %d tri" % (etiqueta, len(uniq), len(vi) // 3))
-        origen = "%s secs cat 7" % os.path.basename(a.p6m)
+        sock_mat = next(i for i, x in enumerate(mats) if x[0] == "n0068_c09")
+        # Piel de pantorrilla PES 6 cat 7 (sec 4), UV sin cambios.
+        s = p6["sections"][4]
+        if s["node"] != a.piel or s["cat"] != 7:
+            raise ValueError("sección 4 de %s: node/cat %#x/%d != %#x/7" %
+                             (a.p6m, s["node"], s["cat"], a.piel))
+        vi = p6["indices"][s["first_index"]:s["first_index"] + s["index_count"]]
+        uniq = {}
+        base_v = len(verts)
+        base_i = len(indices)
+        for u in vi:
+            if u in uniq:
+                continue
+            pos, n, uv, rgba, j, w = p6["vertices"][u]
+            js = list(j) + [0] * (4 - len(j))
+            ws = list(w) + [0] * (4 - len(w))
+            wt = [int(round(x * 32)) for x in ws]
+            uniq[u] = len(verts)
+            verts.append((pos[0], pos[1], pos[2],
+                          int(round(max(-1.0, min(1.0, n[0])) * 32767.0)),
+                          int(round(max(-1.0, min(1.0, n[1])) * 32767.0)),
+                          int(round(max(-1.0, min(1.0, n[2])) * 32767.0)), 0,
+                          uv[0], uv[1], 255, 255, 255, 255,
+                          js[0], js[1], js[2], js[3], wt[0], wt[1], wt[2], wt[3]))
+        for k in range(0, len(vi), 3):
+            indices.extend((uniq[vi[k]], uniq[vi[k + 1]], uniq[vi[k + 2]]))
+        secs.append((skin_mat, base_i, len(vi), base_v, len(uniq), 3, a.piel, 7))
+        if a.resumen:
+            print("  piel cat 7 (pantorrilla PES6): %d v, %d tri" % (len(uniq), len(vi) // 3))
+        # Media corta: recorte del nativo c09 hasta el anillo de pantorrilla (y<=156.1).
+        _, i0, ic, v0, vc, topo, slot, chunk = nat_sock
+        nvs = g["verts"][v0:v0 + vc]
+        nidx = g["indices"][i0:i0 + ic]
+        keep = [i for i, v in enumerate(nvs) if v[1] <= Y_CORTE_CORTA]
+        idxmap = {}
+        base_v = len(verts)
+        base_i = len(indices)
+        for i in keep:
+            v = nvs[i]
+            idxmap[i] = len(verts)
+            verts.append((v[0], v[1], v[2], v[3], v[4], v[5], v[6],
+                          v[7], remapear_v_nativo(v[8]),
+                          v[9], v[10], v[11], v[12],
+                          v[13], v[14], v[15], v[16], v[17], v[18], v[19], v[20]))
+        n_add = 0
+        for k in range(0, len(nidx), 3):
+            tri = [t - v0 for t in nidx[k:k + 3]]
+            if all(t in idxmap for t in tri):
+                indices.extend(idxmap[t] for t in tri)
+                n_add += 1
+        secs.append((sock_mat, base_i, n_add * 3, base_v, len(idxmap), 3, a.base, 7))
+        if a.resumen:
+            print("  media corta (recorte nativo c09, y<=%.0f): %d v, %d tri" %
+                  (Y_CORTE_CORTA, len(idxmap), n_add))
+        origen = "recorte n0068_c09 (y<=%.0f) + piel %s cat 7" % (Y_CORTE_CORTA, os.path.basename(a.p6m))
     elif a.resumen:
         print("  media %s nativa (%s)" % ({1: "larga", 2: "media"}[a.tipo],
               "n0068_c10" if a.tipo == 1 else "n0068_c09"))
