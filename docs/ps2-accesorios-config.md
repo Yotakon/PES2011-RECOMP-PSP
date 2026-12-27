@@ -172,14 +172,6 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   - `injertar_media_pes6.py --tipo 3 --origen <completo.p11m>` usa el c09 del cuerpo
     completo cuando el destino (p. ej. config manga larga) no lo trae y conserva kit,
     piel e inner del destino.
-  - **Visibilidad por configuracion (sin deformar el inner):** en manga larga el
-    inner (c54/c55) no se dibuja (queda oculto por la manga; evita que su offset
-    PES 6 +1.5 u asome sobre manga/puño). Con manga corta se muestran c54 y c55;
-    si hay guante de portero (puño `0x7b c31` desde |x|=282.5) se oculta c55
-    (|x| 286..298): c55 era la única sección que atravesaba el puño (6/80
-    muestras, máx 0.40 u en x≈298.0); c54 queda dentro (-0.05 u de margen) y las
-    mallas de manga, puño y guante están limpias (0 no-manifold, 0 degenerados,
-    winding 100 %). No se recorta ni deforma la geometría del inner.
   - **Guantes para el frio:** no son malla aparte: son la paleta de piel **+6**
     (tonos 6..11 de 6383, tira negra u 0.14..0.26) sobre las manos normales;
     `manos_deformables_frio.p11m` es la mano deformable con `--piel 6`.
