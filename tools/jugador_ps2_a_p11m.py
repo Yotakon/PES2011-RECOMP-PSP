@@ -807,7 +807,7 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, dat
                 sw = float(sum(ws))
                 if sw <= 0:
                     raise ValueError("trozo %d vertice %d: pesos nulos" % (ci, a))
-                loc = (v["p"][0] / 32.0, v["p"][1] / 32.0, v["p"][2] / 32.0)
+                loc = (v["p"][0] / 16.0, v["p"][1] / 16.0, v["p"][2] / 16.0)  # escala PS2 real (PES6 port vif_to_p6m: /16)
                 nraw = (v["n"][0] / 32767.0, v["n"][1] / 32767.0, v["n"][2] / 32767.0)
                 accp = [0.0, 0.0, 0.0]
                 accn = [0.0, 0.0, 0.0]
@@ -908,7 +908,7 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, dat
             "si" if ndx_boot is not None else "no")),
         ("chunks", len(chunks)),
         ("chunks_con_geometria", stats["trozos"]),
-        ("escala_posicion", "/32 (convencion PES 2011; igual que anim_malla.py)"),
+        ("escala_posicion", "/16 (PS2; igual que PES6 port vif_to_p6m; antes /32 daba el cuerpo estrecho)"),
         ("uv", "u,v raw/4096"),
         ("normales", "negadas (PS2 opuesta a PSP, medido en PES6; validar en PES 2011)"),
         ("pesos", "u16 relativos sin normalizar (12 bits originales; suma 4093..4096)"),

@@ -201,7 +201,7 @@ def reconstruir_modelo(m, textura_idx, blend):
                           int(round(-nz / nn * 32767.0)))
                     ni = tuple(max(-32768, min(32767, x)) for x in ni)
                 u, vv = v["t"][0] / 4096.0, v["t"][1] / 4096.0
-                verts.append((px / 32.0, py / 32.0, pz / 32.0,
+                verts.append((px / 16.0, py / 16.0, pz / 16.0,
                               ni[0], ni[1], ni[2], 0, u, vv,
                               255, 255, 255, 255))
                 local[a] = len(verts) - 1
@@ -333,7 +333,7 @@ def convertir(afs, rid, lod=0):
         ("texturas", 1),
         ("textura", tex_det),
         ("textura_alfa_min", min_a),
-        ("escala_posicion", "/32; normales negadas (PS2 opuesta a PSP)"),
+        ("escala_posicion", "/16 (PS2; mismo espacio que el cuerpo; antes /32)"),
         ("uv", "u,v raw/4096"),
         ("colores", "blanco (estos modelos no traen V4-8/V1-16)"),
         ("montaje", "coordenadas locales de cabeza; montaje en hueso 0x10 pendiente"),
