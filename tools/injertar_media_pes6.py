@@ -16,10 +16,9 @@ existente (y<=156.1; quedan tobillo + pantorrilla, se eliminan los anillos
 >=166), sin generar vértices; sus UV V se remapean del tramo nativo
 v 0.841..0.935 al atlas completo de media v 0.7422..0.9348 (mismo rango que
 la media PES 6 cat 7, para que el puño rojo quede arriba). El borde del
-recorte se inclina con la pendiente del borde superior de la media nativa
-(c09 rodilla: y sube ~0,178 por unidad de z, más alto delante que detrás) y
-se suelda al anillo inferior equivalente de la piel PES 6, que se inclina
-igual: así el borde es una curva que envuelve la pantorrilla y no un corte. La piel de
+recorte se suelda al anillo inferior de la piel PES 6 y ambos se llevan al
+plano mínimo-cuadrado de ese anillo (y = 152,59 - 0,0622*z): elimina el pico
+lateral de 4 u (x±67,2, y=148) y deja el contorno continuo. La piel de
 pantorrilla (y 148..262) sí se toma de PES 6 cat 7 (misma orientación V que
 la textura de piel 256x128 de PES 2011). El recorte nativo conserva la forma,
 pesos y esqueleto de PES 2011 (el calcetín PES 6 cat 7 era de 36 tri frente a
@@ -110,17 +109,12 @@ def main():
         if ps["node"] != a.piel or ps["cat"] != 7:
             raise ValueError("sección 4 de %s: node/cat %#x/%d != %#x/7" %
                              (a.p6m, ps["node"], ps["cat"], a.piel))
-        # Pendiente del borde superior de la media nativa (c09, anillo de rodilla
-        # v<0.75 y y>190: y varía ~0,178 por unidad de z, más alto delante).
+        # Anillo inferior de la piel PES 6 (y<=160): el anillo real tiene un pico
+        # lateral (x=±67.2, y=148, 4 u por debajo del resto). Se ajusta su plano
+        # mínimo-cuadrado y = a + c*z (simétrico en x) y se aplica a la piel y a
+        # la media: contorno continuo, sin recortes en punta.
         _, i0, ic, v0, vc, topo, slot, chunk = nat_sock
         nvs = g["verts"][v0:v0 + vc]
-        rimv = [v for v in nvs if v[8] < 0.75 and v[1] > 190.0]
-        mz = sum(v[2] for v in rimv) / len(rimv)
-        my = sum(v[1] for v in rimv) / len(rimv)
-        k_tilt = (sum((v[2] - mz) * (v[1] - my) for v in rimv) /
-                  sum((v[2] - mz) ** 2 for v in rimv))
-        # Anillo inferior de la piel PES 6 (y<=160), por pierna, con el mismo
-        # talante que el borde de la media nativa (sube delante, baja detrás).
         used_skin = set(p6["indices"][ps["first_index"]:ps["first_index"] + ps["index_count"]])
         ring_pts = []
         for u in used_skin:
@@ -128,10 +122,16 @@ def main():
             if p[1] <= 160.0 and not any(abs(p[0] - q[0]) < 0.05 and abs(p[1] - q[1]) < 0.05 and
                                          abs(p[2] - q[2]) < 0.05 for q in ring_pts):
                 ring_pts.append(p)
-        z_ring = sum(p[2] for p in ring_pts) / len(ring_pts)
+        nr = len(ring_pts)
+        sz = sum(p[2] for p in ring_pts)
+        sy = sum(p[1] for p in ring_pts)
+        szz = sum(p[2] * p[2] for p in ring_pts)
+        szy = sum(p[2] * p[1] for p in ring_pts)
+        c_plano = (nr * szy - sz * sy) / (nr * szz - sz * sz)
+        a_plano = (sy - c_plano * sz) / nr
 
         def inclinar(p):
-            return (p[0], p[1] + k_tilt * (p[2] - z_ring), p[2])
+            return (p[0], a_plano + c_plano * p[2], p[2])
 
         skin_ring = {}
         for p in ring_pts:
@@ -164,8 +164,8 @@ def main():
             indices.extend((uniq[vi[k]], uniq[vi[k + 1]], uniq[vi[k + 2]]))
         secs.append((skin_mat, base_i, len(vi), base_v, len(uniq), 3, a.piel, 7))
         if a.resumen:
-            print("  piel cat 7 (pantorrilla PES6, borde inclinado %.3f): %d v, %d tri" %
-                  (k_tilt, len(uniq), len(vi) // 3))
+            print("  piel cat 7 (pantorrilla PES6, borde plano y=%.2f%+.4f*z): %d v, %d tri" %
+                  (a_plano, c_plano, len(uniq), len(vi) // 3))
         # Media corta: recorte del nativo c09 hasta el anillo de pantorrilla (y<=156.1).
         nidx = g["indices"][i0:i0 + ic]
         keep = [i for i, v in enumerate(nvs) if v[1] <= Y_CORTE_CORTA]
