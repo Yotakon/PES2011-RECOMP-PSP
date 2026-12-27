@@ -741,7 +741,7 @@ def parse_ocultar(items):
 
 
 def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, datos=None,
-              ocultar=None):
+              ocultar=None, accesorios=False):
     bs, rawlen = read_blocks(afs, rid)
     if len(bs) < 1 or len(bs[0]) <= 0x80:
         raise ValueError("entrada %d: sin bloque de modelo" % rid)
@@ -778,6 +778,10 @@ def convertir(afs, rid, kit=None, piel=None, botin=None, sin_overlays=False, dat
             if node_id == 0x65 and ndx_skin is not None:
                 ti = ndx_skin
             elif node_id in (0x68, 0x6B) and ndx_kit is not None:
+                ti = ndx_kit
+            elif accesorios and node_id in (0x71, 0x6C) and ndx_kit is not None:
+                # 0x71 (polaina, muñequeras, cintas) y 0x6C (brazalete) se
+                # colorean con zonas de color del atlas de kit (UV de kit).
                 ti = ndx_kit
             elif node_id == 0x70 and ndx_boot is not None:
                 ti = ndx_boot
@@ -1253,6 +1257,8 @@ def main():
                          "--ocultar 0x68:9 (variantes de piel/medias que atraviesan el kit)")
     ap.add_argument("--sin-overlays", action="store_true",
                     help="omite trozos sin textura (impresiones/overlays dinamicos) solo para previa")
+    ap.add_argument("--accesorios", action="store_true",
+                    help="incluye accesorios 0x71/0x6C (polaina, muñequeras, cintas, brazalete) con textura de kit; sin --ocultar se dibujan todos")
     ap.add_argument("--vif", action="store_true",
                     help="inspecciona la cadena VIF del modelo (no convierte)")
     ap.add_argument("--chunk", type=lambda x: int(x, 0), default=None,
@@ -1302,7 +1308,8 @@ def main():
             try:
                 raw, info = convertir(afs, rid, kit=a.kit, piel=a.piel, botin=a.botin,
                                       sin_overlays=a.sin_overlays,
-                                      ocultar=parse_ocultar(a.ocultar))
+                                      ocultar=parse_ocultar(a.ocultar),
+                                      accesorios=a.accesorios)
                 ruta = os.path.join(a.todos, "%d.p11m" % rid)
                 escribir_p11m(ruta, raw)
                 m = P.read_p11m(ruta)
@@ -1323,7 +1330,8 @@ def main():
         ap.error("hacen falta ID y SALIDA (o --lista / --todos DIR)")
     raw, info = convertir(afs, int(a.id), kit=a.kit, piel=a.piel, botin=a.botin,
                           sin_overlays=a.sin_overlays,
-                          ocultar=parse_ocultar(a.ocultar))
+                          ocultar=parse_ocultar(a.ocultar),
+                          accesorios=a.accesorios)
     escribir_p11m(a.salida, raw)
     print("ID %d -> %s: %d verts, %d tris, %d secs, %d mats, %d tex, %d B"
           " (degenerados omitidos %d, verificado=%s)" % (
