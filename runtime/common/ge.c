@@ -1708,7 +1708,7 @@ static int g_dump_on;
  * proyección y huesos (8x12), y los bytes crudos de cada vértice referenciado.
  * Lo lee tools/ge_drawdump.py. PES11_GE_DUMP_TEX=dir escribe además cada textura
  * usada como PPM (RGB). */
-#define GE_DUMP_MAGIC 0x31524447u   /* "GDR1" */
+#define GE_DUMP_MAGIC 0x32524447u   /* "GDR2": registro v2 con luces, niebla y muestreo */
 typedef struct __attribute__((packed)) {
     uint64_t vblank;
     uint32_t magic, seq, type, count, vtype, stride, vaddr, iaddr;
@@ -1717,6 +1717,26 @@ typedef struct __attribute__((packed)) {
     float    texsu, texou, texsv, texov;
     uint32_t blend, blend_a, blend_b, blend_eq, atest, atest_func, atest_ref;
     uint32_t ztest, ztest_func, zwrite, cull_en, cull, lighting, fog, clearmode, fb_fmt;
+    /* Estado extra v2: muestreo, mezcla, luces y niebla para reconstruir el color del vértice. */
+    uint32_t tex_flags;        /* b0 clamp_u, b1 clamp_v, b2 linear, b3 min_linear, b4 mip, b5 mip_linear, b6 tex_alpha */
+    uint32_t dither_enable;
+    uint32_t dither_mat[4];
+    uint32_t ambient_color;    /* MATAMBIENT | MATALPHA<<24 (color por defecto sin color de vértice) */
+    uint32_t mat_update;
+    float    nsign;
+    float    mat_emissive[3];
+    float    ambient_global[3];
+    float    mat_ambient[3];
+    float    mat_diffuse[3];
+    float    mat_alpha;
+    float    fog_end, fog_scale;
+    uint32_t fog_col;
+    uint32_t nlights;
+    uint32_t light_point[4];
+    float    light_pos[12];
+    float    light_att[12];
+    float    light_amb[12];
+    float    light_dif[12];
     float    world[12], view[12], proj[16], bone[96];
 } ge_dump_rec;
 
@@ -1726,7 +1746,7 @@ static struct {
     uint64_t from, to;
     uint32_t seq;
     char texdir[400];
-    uint64_t seen[512];
+    struct { uint32_t addr, clut, w, h, fmt, clut_fmt; } seen[512];
     int nseen;
 } GD;
 
@@ -1742,7 +1762,7 @@ static void ge_dump_init(void) {
     if (td && *td) snprintf(GD.texdir, sizeof GD.texdir, "%s", td);
     GD.f = fopen(path, "wb");
     if (!GD.f) { fprintf(stderr, "[gedump] no puedo abrir %s\n", path); GD.state = -1; return; }
-    fwrite("P11GEDMP", 1, 8, GD.f);
+    fwrite("P11GEDM2", 1, 8, GD.f);
     GD.state = 1; g_dump_on = 1;
     fprintf(stderr, "[gedump] %s vblancos %llu..%llu\n", path,
             (unsigned long long)GD.from, (unsigned long long)GD.to);
@@ -1756,6 +1776,16 @@ static void ge_dump_prim(const draw_ctx *c, uint32_t type, uint32_t count,
         fclose(GD.f); GD.f = NULL; GD.state = -1; g_dump_on = 0;
         fprintf(stderr, "[gedump] fin (%u primitivas)\n", GD.seq);
         return;
+    }
+    {
+        static int vp_logged;
+        if (!vp_logged) {
+            vp_logged = 1;
+            fprintf(stderr, "[gedump] viewport xscale=%.6f yscale=%.6f zscale=%.6f xcenter=%.6f ycenter=%.6f zcenter=%.6f offset=%u,%u\n",
+                    f24(S.cmd[C_VPXSCALE]), f24(S.cmd[C_VPYSCALE]), f24(S.cmd[C_VPZSCALE]),
+                    f24(S.cmd[C_VPXCENTER]), f24(S.cmd[C_VPYCENTER]), f24(S.cmd[C_VPZCENTER]),
+                    S.cmd[C_OFFSETX] & 0xFFFF, S.cmd[C_OFFSETY] & 0xFFFF);
+        }
     }
     ge_dump_rec r;
     memset(&r, 0, sizeof r);
@@ -1779,6 +1809,38 @@ static void ge_dump_prim(const draw_ctx *c, uint32_t type, uint32_t count,
     r.cull_en = S.cmd[C_CULLENABLE] & 1; r.cull = S.cmd[C_CULL] & 1;
     r.lighting = S.cmd[C_LIGHTING] & 1; r.fog = (uint32_t)c->fog;
     r.clearmode = S.cmd[C_CLEARMODE] & 0xFFF; r.fb_fmt = (uint32_t)c->fb_fmt;
+    r.tex_flags = (c->tex.clamp_u ? 1u : 0u) | (c->tex.clamp_v ? 2u : 0u) |
+                  (c->linear ? 4u : 0u) | (c->min_linear ? 8u : 0u) |
+                  (c->nmip > 0 ? 16u : 0u) | (c->mip_linear ? 32u : 0u) |
+                  (c->tex_alpha ? 64u : 0u);
+    r.dither_enable = (uint32_t)c->dither;
+    for (int k = 0; k < 4; k++) r.dither_mat[k] = S.cmd[C_DITHER0 + k];
+    r.ambient_color = (S.cmd[C_MATAMBIENT] & 0xFFFFFFu) | ((S.cmd[C_MATALPHA] & 0xFFu) << 24);
+    {
+        vshared sh;
+        memset(&sh, 0, sizeof sh);
+        vshared_lights(&sh);
+        r.mat_update = (uint32_t)sh.mat_update; r.nsign = sh.nsign;
+        for (int k = 0; k < 3; k++) {
+            r.mat_emissive[k] = sh.emissive[k]; r.ambient_global[k] = sh.ambient_g[k];
+            r.mat_ambient[k] = sh.mat_amb[k]; r.mat_diffuse[k] = sh.mat_dif[k];
+        }
+        r.mat_alpha = sh.alpha;
+        r.fog_end = f24(S.cmd[C_FOGEND]); r.fog_scale = f24(S.cmd[C_FOGSCALE]);
+        r.fog_col = S.cmd[C_FOGCOLOR] & 0xFFFFFFu;
+        r.nlights = (uint32_t)sh.nlights;
+        for (int i = 0; i < 4; i++) {
+            if (i < sh.nlights) {
+                r.light_point[i] = sh.light[i].point ? 1u : 0u;
+                for (int k = 0; k < 3; k++) {
+                    r.light_pos[i * 3 + k] = sh.light[i].v[k];
+                    r.light_att[i * 3 + k] = sh.light[i].att[k];
+                    r.light_amb[i * 3 + k] = sh.light[i].amb[k];
+                    r.light_dif[i * 3 + k] = sh.light[i].dif[k];
+                }
+            } else r.light_point[i] = 0u;
+        }
+    }
     memcpy(r.world, S.world, sizeof r.world);
     memcpy(r.view, S.view, sizeof r.view);
     memcpy(r.proj, S.proj, sizeof r.proj);
@@ -1812,27 +1874,39 @@ static void ge_dump_prim(const draw_ctx *c, uint32_t type, uint32_t count,
         fwrite(raw, 1, nb, GD.f);
     }
 
-    /* Cada textura usada, una vez, como PPM. */
+    /* Cada textura usada, una vez por (dirección, CLUT y formato), como PPM + RGBA.
+     * La paleta (tex_clut) forma parte de la identidad: el mismo patrón de pelo o cara
+     * cambia de color con cada jugador. */
     if (c->textured && GD.texdir[0] && GD.nseen < 512 && c->tex.data) {
-        const uint64_t key = ((uint64_t)r.tex_addr << 32) ^ ((uint64_t)c->tex.w << 16) ^
-                             ((uint64_t)c->tex.h << 4) ^ (uint64_t)c->tex.fmt;
         int dup = 0;
-        for (int k = 0; k < GD.nseen; k++) if (GD.seen[k] == key) { dup = 1; break; }
+        for (int k = 0; k < GD.nseen; k++)
+            if (GD.seen[k].addr == r.tex_addr && GD.seen[k].clut == r.tex_clut &&
+                GD.seen[k].w == (uint32_t)c->tex.w && GD.seen[k].h == (uint32_t)c->tex.h &&
+                GD.seen[k].fmt == (uint32_t)c->tex.fmt &&
+                GD.seen[k].clut_fmt == (uint32_t)c->tex.clut_fmt) { dup = 1; break; }
         if (!dup) {
-            GD.seen[GD.nseen++] = key;
+            GD.seen[GD.nseen].addr = r.tex_addr; GD.seen[GD.nseen].clut = r.tex_clut;
+            GD.seen[GD.nseen].w = (uint32_t)c->tex.w; GD.seen[GD.nseen].h = (uint32_t)c->tex.h;
+            GD.seen[GD.nseen].fmt = (uint32_t)c->tex.fmt; GD.seen[GD.nseen].clut_fmt = (uint32_t)c->tex.clut_fmt;
+            GD.nseen++;
             char path[512];
-            snprintf(path, sizeof path, "%s/tex_%08X_%dx%d_f%d.ppm", GD.texdir, r.tex_addr,
-                     c->tex.w, c->tex.h, c->tex.fmt);
+            snprintf(path, sizeof path, "%s/tex_%08X_clut%08X_%dx%d_f%d.ppm", GD.texdir, r.tex_addr,
+                     r.tex_clut, c->tex.w, c->tex.h, c->tex.fmt);
             FILE *tf = fopen(path, "wb");
             if (tf) {
+                snprintf(path + strlen(path) - 4, sizeof path - (strlen(path) - 4), ".rgba");
+                FILE *af = fopen(path, "wb");
                 fprintf(tf, "P6\n%d %d\n255\n", c->tex.w, c->tex.h);
                 for (int y = 0; y < c->tex.h; y++)
                     for (int x = 0; x < c->tex.w; x++) {
                         const uint32_t t = tex_fetch(&c->tex, x, y);
                         const uint8_t rgb[3] = { (uint8_t)CR(t), (uint8_t)CG(t), (uint8_t)CB(t) };
                         fwrite(rgb, 1, 3, tf);
+                        const uint8_t rgba[4] = { rgb[0], rgb[1], rgb[2], (uint8_t)CA(t) };
+                        if (af) fwrite(rgba, 1, 4, af);
                     }
                 fclose(tf);
+                if (af) fclose(af);
             }
         }
     }

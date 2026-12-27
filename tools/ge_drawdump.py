@@ -14,10 +14,14 @@ Uso:
   ge_drawdump.py VOLCADO --seq N --obj SALIDA.obj [--world]
   ge_drawdump.py --help
 
-Formato del volcado (little-endian, cabecera "P11GEDMP"):
-  por primitiva: registro empaquetado de 740 B (Q 8I 10i 9I 4f 16I 136f; ver REC_FMT) y
-  `count` vértices crudos {u32 índice, u32 nbytes, nbytes}. La textura usada se escribe
-  aparte como PPM con PES11_GE_DUMP_TEX.
+Formato del volcado (little-endian):
+  cabecera "P11GEDM2" (v2, actual): por primitiva un registro empaquetado de 1052 B
+  (campos de REC_FMT + muestreo, luces, material y niebla; ver EXTRA_CAMPOS) y
+  `count` vértices crudos {u32 índice, u32 nbytes, nbytes}.
+  "P11GEDMP" (v1, legado): registro de 740 B sin luces ni muestreo.
+  La textura usada se escribe aparte como PPM/RGBA con PES11_GE_DUMP_TEX, con nombre
+  tex_<dirección>_clut<CLUT>_<ancho>x<alto>_f<fmt>: el mismo patrón con otra paleta
+  (pelo, cara, botas) es otra textura.
 """
 import argparse
 import math
@@ -37,28 +41,64 @@ CAMPOS = [
     "ztest", "ztest_func", "zwrite", "cull_en", "cull", "lighting", "fog", "clearmode", "fb_fmt",
 ]
 MAT0 = len(CAMPOS)
+# v2: campos extra entre fb_fmt y las matrices (mismo orden que ge_dump_rec en ge.c).
+EXTRA_LAYOUT = [
+    ("tex_flags", "I", 1), ("dither_enable", "I", 1), ("dither_mat", "I", 4),
+    ("ambient_color", "I", 1), ("mat_update", "I", 1), ("nsign", "f", 1),
+    ("mat_emissive", "f", 3), ("ambient_global", "f", 3), ("mat_ambient", "f", 3),
+    ("mat_diffuse", "f", 3), ("mat_alpha", "f", 1),
+    ("fog_end", "f", 1), ("fog_scale", "f", 1), ("fog_col", "I", 1),
+    ("nlights", "I", 1), ("light_point", "I", 4),
+    ("light_pos", "f", 12), ("light_att", "f", 12), ("light_amb", "f", 12), ("light_dif", "f", 12),
+]
+EXTRA_FMT = "".join(t * n for _, t, n in EXTRA_LAYOUT)
+EXTRA_CAMPOS = [(name, n) for name, _, n in EXTRA_LAYOUT]
+REC2_FMT = "<Q8I10i9I4f16I" + EXTRA_FMT + "136f"
+REC2_SZ = struct.calcsize(REC2_FMT)
+assert REC2_SZ == 1052, REC2_SZ
+MATRICES = ["world", "view", "proj", "bone"]
+MATRICES_N = [12, 12, 16, 96]
+
+
+def _extra_campos(d, vals):
+    k = 0
+    for name, n in EXTRA_CAMPOS:
+        if n == 1:
+            d[name] = vals[k]
+        else:
+            d[name] = list(vals[k:k + n])
+        k += n
+    return k
 
 
 def leer(path):
     """Devuelve la lista de primitivas: dict con campos, matrices y lista (idx, bytes)."""
     with open(path, "rb") as f:
-        if f.read(8) != b"P11GEDMP":
-            raise ValueError("no es un volcado P11GEDMP")
-        out = []
+        magic = f.read(8)
+        if magic not in (b"P11GEDMP", b"P11GEDM2"):
+            raise ValueError("no es un volcado P11GEDMP/P11GEDM2")
         data = f.read()
+    v2 = magic == b"P11GEDM2"
+    fmt, rsz = (REC2_FMT, REC2_SZ) if v2 else (REC_FMT, REC_SZ)
+    out = []
     p = 0
     n = len(data)
     while p + 4 <= n:
-        if p + REC_SZ > n:
+        if p + rsz > n:
             break
-        vals = struct.unpack_from(REC_FMT, data, p)
-        p += REC_SZ
-        d = dict(zip(CAMPOS, vals))
-        v = vals[MAT0:]
-        d["world"] = v[0:12]
-        d["view"] = v[12:24]
-        d["proj"] = v[24:40]
-        d["bone"] = v[40:136]
+        vals = struct.unpack_from(fmt, data, p)
+        p += rsz
+        d = dict(zip(CAMPOS, vals[:MAT0]))
+        d["v2"] = v2
+        if v2:
+            k = _extra_campos(d, vals[MAT0:MAT0 + sum(n for _, n in EXTRA_CAMPOS)])
+            rest = vals[MAT0 + k:]
+        else:
+            rest = vals[MAT0:]
+        o = 0
+        for name, cnt in zip(MATRICES, MATRICES_N):
+            d[name] = list(rest[o:o + cnt])
+            o += cnt
         verts = []
         for _ in range(d["count"]):
             if p + 8 > n:
@@ -182,6 +222,97 @@ def world_point(d, p):
             x * W[2] + y * W[5] + z * W[8] + W[11]]
 
 
+def f32(x):
+    """Redondea a float32 (las operaciones del GE y sus shaders son float32)."""
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+
+
+def _clamp255(v):
+    return 0 if v < 0 else 255 if v > 255 else int(v)
+
+
+def _rgb01(c):
+    return ((c & 255) / 255.0, ((c >> 8) & 255) / 255.0, ((c >> 16) & 255) / 255.0)
+
+
+def color_vert(d, v):
+    """Color RGBA8 del vértice como ge.c (vertex_transform + light_vertex), a partir del
+    volcado v2. v necesita: skin (modelo tras skinning), n (normal tras skinning), col
+    (color crudo o None). Devuelve (r,g,b,a) o None si el volcado es v1."""
+    if not d.get("v2"):
+        return None
+    has_col = d["fcol"] >= 4
+    if has_col:
+        raw_rgba = tuple(v["col"])
+    else:
+        a = d["ambient_color"]
+        raw_rgba = (a & 255, (a >> 8) & 255, (a >> 16) & 255, (a >> 24) & 255)
+    if not d["lighting"] or d["fthrough"]:
+        return raw_rgba
+    raw = raw_rgba[0] | (raw_rgba[1] << 8) | (raw_rgba[2] << 16) | (raw_rgba[3] << 24)
+    W = d["world"]
+    x, y, z = v["skin"]
+    nx, ny, nz = v["n"]
+    if d["fwt"] and not d["fthrough"]:
+        tx = ty = tz = 0.0
+        for i, w in enumerate(v["w"]):
+            if w == 0:
+                continue
+            B = d["bone"][i * 12:(i + 1) * 12]
+            tx += w * (nx * B[0] + ny * B[3] + nz * B[6])
+            ty += w * (nx * B[1] + ny * B[4] + nz * B[7])
+            tz += w * (nx * B[2] + ny * B[5] + nz * B[8])
+        nx, ny, nz = tx, ty, tz
+    sign = d["nsign"]
+    wn = [(nx * W[k] + ny * W[3 + k] + nz * W[6 + k]) * sign for k in range(3)]
+    wp = [x * W[k] + y * W[3 + k] + z * W[6 + k] + W[9 + k] for k in range(3)]
+    nl = math.sqrt(wn[0] ** 2 + wn[1] ** 2 + wn[2] ** 2)
+    if nl > 0:
+        wn = [wn[0] / nl, wn[1] / nl, wn[2] / nl]
+    vc = _rgb01(raw)
+    mu = d["mat_update"]
+    amb = [vc[k] if (has_col and (mu & 1)) else d["mat_ambient"][k] for k in range(3)]
+    dif = [vc[k] if (has_col and (mu & 2)) else d["mat_diffuse"][k] for k in range(3)]
+    out = [d["mat_emissive"][k] + d["ambient_global"][k] * amb[k] for k in range(3)]
+    a = d["mat_alpha"]
+    if has_col and (mu & 1):
+        a *= float(raw[3]) / float(((d["ambient_color"] >> 24) & 255) | 1)
+    nl_n = d["nlights"]
+    for i in range(nl_n):
+        L = d["light_pos"][i * 3:i * 3 + 3]
+        if d["light_point"][i]:
+            L = [L[0] - wp[0], L[1] - wp[1], L[2] - wp[2]]
+        dist = math.sqrt(L[0] ** 2 + L[1] ** 2 + L[2] ** 2)
+        att = 1.0
+        if d["light_point"][i]:
+            A = d["light_att"][i * 3:i * 3 + 3]
+            q = A[0] + A[1] * dist + A[2] * dist * dist
+            att = 1.0 / q if q > 0 else 1.0
+            if att > 1.0:
+                att = 1.0
+        dot = (L[0] * wn[0] + L[1] * wn[1] + L[2] * wn[2]) / dist if dist > 0 else 0.0
+        if dot < 0:
+            dot = 0.0
+        for k in range(3):
+            out[k] += att * (d["light_amb"][i * 3 + k] * amb[k] +
+                             d["light_dif"][i * 3 + k] * dif[k] * dot)
+    return (_clamp255(int(out[0] * 255.0)), _clamp255(int(out[1] * 255.0)),
+            _clamp255(int(out[2] * 255.0)), _clamp255(int(a * 255.0 + 0.5)))
+
+
+def fog_factor_vert(d, v):
+    """Factor de niebla [0,1] del vértice (1 = sin niebla), como ge.c/ge_pull.vert."""
+    if not d.get("fog") or d["fthrough"] or not d.get("v2"):
+        return 1.0
+    W, V = d["world"], d["view"]
+    fz = [V[2] * W[k * 3] + V[5] * W[k * 3 + 1] + V[8] * W[k * 3 + 2] +
+          (V[11] if k == 3 else 0.0) for k in range(4)]
+    x, y, z = v["skin"]
+    vz = x * fz[0] + y * fz[1] + z * fz[2] + fz[3]
+    k = (vz + d["fog_end"]) * d["fog_scale"]
+    return 0.0 if k <= 0 else 1.0 if k >= 1 else k
+
+
 def decodificar(d):
     lay = layout(d)
     vs = []
@@ -190,6 +321,9 @@ def decodificar(d):
         v["idx"] = idx
         v["skin"] = skin_point(d, v["p"], v["w"])
         v["world"] = world_point(d, v["skin"])
+        if d.get("v2"):
+            v["col_lit"] = color_vert(d, v)
+            v["fog"] = fog_factor_vert(d, v)
         vs.append(v)
     return vs
 
@@ -251,7 +385,15 @@ def detalle(d, ver_verts):
         d["blend"], d["blend_a"], d["blend_b"], d["blend_eq"], d["atest"], d["atest_func"],
         d["atest_ref"], d["ztest"], d["ztest_func"], d["zwrite"], d["cull_en"], d["cull"],
         d["lighting"], d["fog"], d["clearmode"], d["fb_fmt"]))
-    print("  world:", [round(x, 4) for x in d["world"]])
+    if d.get("v2"):
+        fl = d["tex_flags"]
+        print("  tex: clamp=%d/%d linear=%d/%d mip=%d/%d alpha=%d" % (
+            fl & 1, (fl >> 1) & 1, (fl >> 2) & 1, (fl >> 3) & 1,
+            (fl >> 4) & 1, (fl >> 5) & 1, (fl >> 6) & 1))
+        print("  light: n=%d update=%d amb=%08X alpha=%.4f emissive=%s ambient=%s" % (
+            d["nlights"], d["mat_update"], d["ambient_color"], d["mat_alpha"],
+            [round(x, 3) for x in d["mat_emissive"]], [round(x, 3) for x in d["ambient_global"]]))
+        print("  world:", [round(x, 4) for x in d["world"]])
     print("  view :", [round(x, 4) for x in d["view"]])
     print("  proj :", [round(x, 4) for x in d["proj"]])
     for i in range(8):

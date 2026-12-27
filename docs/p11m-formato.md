@@ -17,7 +17,8 @@ El motor solo lee, valida y sube a GPU.
 +0x00  char     magic[4]      "P11M"
 +0x04  u32      version       1
 +0x08  u32      flags         bits: 1 = tiene LODs, 2 = tiene skin, 4 = tiene morphs,
-                                   8 = tiene animación, 16 = texturas comprimidas GPU
+                                   8 = tiene animación, 16 = texturas comprimidas GPU,
+                                   32 = MATL.flags lleva el estado de muestreo GE (ver MATL)
 +0x0C  u32      nblocks
 ```
 
@@ -103,7 +104,12 @@ bloque van en little-endian:
   el `TEST ate=1 atst=GREATER aref=0` de GS es `atest_ref=1`), cull (0 ninguno,
   1 trasera, 2 delantera), tex_index (0xFFFFFFFF = sin textura),
   flags crudos del trozo (`+0x40`), src_tex_id (ID PSP original), src_slot, src_chunk,
-  color base RGBA f32x4.
+  color base RGBA f32x4. Si la cabecera lleva `flags & 32` (`P11M_FLAG_GE_TEX`), `flags`
+  de cada material guarda el estado de muestreo GE: b0 clamp U, b1 clamp V, b2 linear
+  (magnificación), b3 min_linear, b4 mip, b5 mip_linear, b6 tex_alpha; el runtime elige
+  el sampler por material (clamp/repeat y filtro; `maxLod=0.25` si no hay mip) en vez
+  del sampler trilineal por defecto. El dither/cuantización 5551 del GE no va en el
+  archivo: es estado de salida del motor (`render_engine_set_ge_dither`).
 - **TEX (3, v1):** `u32 n` + `n` registros `<6I`: `tex_id`, `w`, `h`, `format`
   (0 = RGBA8), `nmips`, `variant`; seguido de cada mip como `w*h*4` B RGBA8 desde
   `w×h` hasta `1×1`. Los mips se generan en el conversor (promedio 2×2 ponderado por

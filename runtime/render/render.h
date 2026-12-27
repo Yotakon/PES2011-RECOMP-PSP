@@ -100,6 +100,15 @@ int render_frame_2d(render_engine *e, const render_quad *quads, uint32_t nquads,
 /* Lectura de píxeles a CPU: por defecto sí (capturas/CI); en tiempo real se puede apagar
  * para no copiar el target cada cuadro (el present usa la imagen del target directamente). */
 void render_engine_set_readback(render_engine *e, int on);
+/* Color de fondo del render (por defecto 0.07, 0.09, 0.13, 1.0). */
+void render_engine_set_clear_color(render_engine *e, float r, float g, float b, float a);
+/* Dither + cuantizacion 5551 del GE (fb_fmt 1) en el shader de malla.
+ * rows[4] = registros C_DITHER0..3; opaque_only=1 solo con alfa > 254.5/255;
+ * scale = escala interna del target (1 en 480x272); flip_y=1 indexa la matriz por
+ * fila invertida (target volcado en vertical, como el PPM de render_test);
+ * flip_y=0 usa gl_FragCoord.y directo (target compartido con el GE). enable=0 lo apaga. */
+void render_engine_set_ge_dither(render_engine *e, int enable, const uint32_t rows[4],
+                                 int opaque_only, int flip_y, int scale);
 const uint8_t *render_engine_pixels(const render_engine *e, int *w, int *h);
 int render_engine_save_ppm(const render_engine *e, const char *path, char *err, size_t errlen);
 uint64_t render_engine_draw_calls(const render_engine *e);

@@ -9,6 +9,8 @@ layout(location = 5) in vec4 in_weights;
 
 layout(set = 0, binding = 1) uniform Bones {
     mat4 bone[64];
+    uvec4 ge_dither;    /* registros C_DITHER0..3 del GE */
+    uvec4 ge_cfg;       /* x activo, y solo opacos, z escala interna, w reservado */
 } bones;
 
 layout(push_constant) uniform PC {

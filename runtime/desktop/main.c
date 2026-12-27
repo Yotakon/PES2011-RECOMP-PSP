@@ -54,6 +54,7 @@ static void bench_done(unsigned long long v) {
     _exit(0);
 }
 static int g_frame_log = -1;
+static int g_shot_flip_at = -1, g_shot_flip_done;
 static uint64_t g_fl_last, g_fl_gc, g_fl_gw, g_fl_cpu, g_fl_n;
 static uint64_t bench_cpu_ns(void) {
     struct timespec c;
@@ -82,6 +83,18 @@ static void on_flip(void) {
         if (!pes11_ge_gl_present(fb, 0, 0) &&
             pes11_ge_read_rgba(buf, fb, psp_display_stride(), psp_display_format()) == 0)
             pes11_ge_gl_present_pixels(buf, 0, 0);
+        /* PES11_SHOT_FLIP_AT=vblanco + PES11_SHOT_FLIP_PATH=ruta: captura el target
+         * inmediatamente despues del present de ese flip (referencia exacta del cuadro
+         * que se acaba de dibujar, sin esperar al siguiente vblank). */
+        if (g_shot_flip_at > 0 && !g_shot_flip_done &&
+            (unsigned long long)g_shot_flip_at <= psp_display_vblanks()) {
+            const char *sp = getenv("PES11_SHOT_FLIP_PATH");
+            if (!sp || !*sp) sp = "run/shot-flip.ppm";
+            const int rc = pes11_ge_capture(sp, fb, psp_display_stride(), psp_display_format());
+            fprintf(stderr, "[shots] flip capturado en vblank %llu -> %s (rc=%d)\n",
+                    (unsigned long long)psp_display_vblanks(), sp, rc);
+            g_shot_flip_done = 1;
+        }
     }
 #endif
 }
@@ -195,6 +208,7 @@ int main(int argc, char **argv) {
 #endif
     if (pes11_ge_thread_start(NULL) != 0) fprintf(stderr, "sin hilo del GE\n");   /* siempre en su hilo */
     if (getenv("PES2011_BENCH_VBLANK")) g_bench_until = strtoull(getenv("PES2011_BENCH_VBLANK"), NULL, 0);
+    if (getenv("PES11_SHOT_FLIP_AT")) g_shot_flip_at = atoi(getenv("PES11_SHOT_FLIP_AT"));
     if (getenv("PES2011_BENCH_SPLIT")) g_bench_split = strtoull(getenv("PES2011_BENCH_SPLIT"), NULL, 0);
     g_bench_t0 = bench_now();
     pes2011_run();

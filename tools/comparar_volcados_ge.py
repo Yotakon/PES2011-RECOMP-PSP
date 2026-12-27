@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compara dos volcados GE (P11GEDMP) primitiva a primitiva.
+"""Compara dos volcados GE (P11GEDMP/P11GEDM2) primitiva a primitiva.
 
 Sirve para experimentos de LOD/estado: dice que dibujos son iguales en los dos
 volcados (mismo estado, textura, matrices de mundo/vista/proyeccion y bytes
@@ -76,8 +76,8 @@ def grupos(counter, muestras, max_n):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("a", help="primer volcado P11GEDMP")
-    ap.add_argument("b", help="segundo volcado P11GEDMP")
+    ap.add_argument("a", help="primer volcado P11GEDMP/P11GEDM2")
+    ap.add_argument("b", help="segundo volcado P11GEDMP/P11GEDM2")
     ap.add_argument("--con-huesos", action="store_true", help="incluye las matrices de huesos en la firma")
     ap.add_argument("--json", action="store_true", help="salida JSON")
     ap.add_argument("--max", type=int, default=25, help="filas por tabla de diferencias (25)")

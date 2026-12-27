@@ -49,6 +49,7 @@ static int load_raw(uint8_t *raw, size_t flen, const char *path, p11m_model *M,
     if (flen < 16 || memcmp(raw, "P11M", 4) != 0 || rd32(raw + 4) != 1u) {
         free(raw); return fail(err, errlen, "%s: no es P11M v1", path);
     }
+    M->flags = rd32(raw + 8);
     const uint32_t nblocks = rd32(raw + 12);
     if (nblocks > 64u) { free(raw); return fail(err, errlen, "%s: demasiados bloques", path); }
     blk_t blocks[64];

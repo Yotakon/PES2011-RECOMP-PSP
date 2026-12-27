@@ -9,6 +9,8 @@
  *               [--cara PATH] [--pelo PATH] [--hueso N] [--escala F] [--offset x,y,z]
  *               [--centro x,y,z] [--radio R] [--anim-file P] [--anim-track N] [--anim-time S]
  *               [--anim-frames N] [--anim-dt S] [--cloth] [--no-cloth]
+ *               [--mvp-file F] [--fondo R,G,B[,A]]
+ *               [--ge-dither R0,R1,R2,R3]
  *               (con --cara/--pelo carga el cuerpo y monta las piezas en el hueso, P11VK;
  *                --centro/--radio fijan el encuadre en vez del automatico; --anim-frames
  *                avanza animacion y fisica de tela N cuadros de --anim-dt segundos)
@@ -91,6 +93,10 @@ static void usage(FILE *f) {
             "  --quad          dibuja dos quads 2D encima (prueba de la capa 2D)\n"
             "  --frames N      repite el cuadro N veces y mide ms/cuadro (1)\n"
             "  --no-readback   no copia pixeles a CPU (prueba de rendimiento; no guarda PPM)\n"
+            "  --mvp-file P    usa esta matriz MVP de 16 floats (column-major) en vez de la camara de prueba\n"
+            "  --fondo R,G,B[,A] color de fondo (por defecto 0.07,0.09,0.13,1)\n"
+            "  --ge-dither R0,R1,R2,R3  activa dither+5551 del GE (registros C_DITHER, base 0),\n"
+            "                           con la orientacion de la imagen PPM de salida\n"
             "  --help          esta ayuda\n");
 }
 
@@ -113,6 +119,11 @@ int main(int argc, char **argv) {
     int anim_frames = 1;
     float anim_dt = 1.0f / 60.0f;
     int use_cloth = 0, no_cloth = 0;
+    const char *mvp_file = NULL;
+    int has_bg = 0;
+    float bg[4] = { 0.07f, 0.09f, 0.13f, 1.0f };
+    int has_dither = 0;
+    uint32_t dither_rows[4] = { 0, 0, 0, 0 };
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "--entry") && i + 1 < argc) entry = strtol(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--width") && i + 1 < argc) width = atoi(argv[++i]);
@@ -143,6 +154,23 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--anim-time") && i + 1 < argc) anim_time = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--anim-frames") && i + 1 < argc) anim_frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--anim-dt") && i + 1 < argc) anim_dt = (float)atof(argv[++i]);
+        else if (!strcmp(argv[i], "--mvp-file") && i + 1 < argc) mvp_file = argv[++i];
+        else if (!strcmp(argv[i], "--fondo") && i + 1 < argc) {
+            const int n = sscanf(argv[++i], "%f,%f,%f,%f", &bg[0], &bg[1], &bg[2], &bg[3]);
+            if (n < 3) { fprintf(stderr, "render_test: --fondo necesita R,G,B[,A]\n"); return 2; }
+            if (n == 3) bg[3] = 1.0f;
+            has_bg = 1;
+        }
+        else if (!strcmp(argv[i], "--ge-dither") && i + 1 < argc) {
+            char *p = argv[++i], *q = NULL;
+            for (int k = 0; k < 4; k++) {
+                unsigned long v = strtoul(p, &q, 0);
+                if (q == p) { fprintf(stderr, "render_test: --ge-dither necesita R0,R1,R2,R3\n"); return 2; }
+                dither_rows[k] = (uint32_t)v;
+                if (k < 3) { if (*q != ',') { fprintf(stderr, "render_test: --ge-dither necesita 4 valores\n"); return 2; } p = q + 1; }
+            }
+            has_dither = 1;
+        }
         else if (!strcmp(argv[i], "--cloth")) use_cloth = 1;
         else if (!strcmp(argv[i], "--no-cloth")) no_cloth = 1;
         else if (!strcmp(argv[i], "--quad")) add_quads = 1;
@@ -162,6 +190,8 @@ int main(int argc, char **argv) {
     render_engine *e = render_engine_create(width, height, err, sizeof err);
     if (!e) { fprintf(stderr, "render_test: %s\n", err); return 1; }
     if (no_readback) render_engine_set_readback(e, 0);
+    if (has_bg) render_engine_set_clear_color(e, bg[0], bg[1], bg[2], bg[3]);
+    if (has_dither) render_engine_set_ge_dither(e, 1, dither_rows, 1, 1, 1);
     render_mesh *m = NULL;
     if (face_path || hair_path) {
         render_mount parts[2];
@@ -207,6 +237,16 @@ int main(int argc, char **argv) {
     mat4_view(view, center, yaw, pitch, eye_dist);
     mat4_proj_vk(proj, fov, (float)width / (float)height, near_z, far_z);
     mat4_mul(mvp, proj, view);
+    if (mvp_file) {
+        FILE *mf = fopen(mvp_file, "r");
+        int got = mf ? 0 : -1;
+        if (mf) {
+            got = 0;
+            for (int k = 0; k < 16; k++) if (fscanf(mf, "%f", &mvp[k]) != 1) { got = -1; break; }
+            fclose(mf);
+        }
+        if (got != 0) { fprintf(stderr, "render_test: no puedo leer 16 floats de %s\n", mvp_file); return 2; }
+    }
     const float light_dir[3] = { 0.35f, 0.85f, 0.40f };
     render_instance inst;
     memset(&inst, 0, sizeof inst);

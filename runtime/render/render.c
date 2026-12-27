@@ -163,6 +163,13 @@ struct render_engine {
     void *qvmap;
     uint32_t max_quads;
     VkSampler sampler;
+    struct { uint32_t key; VkSampler s; } gc_samp[32];
+    int ngc_samp;
+    int ge_dither;
+    uint32_t ge_dither_mat[4];
+    int ge_dither_opaque_only;
+    int ge_dither_flip_y;
+    int ge_dither_scale;
     render_texture white;
     VkSurfaceKHR surf;
     VkSwapchainKHR sc;
@@ -174,6 +181,7 @@ struct render_engine {
     VkSemaphore sc_sem[8];
     VkSemaphore acquire_sem;
     uint8_t *pixels;
+    float clear_color[4];
     int readback;
     uint64_t draws;
 };
@@ -413,6 +421,8 @@ static void destroy_engine_resources(render_engine *e) {
         if (e->dsl) p_vkDestroyDescriptorSetLayout(e->dev, e->dsl, NULL);
         if (e->dpool) p_vkDestroyDescriptorPool(e->dev, e->dpool, NULL);
         if (e->sampler) p_vkDestroySampler(e->dev, e->sampler, NULL);
+        for (int i = 0; i < e->ngc_samp; i++)
+            if (e->gc_samp[i].s) p_vkDestroySampler(e->dev, e->gc_samp[i].s, NULL);
         if (e->vs) p_vkDestroyShaderModule(e->dev, e->vs, NULL);
         if (e->fs) p_vkDestroyShaderModule(e->dev, e->fs, NULL);
         if (e->fb) p_vkDestroyFramebuffer(e->dev, e->fb, NULL);
@@ -697,6 +707,7 @@ static render_engine *engine_create(int width, int height, void *window, char *e
     if (vk_load(err, errlen) != 0) return NULL;
     render_engine *e = (render_engine *)calloc(1, sizeof *e);
     if (!e) { fail(err, errlen, "sin memoria"); return NULL; }
+    e->clear_color[0] = 0.07f; e->clear_color[1] = 0.09f; e->clear_color[2] = 0.13f; e->clear_color[3] = 1.0f;
     e->width = width;
     e->height = height;
     e->readback = 1;
@@ -850,7 +861,7 @@ static render_engine *engine_create(int width, int height, void *window, char *e
         { .binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
           .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT },
         { .binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-          .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT } };
+          .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT } };
     VkDescriptorSetLayoutCreateInfo dli = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                                             .bindingCount = 2, .pBindings = lbs };
     r = p_vkCreateDescriptorSetLayout(e->dev, &dli, NULL, &e->dsl);
@@ -925,6 +936,36 @@ static void mat4_mul_f(float out[16], const float a[16], const float b[16]) {
         }
 }
 
+/* Sampler para materiales con estado GE en flags (P11M_FLAG_GE_TEX):
+ * b0 clamp_u, b1 clamp_v, b2 linear (magnificacion), b3 min_linear, b4 mip, b5 mip_linear.
+ * Reproduce vk_make_samplers de ge_vk.c con texturas "sharp" (smooth_tex=0): mag/min
+ * lineales solo si el flag lo pide; maxLod 0.25 sin mip y 8.0 con cadena de mips. */
+static VkSampler ge_sampler(render_engine *e, uint32_t key, char *err, size_t errlen) {
+    key &= 0x3Fu;
+    for (int i = 0; i < e->ngc_samp; i++)
+        if (e->gc_samp[i].key == key) return e->gc_samp[i].s;
+    if (e->ngc_samp >= 32) { fail(err, errlen, "render: demasiados samplers GE"); return VK_NULL_HANDLE; }
+    const int mip = (key & 16u) != 0, mag_lin = (key & 4u) != 0;
+    const int min_lin = mip ? ((key & 8u) != 0) : mag_lin;
+    VkSamplerCreateInfo sci = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                .magFilter = mag_lin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
+                                .minFilter = min_lin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
+                                .mipmapMode = mip ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST,
+                                .addressModeU = (key & 1u) ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                                                           : VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                                .addressModeV = (key & 2u) ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                                                           : VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                                .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                                .minLod = 0.0f, .maxLod = mip ? 8.0f : 0.25f };
+    VkSampler smp = VK_NULL_HANDLE;
+    VkResult r = p_vkCreateSampler(e->dev, &sci, NULL, &smp);
+    if (r != VK_SUCCESS) { fail(err, errlen, "vkCreateSampler GE (%d)", (int)r); return VK_NULL_HANDLE; }
+    e->gc_samp[e->ngc_samp].key = key;
+    e->gc_samp[e->ngc_samp].s = smp;
+    e->ngc_samp++;
+    return smp;
+}
+
 static void bounds_of(const p11m_model *m, float lo[3], float hi[3]) {
     for (int k = 0; k < 3; k++) { lo[k] = FLT_MAX; hi[k] = -FLT_MAX; }
     for (uint32_t i = 0; i < m->nv; i++)
@@ -989,14 +1030,14 @@ static render_mesh *mesh_from_model(render_engine *e, p11m_model *Mp, const char
             if (M.clips[i].len) memcpy(m->clips[i].data, M.clips[i].data, M.clips[i].len);
         }
     }
-    if (make_buffer(e, 64u * 16u * sizeof(float), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+    if (make_buffer(e, P11M_BBUF_BYTES, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                     &m->bbuf, &m->bmem, &m->bmap, err, errlen) != 0) {
         render_mesh_destroy(e, m); p11m_model_free(&M); return NULL;
     }
     {
         float *bm = (float *)m->bmap;
-        memset(bm, 0, 64u * 16u * sizeof(float));
+        memset(bm, 0, P11M_BBUF_BYTES);
         for (int i = 0; i < 64; i++) bm[i * 16 + 0] = bm[i * 16 + 5] = bm[i * 16 + 10] = bm[i * 16 + 15] = 1.0f;
     }
 
@@ -1098,9 +1139,18 @@ static render_mesh *mesh_from_model(render_engine *e, p11m_model *Mp, const char
         }
         const VkImageView view = (src->tex >= 0 && (uint32_t)src->tex < m->ntex)
                                      ? m->tex[src->tex].view : e->white.view;
-        VkDescriptorImageInfo di = { .sampler = e->sampler, .imageView = view,
+        VkSampler vsamp = e->sampler;
+        if ((M.flags & P11M_FLAG_GE_TEX) && src->tex >= 0 &&
+            (uint32_t)src->tex < m->ntex) {
+            vsamp = ge_sampler(e, src->flags, err, errlen);
+            if (vsamp == VK_NULL_HANDLE) {
+                render_mesh_destroy(e, m); p11m_model_free(&M);
+                return NULL;
+            }
+        }
+        VkDescriptorImageInfo di = { .sampler = vsamp, .imageView = view,
                                      .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorBufferInfo bi = { .buffer = m->bbuf, .offset = 0, .range = 64u * 16u * sizeof(float) };
+        VkDescriptorBufferInfo bi = { .buffer = m->bbuf, .offset = 0, .range = P11M_BBUF_BYTES };
         VkWriteDescriptorSet wr[2] = {
             { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dst->set,
               .dstBinding = 0, .descriptorCount = 1,
@@ -1532,8 +1582,7 @@ int render_frame_scene_quads(render_engine *e, const render_instance *inst, uint
     if (begin_once(e, err, errlen) != 0) return -1;
     VkClearValue clears[2];
     memset(clears, 0, sizeof clears);
-    clears[0].color.float32[0] = 0.07f; clears[0].color.float32[1] = 0.09f;
-    clears[0].color.float32[2] = 0.13f; clears[0].color.float32[3] = 1.0f;
+    for (int k = 0; k < 4; k++) clears[0].color.float32[k] = e->clear_color[k];
     clears[1].depthStencil.depth = 1.0f;
     VkRenderPassBeginInfo rbi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
                                   .renderPass = e->rp, .framebuffer = e->fb,
@@ -1548,6 +1597,14 @@ int render_frame_scene_quads(render_engine *e, const render_instance *inst, uint
     for (uint32_t ii = 0; ii < count; ii++) {
         const render_mesh *m = inst[ii].mesh;
         if (!m) continue;
+        if (m->bmap) {
+            uint32_t *gd = (uint32_t *)((uint8_t *)m->bmap + 64u * 16u * sizeof(float));
+            for (int k = 0; k < 4; k++) gd[k] = e->ge_dither ? e->ge_dither_mat[k] : 0u;
+            gd[4] = e->ge_dither ? 1u : 0u;
+            gd[5] = e->ge_dither_opaque_only ? 1u : 0u;
+            gd[6] = (uint32_t)e->ge_dither_scale;
+            gd[7] = (e->ge_dither && e->ge_dither_flip_y) ? (uint32_t)e->height : 0u;
+        }
         float mvp[16];
         mat4_mul_f(mvp, view_proj, inst[ii].model);
         VkDeviceSize voff = 0;
@@ -1685,6 +1742,21 @@ int render_engine_present(render_engine *e, char *err, size_t errlen) {
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
         return fail(err, errlen, "vkQueuePresentKHR (%d)", (int)r);
     return 0;
+}
+
+void render_engine_set_clear_color(render_engine *e, float r, float g, float b, float a) {
+    if (!e) return;
+    e->clear_color[0] = r; e->clear_color[1] = g; e->clear_color[2] = b; e->clear_color[3] = a;
+}
+
+void render_engine_set_ge_dither(render_engine *e, int enable, const uint32_t rows[4],
+                                 int opaque_only, int flip_y, int scale) {
+    if (!e) return;
+    e->ge_dither = enable != 0;
+    for (int k = 0; k < 4; k++) e->ge_dither_mat[k] = (rows && enable) ? rows[k] : 0u;
+    e->ge_dither_opaque_only = opaque_only != 0;
+    e->ge_dither_flip_y = flip_y != 0;
+    e->ge_dither_scale = scale > 0 ? scale : 1;
 }
 
 void render_engine_set_readback(render_engine *e, int on) { if (e) e->readback = on != 0; }

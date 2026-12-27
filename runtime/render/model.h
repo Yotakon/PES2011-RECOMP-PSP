@@ -13,6 +13,10 @@
 
 #define P11M_MAGIC "P11M"
 #define P11M_VERSION 1u
+/* Cabecera flags: bit 5 = los MATL llevan el estado de muestreo GE en flags
+ * (b0 clamp_u, b1 clamp_v, b2 linear, b3 min_linear, b4 mip, b5 mip_linear). */
+#define P11M_FLAG_GE_TEX 32u
+#define P11M_BBUF_BYTES (64u * 16u * sizeof(float) + 2u * 16u)
 
 /* Tipos de bloque (docs/p11m-formato.md). El lector C solo usa GEOM/MATL/TEX. */
 enum {
@@ -77,6 +81,7 @@ typedef struct {
  * vfmt 0 sin normales; vfmt 2 estatico con normales; vfmt 1 con skin + normales.
  * Un archivo solo-animacion (tipo=animacion) trae SKEL+ANIM sin GEOM. */
 typedef struct {
+    uint32_t flags;                 /* cabecera P11M (P11M_FLAG_*) */
     uint32_t nv, nt, nsec;
     int vfmt;
     float *pos;                     /* nv * 3 */

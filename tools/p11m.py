@@ -36,6 +36,7 @@ FLAG_SKIN = 2
 FLAG_MORPH = 4
 FLAG_ANIM = 8
 FLAG_TEX_GPU = 16
+FLAG_GE_TEX = 32   # MATL.flags = estado de muestreo GE (clamp/linear/mip)
 
 T_GEOM = 1
 T_MATL = 2
