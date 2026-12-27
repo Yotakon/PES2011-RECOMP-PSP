@@ -363,8 +363,8 @@ def main():
     ap.add_argument("--hueso", type=int, default=16, help="hueso de montaje (por defecto 16)")
     ap.add_argument("--escala", type=float, default=1.0,
                     help="escala de cara/pelo en espacio local del hueso (1.0; las mallas ya usan /16)")
-    ap.add_argument("--offset", default="0,71,0",
-                    help="desplazamiento local de cara/pelo x,y,z (0,71,0 medido en PSP)")
+    ap.add_argument("--offset", default="0,0,0",
+                    help="desplazamiento local de cara/pelo x,y,z (0,0,0 para modelos PS2 /16)")
     ap.add_argument("--resumen", action="store_true", help="informe de integridad por piezas")
     ap.add_argument("--verificar", action="store_true", help="igual que --resumen")
     a = ap.parse_args()
