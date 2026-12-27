@@ -1263,7 +1263,7 @@ def main():
     ap.add_argument("--sin-overlays", action="store_true",
                     help="omite trozos sin textura (impresiones/overlays dinamicos) solo para previa")
     ap.add_argument("--accesorios", action="store_true",
-                    help="incluye accesorios 0x71/0x6C (polaina, muñequeras, cintas, brazalete) con textura de kit y guantes 0x7B negros; sin --ocultar se dibujan todos")
+                    help="incluye accesorios 0x71/0x6C (polaina, muñequeras, cintas, brazalete) con textura de kit y guantes para el frio 0x7B c01/c31 negros (solo jugadores de campo; el portero usa entrada 6246 bloques 2/3 y no carga estos); sin --ocultar se dibujan todos")
     ap.add_argument("--vif", action="store_true",
                     help="inspecciona la cadena VIF del modelo (no convierte)")
     ap.add_argument("--chunk", type=lambda x: int(x, 0), default=None,
