@@ -173,7 +173,9 @@ de modelo) se montan igual: identidad en el hueso 16.
   `0x65 c54/c55`): kit base (`0x68 c0/c3/c7/c8/c10/c12/c24/c30`, `0x6b c3/c20`),
   piel visible con manga larga (`0x65 c0/c2/c5/c28/c29/c30/c32`), botin+**tacos**
   (`0x70 c0/c37`) e inner.
-- **Omitidos a proposito en la previa (`--sin-overlays` y `--ocultar`)**: overlays
+- **Omitidos a proposito en la previa (`--sin-overlays` y `--ocultar`)**: vendajes/cintas
+  de muñeca `0x71 c33/c34` (12 tri cada uno; 70/73 cuerpos; con muñequeras `0x71
+  c28/29` y polaina `c11`), overlays
   (`0x6a c6`, `0x6d c15`, `0x6e c13/14`, `0x79 c17`, `0x82 c3/4`, `0x41a c9/10`),
   accesorios (`0x6c c21/23` brazalete, `0x71 c11/28/29/33/34`, `0x7b c1/31` guantes),
   y variantes de configuracion que no toca la manga/medias elegidas (piel
