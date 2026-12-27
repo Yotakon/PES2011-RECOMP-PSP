@@ -5,7 +5,7 @@ Creada el 2026-12-26. `tools/estructura_assets.py` crea y comprueba el árbol
 
 ```
 assets/
-  bodies/                cuerpos de jugador PES 2011 PS2 .p11m (<ID>.p11m; 73, jugador_ps2_a_p11m.py)
+  bodies/                cuerpos de jugador PES 2011 PS2 .p11m (<ID>.p11m; 73, jugador_ps2_a_p11m.py, textura piel 6 + kit 6685 Manchester United + botin, filtro manga larga/media larga)
   stadiums/              estadios convertidos .p11m (<ID>.p11m)
   players/
     faces/               caras .p11m (<ID>.p11m)
