@@ -27,6 +27,7 @@ Uso:
   (BODY0996.p6m solo es necesario para --tipo 3)
 """
 import argparse
+import math
 import os
 import sys
 
@@ -129,6 +130,17 @@ def main():
         secs.append((skin_mat, base_i, len(vi), base_v, len(uniq), 3, a.piel, 7))
         if a.resumen:
             print("  piel cat 7 (pantorrilla PES6): %d v, %d tri" % (len(uniq), len(vi) // 3))
+        # Anillo inferior de la piel PES 6 (y<=160) por pierna, para soldar el borde de la media.
+        skin_ring = {}
+        used_skin = set(p6["indices"][s["first_index"]:s["first_index"] + s["index_count"]])
+        for u in used_skin:
+            p = p6["vertices"][u][0]
+            if p[1] <= 160.0:
+                leg = -1 if p[0] < 0 else 1
+                skin_ring.setdefault(leg, [])
+                if not any(abs(p[0] - q[0]) < 0.05 and abs(p[1] - q[1]) < 0.05 and
+                           abs(p[2] - q[2]) < 0.05 for q in skin_ring[leg]):
+                    skin_ring[leg].append(p)
         # Media corta: recorte del nativo c09 hasta el anillo de pantorrilla (y<=156.1).
         _, i0, ic, v0, vc, topo, slot, chunk = nat_sock
         nvs = g["verts"][v0:v0 + vc]
@@ -140,7 +152,18 @@ def main():
         for i in keep:
             v = nvs[i]
             idxmap[i] = len(verts)
-            verts.append((v[0], v[1], v[2], v[3], v[4], v[5], v[6],
+            px, py, pz = v[0], v[1], v[2]
+            if py >= 140.0:
+                # Soldar el anillo superior de la media al borde inferior de la piel
+                # PES 6 (mismo número de puntos por ángulo): evita que la piel
+                # atraviese el borde (la piel PES 6 es ~1-2 u más ancha que c09).
+                leg = -1 if px < 0 else 1
+                a0 = math.atan2(pz, px)
+                best = min(skin_ring[leg],
+                           key=lambda q: abs(math.atan2(math.sin(math.atan2(q[2], q[0]) - a0),
+                                                        math.cos(math.atan2(q[2], q[0]) - a0))))
+                px, py, pz = best
+            verts.append((px, py, pz, v[3], v[4], v[5], v[6],
                           v[7], remapear_v_nativo(v[8]),
                           v[9], v[10], v[11], v[12],
                           v[13], v[14], v[15], v[16], v[17], v[18], v[19], v[20]))
