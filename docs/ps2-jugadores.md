@@ -505,3 +505,24 @@ Verificación de la pieza de botines (nodo `0x70`) del ejemplo 1232 con
   0 del VIF ya salen con (0,1,0) en el `.p11m`.
 - **Previa:** `assets/reference/previa_botin_1232.png` (recorte de los dos
   botines del cuerpo 1232 armado, vistas 0° y 35°; 640×480 cada una).
+
+
+## Forma de los botines verificada contra GS y exportación OBJ (26/12/2026)
+
+- **¿Son VIF?** Sí: los 3 trozos del nodo `0x70` llevan código VIF1 desde
+  `+0xB0` (c42: 2288 B; c43: 912 B; c44: 1968 B) con UNPACK V4-16 (grupos/índices),
+  V3-16 (posición/normal) y V2-16 (pesos/UV). `--vif --chunk 42` lista los ops.
+- **Forma idéntica al GS (dump 130952, g142):** los 229 vértices del botín tienen
+  su UV en g142 (60 UV únicas en ambos). Con la matriz proyectiva por hueso
+  ajustada desde los vértices rígidos (hueso 12: 108 v; hueso 13: 102 v) el
+  residuo es 0,019–0,024 px y los 210 vértices rígidos caen a ≤0,062 px (1/16 px
+  de la precisión GS) de los vértices de g142. Escala, forma y UV son exactas.
+- **Métricas de malla:** 229 v, 156 tri, 45 tiras (componentes sin soldar),
+  341 aristas, 214 de borde, 0 no-manifiesto; winding +142/−14/0 (las 14 caras
+  opuestas a su normal no afectan al render: el GS no hace culling).
+- **Exportación:** `tools/exportar_pieza_obj.py MODELO.p11m --slot 0x70 --obj
+  assets/players_ps2/botin_1232.obj --p11m-filtrado ... --resumen` escribe OBJ +
+  MTL + `botin_1232_tex2.png` (mip 0) y un `.p11m` solo con la pieza; relee el
+  OBJ y comprueba índices, recuentos y bbox. Previa:
+  `assets/reference/previa_botin_1232_obj.png` (vistas 0/45/90/180°, cenital;
+  textura GS aclarada 2,2× para ver la forma).
