@@ -20,6 +20,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define UNITS_PER_M 419.515f          /* escala de los cuerpos (docs/85 de PES 6) */
 #define HZ          1.7f
@@ -40,8 +41,11 @@
 struct p11m_cloth {
     uint32_t nv, nbones;
     float *pos;                       /* copia de posiciones de reposo (nv * 3) */
-    uint8_t *joints;                  /* nv * 4 */
-    uint16_t *weights;                /* nv * 4 (/4096) */
+    uint8_t *sb;                      /* nv * 4: hueso de cada peso valido, en orden k=0..3 */
+    float *sw;                        /* nv * 4: peso /4096 como float, mismo orden */
+    float *wsum;                      /* nv: suma de pesos validos (igual que el port) */
+    uint8_t *sn;                      /* nv: huesos validos (0..4) */
+    float *nlin;                      /* nn * 9: parte lineal de la piel por nodo (paso actual) */
     uint32_t nn, ne, nt, nshirt;      /* nodos, aristas, triangulos (primeros, camiseta) */
     uint32_t *vert;                   /* vertice del modelo de cada nodo de tela */
     float *wt;                        /* 0 = sigue al cuerpo */
@@ -59,7 +63,7 @@ struct p11m_cloth {
     float (*from)[3];                 /* posiciones del paso anterior */
     uint64_t vblank, seen;
     double time;
-    int live, moving;
+    int live, moving, primed;
     float unit, winding;
     float (*cp)[3];                   /* posicion de mundo de los vertices de colision */
     int8_t *cws;                      /* signo del determinante de la piel */
@@ -214,6 +218,9 @@ fail:
 }
 
 /* ---- construccion ---------------------------------------------------------- */
+static void collide_update(p11m_cloth *c, const float *pose);
+static void settle(p11m_cloth *c, float unit, float winding);
+static void cloth_rest_init(p11m_cloth *c, const float *pose);
 
 static uint32_t root(uint32_t *par, uint32_t a) {
     while (par[a] != a) { par[a] = par[par[a]]; a = par[a]; }
@@ -293,7 +300,7 @@ static int build_colliders(p11m_cloth *c, const p11m_model *m) {
 
 void p11m_cloth_free(p11m_cloth *c) {
     if (!c) return;
-    free(c->pos); free(c->joints); free(c->weights);
+    free(c->pos); free(c->sb); free(c->sw); free(c->wsum); free(c->sn); free(c->nlin);
     free(c->vert); free(c->wt); free(c->edge); free(c->tri); free(c->of_vertex);
     free(c->cv); free(c->ct); free(c->ct_sign);
     free(c->q); free(c->qv); free(c->t); free(c->vel); free(c->acc); free(c->x); free(c->n);
@@ -318,12 +325,30 @@ p11m_cloth *p11m_cloth_build(const p11m_model *m) {
     if (!weld || !rep || !par || !node || !all || !cat || !sumy || !wt || !num || !mark || !c) goto done;
     c->nv = nv; c->nbones = m->nbones;
     c->pos = malloc((size_t)nv * 3 * sizeof *c->pos);
-    c->joints = malloc((size_t)nv * 4 * sizeof *c->joints);
-    c->weights = malloc((size_t)nv * 4 * sizeof *c->weights);
-    if (!c->pos || !c->joints || !c->weights) goto done;
+    c->sb = calloc((size_t)nv * 4, sizeof *c->sb);
+    c->sw = calloc((size_t)nv * 4, sizeof *c->sw);
+    c->wsum = calloc(nv, sizeof *c->wsum);
+    c->sn = calloc(nv, sizeof *c->sn);
+    if (!c->pos || !c->sb || !c->sw || !c->wsum || !c->sn) goto done;
     memcpy(c->pos, m->pos, (size_t)nv * 3 * sizeof *c->pos);
-    memcpy(c->joints, m->joints, (size_t)nv * 4 * sizeof *c->joints);
-    memcpy(c->weights, m->weights, (size_t)nv * 4 * sizeof *c->weights);
+    /* Pesos validos compactados en el mismo orden que recorre el port (k=0..3); la suma se
+     * hace con las mismas sumas float que hacia skin(), asi el resultado no cambia. */
+    for (uint32_t v = 0; v < nv; v++) {
+        uint32_t nw = 0;
+        float sum = 0;
+        for (int k = 0; k < 4; k++) {
+            const uint16_t wg = m->weights[4u * (size_t)v + (uint32_t)k];
+            const uint8_t b = m->joints[4u * (size_t)v + (uint32_t)k];
+            if (!wg || b >= c->nbones) continue;
+            const float w = (float)wg;
+            c->sb[4u * (size_t)v + nw] = b;
+            c->sw[4u * (size_t)v + nw] = w;
+            sum += w;
+            nw++;
+        }
+        c->sn[v] = (uint8_t)nw;
+        c->wsum[v] = sum;
+    }
 
     uint32_t nw = 0;
     for (uint32_t v = 0; v < nv; v++) {
@@ -471,6 +496,7 @@ p11m_cloth *p11m_cloth_build(const p11m_model *m) {
 #define A(f) c->f = calloc(c->nn, sizeof *c->f)
     A(q); A(qv); A(t); A(vel); A(acc); A(x); A(n); A(push); A(old); A(cnt); A(off); A(from);
 #undef A
+    c->nlin = calloc((size_t)c->nn * 9u, sizeof *c->nlin);
     c->len = calloc(c->ne ? c->ne : 1, sizeof *c->len);
     if (c->ncv) {
         c->cp = calloc(c->ncv, sizeof *c->cp);
@@ -482,10 +508,21 @@ p11m_cloth *p11m_cloth_build(const p11m_model *m) {
         c->ghead = malloc(COL_GRID * sizeof *c->ghead);
     }
     if (!c->q || !c->qv || !c->t || !c->vel || !c->acc || !c->x || !c->n || !c->push || !c->old ||
-        !c->cnt || !c->off || !c->len || !c->from ||
+        !c->cnt || !c->off || !c->len || !c->from || !c->nlin ||
         (c->ncv && (!c->cp || !c->cws || !c->tn || !c->td || !c->tlo || !c->thi || !c->ghead)))
         goto done;
     if (c->ghead) for (uint32_t i = 0; i < COL_GRID; i++) c->ghead[i] = -1;
+    /* Asentar la tela en la postura de reposo (identidad) al cargar la malla: el primer paso
+     * en escena ya parte del equilibrio en vez de gastar 60 subpasos en un cuadro. */
+    {
+        float *id = calloc((size_t)c->nbones * 16u, sizeof *id);
+        if (!id) goto done;
+        for (uint32_t b = 0; b < c->nbones; b++) {
+            id[16u * b] = id[16u * b + 5u] = id[16u * b + 10u] = id[16u * b + 15u] = 1.0f;
+        }
+        cloth_rest_init(c, id);
+        free(id);
+    }
     ok = 1;
 done:
     free(weld); free(rep); free(par); free(node); free(all); free(cat); free(sumy); free(wt); free(num); free(mark);
@@ -659,22 +696,41 @@ static void substep(p11m_cloth *c, const float (*x0)[3], const float (*acc)[3], 
             for (int k = 0; k < 3; k++) c->qv[i][k] = (c->q[i][k] - c->old[i][k]) / h;
 }
 
-/* posicion de mundo, parte lineal (column-major) de la mezcla de huesos */
-static void skin(const p11m_cloth *c, const float *pose, uint32_t vi, float out[3], float lin[9]) {
-    float M[16] = {0};
-    float sum = 0;
-    for (int k = 0; k < 4; k++) {
-        const float w = (float)c->weights[4u * (size_t)vi + (uint32_t)k];
-        const uint32_t b = c->joints[4u * (size_t)vi + (uint32_t)k];
-        if (w == 0 || b >= c->nbones) continue;
-        for (int q = 0; q < 16; q++) M[q] += w * pose[16u * (size_t)b + (uint32_t)q];
-        sum += w;
+/* posicion de mundo y parte lineal (column-major) de la mezcla de huesos. Mismo orden y
+ * mismas operaciones float que el port original: suma w*pose en orden k=0..3 y divide por la
+ * suma. Atajo exacto para un solo hueso con peso 4096: multiplicar y dividir por 4096 es
+ * exacto en binario, asi que la matriz es directamente la del hueso. */
+static inline void skin(const p11m_cloth *c, const float *pose, uint32_t vi, float out[3], float lin[9]) {
+    const uint8_t *jb = c->sb + 4u * (size_t)vi;
+    const float *jw = c->sw + 4u * (size_t)vi;
+    const int n = c->sn[vi];
+    float M[12];
+    if (n == 1 && jw[0] == 4096.0f) {
+        const float *P = pose + 16u * (size_t)jb[0];
+        M[0] = P[0]; M[1] = P[1]; M[2] = P[2];
+        M[3] = P[4]; M[4] = P[5]; M[5] = P[6];
+        M[6] = P[8]; M[7] = P[9]; M[8] = P[10];
+        M[9] = P[12]; M[10] = P[13]; M[11] = P[14];
+    } else {
+        for (int q = 0; q < 12; q++) M[q] = 0;
+        for (int k = 0; k < n; k++) {
+            const float w = jw[k];
+            const float *P = pose + 16u * (size_t)jb[k];
+            M[0] += w * P[0]; M[1] += w * P[1]; M[2] += w * P[2];
+            M[3] += w * P[4]; M[4] += w * P[5]; M[5] += w * P[6];
+            M[6] += w * P[8]; M[7] += w * P[9]; M[8] += w * P[10];
+            M[9] += w * P[12]; M[10] += w * P[13]; M[11] += w * P[14];
+        }
+        const float sum = c->wsum[vi];
+        if (sum > 0)
+            for (int q = 0; q < 12; q++) M[q] /= sum;
     }
-    if (sum > 0) for (int q = 0; q < 16; q++) M[q] /= sum;
     const float *p = c->pos + 3u * (size_t)vi;
-    for (int r = 0; r < 3; r++) out[r] = M[r] * p[0] + M[4 + r] * p[1] + M[8 + r] * p[2] + M[12 + r];
-    for (int col = 0; col < 3; col++)
-        for (int r = 0; r < 3; r++) lin[col * 3 + r] = M[col * 4 + r];
+    const float x = p[0], y = p[1], z = p[2];
+    out[0] = M[0] * x + M[3] * y + M[6] * z + M[9];
+    out[1] = M[1] * x + M[4] * y + M[7] * z + M[10];
+    out[2] = M[2] * x + M[5] * y + M[8] * z + M[11];
+    for (int q = 0; q < 9; q++) lin[q] = M[q];
 }
 
 /* d_reposo = lin^-1 * d_mundo (inversa exacta por cofactores) */
@@ -768,16 +824,57 @@ static void settle(p11m_cloth *c, float unit, float winding) {
     }
 }
 
+/* Estado inicial ya asentado en postura de reposo: mismas formulas de settle() que el
+ * reinicio de PES 6, pero hechas al construir la malla y no en el primer cuadro dibujado. */
+static void cloth_rest_init(p11m_cloth *c, const float *pose) {
+    for (uint32_t i = 0; i < c->nn; i++) {
+        const float *p = c->pos + 3u * (size_t)c->vert[i];
+        for (int k = 0; k < 3; k++) c->t[i][k] = c->x[i][k] = c->from[i][k] = p[k];
+    }
+    c->unit = UNITS_PER_M;
+    c->winding = 1.0f;
+    c->live = 1;
+    collide_update(c, pose);
+    settle(c, c->unit, c->winding);
+    for (uint32_t i = 0; i < c->nn; i++) {
+        if (c->wt[i] > 0.02f) memcpy(c->off[i], c->q[i], sizeof c->off[i]);
+        else memset(c->off[i], 0, sizeof c->off[i]);
+    }
+    c->primed = 1;
+}
+
+static double cl_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
+}
+
 int p11m_cloth_step(p11m_cloth *c, const float *pose, uint64_t vblank) {
     if (!c || !pose || !c->nn) return 0;
     if (c->live && vblank == c->seen) return 0;
+    const int cl_time = getenv("PES11_CLOTH_TIME") != NULL;
+    const double t0 = cl_time ? cl_ms() : 0.0;
+    /* La pose vive en memoria mapeada de Vulkan: leerla en cada skin es muy lento. Copia
+     * unica a memoria normal (1.2 KB para 19 huesos) y se usa el resto del paso. */
+    float local_pose[64 * 16];
+    float *heap_pose = NULL;
+    const float *pm = pose;
+    if (c->nbones <= 64) {
+        memcpy(local_pose, pose, (size_t)c->nbones * 16u * sizeof(float));
+        pm = local_pose;
+    } else if ((heap_pose = malloc((size_t)c->nbones * 16u * sizeof(float))) != NULL) {
+        memcpy(heap_pose, pose, (size_t)c->nbones * 16u * sizeof(float));
+        pm = heap_pose;
+    }
     /* corte = el jugador dejo de dibujarse; una pausa (pose igual) no lo es */
     int reset = !c->live || vblank - c->seen > MAX_CATCHUP, moved = 0;
     uint64_t passed = c->live ? vblank - c->vblank : 0;
+    if (c->primed) { reset = 0; passed = 1; moved = 1; }   /* ya asentada al cargar */
     float unit = 0, winding = 1;
     for (uint32_t i = 0; i < c->nn; i++) {
-        float tg[3], lin[9];
-        skin(c, pose, c->vert[i], tg, lin);
+        float tg[3], lin_tmp[9];
+        float *lin = (c->wt[i] > 0.02f || i == 0) ? c->nlin + 9u * i : lin_tmp;
+        skin(c, pm, c->vert[i], tg, lin);
         if (i == 0) {
             unit = UNITS_PER_M * sqrtf(lin[0] * lin[0] + lin[1] * lin[1] + lin[2] * lin[2]);
             const float det = lin[0] * (lin[4] * lin[8] - lin[5] * lin[7]) - lin[3] * (lin[1] * lin[8] - lin[2] * lin[7]) +
@@ -792,11 +889,14 @@ int p11m_cloth_step(p11m_cloth *c, const float *pose, uint64_t vblank) {
     }
     c->seen = vblank;
     c->unit = unit; c->winding = winding;
-    if (!reset && !moved) return 0;
+    if (!reset && !moved) { free(heap_pose); return 0; }
+    c->primed = 0;
     if (passed > MAX_CATCHUP) { passed = 2; c->moving = 0; }
     c->vblank = vblank;
     c->live = 1;
-    collide_update(c, pose);
+    const double t1 = cl_time ? cl_ms() : 0.0;
+    collide_update(c, pm);
+    const double t2 = cl_time ? cl_ms() : 0.0;
     if (reset) {
         memcpy(c->t, c->x, c->nn * sizeof *c->t);
         memcpy(c->from, c->x, c->nn * sizeof *c->from);
@@ -843,10 +943,16 @@ int p11m_cloth_step(p11m_cloth *c, const float *pose, uint64_t vblank) {
             free(at);
         }
     }
+    const double t3 = cl_time ? cl_ms() : 0.0;
     for (uint32_t i = 0; i < c->nn; i++) {
-        float tg[3], lin[9];
-        skin(c, pose, c->vert[i], tg, lin);
-        if (!unskin(lin, c->q[i], c->off[i])) memset(c->off[i], 0, sizeof c->off[i]);
+        if (c->wt[i] <= 0.02f) { memset(c->off[i], 0, sizeof c->off[i]); continue; }
+        if (!unskin(c->nlin + 9u * i, c->q[i], c->off[i])) memset(c->off[i], 0, sizeof c->off[i]);
     }
+    if (cl_time) {
+        const double t4 = cl_ms();
+        fprintf(stderr, "[cloth_t] prep=%.3f coll=%.3f sub=%.3f unskin=%.3f total=%.3f ms\n",
+                t1 - t0, t2 - t1, t3 - t2, t4 - t3, t4 - t0);
+    }
+    free(heap_pose);
     return 1;
 }

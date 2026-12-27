@@ -292,15 +292,27 @@ montaje, piezas, caja y proporciones): `docs/modelo-jugador-proceso.md`.
   `PES11_CLOTH_LOG=1` escribe por paso el maximo y el exceso sobre el tope blando.
   `render_test` añade `--anim-frames N`, `--anim-dt S` y `--no-cloth` (por defecto la tela
   va encendida; `--cloth` la fuerza).
-- **Pruebas:** 73/73 cuerpos de `assets/body` cargan y simulan con tela (2 cuadros).
-  `1232` + animacion `124`: 458 nodos, 3427 v/2924 t tras subdividir (+1011) y
-  1152 v/692 tri de colision; 120 cuadros (2 s): max 10,43 cm, ningun NaN, exceso max
-  sobre `14 cm * peso` 3,33 cm (empujes de colision con las mangas/brazos al moverse);
-  runtime montado y `montar_jugador_ps2.py` dan el mismo PPM con tela (`sha256 50f744bc…`);
-  con `--no-cloth` el PPM es `3eaf2d0a…`, igual que antes de anadir la fisica. Previa:
-  `assets/reference/previa_tela_p11vk_1232.png` (tela a 1/30/60/90/120 y sin tela 120).
-  **Pendiente:** camino GPU (compute) como el `cloth.comp` de PES 6 e integracion en el
-  host con la pose viva del juego.
+- **Rendimiento (2026-12-27):** la pose se copia una vez por paso desde la memoria
+  mapeada de Vulkan a memoria normal (antes se leia en cada `skin`: `prep` 1,85→0,09 ms,
+  `coll` 2,7→0,23 ms) y los pesos validos van compactados (`sb/sw/wsum/sn`, mismo orden y
+  sumas float; atajo exacto de un hueso con peso 4096). El asentado de 60 pasos se hace
+  al construir la malla en postura de reposo, no en el primer cuadro (el maximo del paso
+  baja de 45,9 a 2,17 ms). Total del paso 1,67 ms/cuadro (de ellos 1,3 ms en los 2
+  subpasos, 0,8–0,9 ms en las 4 iteraciones de aristas). `tools/bench_cuerpos_p11vk.py`
+  mide los 73 cuerpos (+ manos/guantes) en headless: 77/77, 2,308 ms/cuadro de media,
+  peor cuadro estable 3,774 ms con tela; sin tela 0,597 ms de media y 3,492 ms de peor.
+  `render_test` informa del `peor` (excluye el primer cuadro, que compila pipelines).
+  `PES11_CLOTH_TIME=1` imprime preparacion/colision/subpaso/unskin. `PES11_FRAME_LOG=1`
+  en el host sin ventana registra ms, CPU del proceso, `ge_cpu` y `ge_wait` por cuadro.
+- **Pruebas:** 73/73 cuerpos de `assets/body` cargan y simulan con tela. `1232` + anim
+  `124`: 458 nodos, 3472 v/2975 t tras subdividir y 1152 v/692 tri de colision; 120
+  cuadros: max 5,62 cm, 0 NaN, exceso max sobre `14 cm * peso` 3,33 cm. Sin pre-asentado
+  (misma matematica de `skin`), el PPM 320x240 anim 124 t=0,5 de 1 cuadro es identico byte
+  a byte al anterior (`sha256 4570f918…`); con pre-asentado en reposo, a 120 cuadros
+  difiere en 168/76 800 pixeles (max 19/255) respecto a asentar en la pose del primer
+  cuadro. Previa: `assets/reference/previa_tela_p11vk_1232.png` (tela a 1/30/60/90/120 y
+  sin tela 120). **Pendiente:** camino GPU (compute) como el `cloth.comp` de PES 6,
+  paralelizar/copiar mejor y integracion en el host con la pose viva del juego.
 
 ## Montaje en runtime de caras y pelo en P11VK (2026-12-27)
 

@@ -237,8 +237,11 @@ int main(int argc, char **argv) {
         nquads = 2;
     }
     struct timespec t0, t1;
+    double frame_max_ms = 0.0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (int af = 0; af < anim_frames; af++) {
+        struct timespec f0, f1;
+        if (anim_frames > 1 && af > 0) clock_gettime(CLOCK_MONOTONIC, &f0);
         if (anim_file) {
             const float t = anim_time + (float)af * anim_dt;
             if (render_mesh_pose_animation(m, (uint32_t)anim_track, t, err, sizeof err) != 0) {
@@ -259,6 +262,12 @@ int main(int argc, char **argv) {
                 render_engine_destroy(e);
                 return 1;
             }
+        if (anim_frames > 1 && af > 0) {
+            clock_gettime(CLOCK_MONOTONIC, &f1);
+            const double fm = ((double)(f1.tv_sec - f0.tv_sec) * 1000.0 +
+                               (double)(f1.tv_nsec - f0.tv_nsec) / 1e6) / (double)frames;
+            if (fm > frame_max_ms) frame_max_ms = fm;
+        }
     }
     clock_gettime(CLOCK_MONOTONIC, &t1);
     const double total_ms = ((double)(t1.tv_sec - t0.tv_sec) * 1000.0 +
@@ -270,8 +279,10 @@ int main(int argc, char **argv) {
         render_engine_destroy(e);
         return 1;
     }
-    fprintf(stderr, "render_test: %dx%d, %d frames (%d anim), %.3f ms/frame, %llu draw calls -> %s\n",
-            width, height, frames * anim_frames, anim_frames, total_ms / (double)(frames * anim_frames),
+    fprintf(stderr, "render_test: %dx%d, %d frames (%d anim), %.3f ms/frame, peor %.3f ms, %llu draw calls -> %s\n",
+            width, height, frames * anim_frames, anim_frames,
+            total_ms / (double)(frames * anim_frames),
+            frame_max_ms > 0.0 ? frame_max_ms : total_ms / (double)(frames * anim_frames),
             (unsigned long long)render_engine_draw_calls(e), out);
     render_texture_destroy(e, tex2d);
     render_mesh_destroy(e, m);

@@ -53,9 +53,30 @@ static void bench_done(unsigned long long v) {
     fflush(stderr);
     _exit(0);
 }
+static int g_frame_log = -1;
+static uint64_t g_fl_last, g_fl_gc, g_fl_gw, g_fl_cpu, g_fl_n;
+static uint64_t bench_cpu_ns(void) {
+    struct timespec c;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c);
+    return (uint64_t)c.tv_sec * 1000000000ull + (uint64_t)c.tv_nsec;
+}
 static void on_flip(void) {
 #ifdef PES11_USE_VK
     if (g_gpu) {
+        if (g_frame_log < 0) g_frame_log = getenv("PES11_FRAME_LOG") ? 1 : 0;
+        const uint64_t t = bench_now();
+        if (g_frame_log) {
+            uint64_t gc = 0, gw = 0;
+            pes11_ge_thread_stats(&gc, &gw);
+            const uint64_t pc = bench_cpu_ns();
+            if (g_fl_n)
+                fprintf(stderr, "[frame] n=%llu v=%llu ms=%.2f cpu=%.2f ge_cpu=%.2f ge_wait=%.2f\n",
+                        (unsigned long long)g_fl_n, (unsigned long long)psp_display_vblanks(),
+                        (double)(t - g_fl_last) / 1000.0,
+                        (double)(pc - g_fl_cpu) / 1e6,
+                        (double)(gc - g_fl_gc) / 1e6, (double)(gw - g_fl_gw) / 1e6);
+            g_fl_last = t; g_fl_gc = gc; g_fl_gw = gw; g_fl_cpu = pc; g_fl_n++;
+        }
         static uint32_t buf[1024 * 272];
         const uint32_t fb = psp_display_framebuffer();
         if (!pes11_ge_gl_present(fb, 0, 0) &&
