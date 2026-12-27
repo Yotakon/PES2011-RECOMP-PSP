@@ -159,10 +159,10 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
     la camiseta (`injertar_accesorio_pes6.py --tipo cuello`).
 - **Inner (camiseta/manga interior) — implementado (`tools/injertar_inner_pes6.py`):**
   adaptacion directa de PES 6 (`add_inner.py` + `inner.c`):
-  - `0x65 c54`: copia de la piel de brazos `0x65 c04` con triangulos `max|x|>=140`,
-    desplazamiento radial `off=-4+5.5*clamp((|x|-175)/25,0,1)`;
-  - `0x65 c55`: copia de las muñecas `0x65 c26/c27` con el mismo offset, cortada en
-    `|x|<=298` (INNER_CUFF); el tramo de piel tras el puño son las nativas
+  - `0x65 c54`: copia exacta de la piel de brazos `0x65 c04` de PES 2011
+    (triangulos `max|x|>=140`, misma posicion/normal/pesos; SIN offset PES 6);
+  - `0x65 c55`: copia exacta de las muñecas `0x65 c26/c27` de PES 2011 con la misma
+    forma (sin offset), cortada en `|x|<=298` (INNER_CUFF); el tramo de piel tras el puño son las nativas
     `0x65 c28/c29` (equiv. cat 56 de PES 6); si el cuerpo no las trae se
     genera `0x65 c56` recortando c26/c27 en `|x|>=298` (igual que PES 6);
   - UV cilindricas por triangulo (`arm_axis`/`arm_uv` de inner.c, costura con u+1);

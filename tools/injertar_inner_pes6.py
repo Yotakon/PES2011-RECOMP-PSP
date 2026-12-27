@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Injerta la manga interior (inner) de PES 6 adaptada al cuerpo PES 2011 PS2 (.p11m).
 
-Adapta el inner de PES 6 PC (tools/p6m/add_inner.py + runtime/common/inner.c):
-  - duplica la piel del brazo (equiv. cats 3/31 de PES6 -> 0x65 c04 de PES2011) como
-    nodo 0x65 cat 54, con triangulos max|x|>=140 y desplazamiento radial
-    off = -4 + 5.5*clamp((|x|-175)/25,0,1) (igual que add_inner.py);
-  - duplica la muneca (equiv. cats 34/35 -> 0x65 c26/c27) como cat 55, con el mismo
-    desplazamiento y cortada en |x|<=298 (INNER_CUFF); el tramo de piel junto a la mano
-    es la piel nativa 0x65 c28/c29 (equiv. a la cat 56 de PES6);
+Adapta la idea del inner de PES 6 PC (tools/p6m/add_inner.py + runtime/common/inner.c)
+pero con la forma del modelo PES 2011: duplicado exacto de la piel nativa, SIN el
+desplazamiento radial de PES 6 (-4..+1.5), porque la manga de PES 2011 es mas estrecha
+y aquel offset sacaba el inner por fuera de manga/puno:
+  - duplica la piel del brazo 0x65 c04 de PES 2011 como nodo 0x65 cat 54
+    (triangulos max|x|>=140, misma posicion/normal/pesos que la piel);
+  - duplica la muneca 0x65 c26/c27 como cat 55, cortada en |x|<=298 (INNER_CUFF);
+    el tramo de piel junto a la mano es la piel nativa 0x65 c28/c29 (o c56);
   - UV cilindricas por triangulo (arm_axis/arm_uv de inner.c) y textura 128x256 = color
     dominante de la manga del kit (pes6_inner_dominant) multiplicado por inner_shade
     (PES6 runtime/common/inner_shade.h, 160 = sin cambio).
@@ -205,19 +206,6 @@ def main():
             all_pts.extend((v[0], v[1], v[2]) for v in go["verts"][v0:v0 + vc])
     frame = arm_axis(all_pts)
 
-    def off_radial(p):
-        x, y, z = p
-        ring = [q for q in all_pts if abs(q[0] - x) < 20.0]
-        if not ring:
-            ring = [p]
-        my = sum(q[1] for q in ring) / len(ring); mz = sum(q[2] for q in ring) / len(ring)
-        dy, dz = y - my, z - mz
-        n = (dy * dy + dz * dz) ** 0.5
-        if n < 1e-6:
-            return (x, y, z)
-        off = -4.0 + 5.5 * min(max((abs(x) - 175.0) / 25.0, 0.0), 1.0)
-        return (x, y + off * dy / n, z + off * dz / n)
-
     def vfields(v):
         return list(v)
 
@@ -258,7 +246,7 @@ def main():
                 vs = [go["verts"][v0 + t] for t in tri]
                 if not clip_cuff and max(abs(v[0]) for v in vs) < 140.0:
                     continue
-                ps = [off_radial(v[:3]) for v in vs]
+                ps = [v[:3] for v in vs]
                 fields = [vfields(v) for v in vs]
                 for f, p in zip(fields, ps):
                     f[0], f[1], f[2] = p
