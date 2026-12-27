@@ -1,4 +1,7 @@
-# Motor gráfico propio: hito 3D (26/12/2026)
+# Motor gráfico propio P11VK: hito 3D (26/12/2026)
+
+**Nombre:** el motor propio de `runtime/render/` se llama **P11VK**. Decisión 2026-12-27: P11VK
+sustituye a GE en el juego para caras, peinados y modelos PS2; GE deja de encargarse de ellos.
 
 Motor 3D independiente del GE, escrito en Vulkan 1.1 y adaptado a nuestro formato
 universal `.p11m` / packs `.p11p`. De momento **solo 3D rígido** (estadios y modelos sin
@@ -226,3 +229,10 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
   verificados; PPM 320×240 de `1187` cambia en 19 bytes al activar la mezcla
   (antes opaco) y `8885` sigue idéntico bit a bit. `assets/players_ps2/`
   regenerado completo.
+
+
+## Nombre y responsabilidad (2026-12-27)
+
+- El motor gráfico propio de `runtime/render/` se llama **P11VK**.
+- P11VK sustituye a GE en el juego para **caras, peinados y modelos PS2**; GE no debe dibujar esas piezas.
+- Estado: P11VK ya carga `.p11m` (vfmt 0/1/2, SKEL, ANIM v2, TEX/mips), hace skinning en GPU y renderiza cuerpos y animaciones en `render_test`; faltan el montaje en runtime de caras/pelo sobre el hueso 16, la integración en el host/juego y la retirada de esos draws de GE.

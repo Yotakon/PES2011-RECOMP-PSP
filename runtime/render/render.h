@@ -1,4 +1,4 @@
-/* PES11PORT — motor gráfico propio (docs/motor-3d.md).
+/* P11VK — motor gráfico propio (docs/motor-3d.md).
  *
  * Núcleo Vulkan 1.1 independiente del GE y del juego: dispositivo, target de color/
  * profundidad, mallas p11m, materiales/texturas, pipeline y lectura de píxeles.

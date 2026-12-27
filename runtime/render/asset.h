@@ -1,4 +1,4 @@
-/* PES11PORT — carga de modelos .p11m para el motor propio 3D. */
+/* P11VK — carga de modelos .p11m para el motor gráfico propio. */
 #ifndef PES11_RENDER_ASSET_H
 #define PES11_RENDER_ASSET_H
 

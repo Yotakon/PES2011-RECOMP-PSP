@@ -1,4 +1,4 @@
-/* PES11PORT — formato propio p11m v1 (esquema en docs/p11m-formato.md).
+/* P11VK — formato propio p11m v1 (esquema en docs/p11m-formato.md).
  *
  * Estructuras del lector C del motor para los bloques que ya entiende: GEOM (1),
  * MATL (2) y TEX (3). Los demás bloques del formato universal (SKEL, MORPH, ANIM,
