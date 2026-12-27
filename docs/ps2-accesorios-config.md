@@ -166,23 +166,20 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
     `0x65 c28/c29` (equiv. cat 56 de PES 6); si el cuerpo no las trae se
     genera `0x65 c56` recortando c26/c27 en `|x|>=298` (igual que PES 6);
   - UV cilindricas por triangulo (`arm_axis`/`arm_uv` de inner.c, costura con u+1);
-  - **integridad manga/puño (sin recortar):** revisión de la zona de muñeca del
-    1232: inner original atravesaba la manga `0x68 c03` (94/360 muestras fuera,
-    máx 4.12 u en x≈209.6) y el puño `0x7b c31` (6/100 muestras, máx 0.40 u en
-    x≈298.0), que es el pico rojo que asomaba sobre el guante; las mallas de
-    manga/puño/guante están limpias (0 no-manifold, 0 degenerados, winding 100 %).
-    `injertar_inner_pes6.py` limita ahora cada vértice radialmente a
-    `min(superficie exterior de manga/puño) - margen` (`--margen`, 4.0 u por
-    defecto; con 2.0 el interior de un triángulo aún asomaba 0.35 u en el pliegue
-    x≈168). No recorta longitud ni |x|: c54 sigue 372 v/124 t y c55 120 v/40 t;
-    tras el límite, máx `r_inner-r_manga` = -1.07 u y `r_inner-r_puño` = -4.49 u,
-    y render con inner azul = 0 px expuestos;
   - textura 128x256 propia: color dominante de las mangas del kit
     (`pes6_inner_dominant`, en kit 6685 = `#d62c31`) x `inner_shade` de
     `PES6-RECOMP-PSP/runtime/common/inner_shade.h` (160 = sin cambio).
   - `injertar_media_pes6.py --tipo 3 --origen <completo.p11m>` usa el c09 del cuerpo
     completo cuando el destino (p. ej. config manga larga) no lo trae y conserva kit,
     piel e inner del destino.
+  - **Visibilidad por configuracion (sin deformar el inner):** en manga larga el
+    inner (c54/c55) no se dibuja (queda oculto por la manga; evita que su offset
+    PES 6 +1.5 u asome sobre manga/puño). Con manga corta se muestran c54 y c55;
+    si hay guante de portero (puño `0x7b c31` desde |x|=282.5) se oculta c55
+    (|x| 286..298): c55 era la única sección que atravesaba el puño (6/80
+    muestras, máx 0.40 u en x≈298.0); c54 queda dentro (-0.05 u de margen) y las
+    mallas de manga, puño y guante están limpias (0 no-manifold, 0 degenerados,
+    winding 100 %). No se recorta ni deforma la geometría del inner.
   - **Guantes para el frio:** no son malla aparte: son la paleta de piel **+6**
     (tonos 6..11 de 6383, tira negra u 0.14..0.26) sobre las manos normales;
     `manos_deformables_frio.p11m` es la mano deformable con `--piel 6`.

@@ -19,11 +19,9 @@ de piel nativa c28/c29; --origen es un .p11m con toda la geometria del mismo cue
 
 Uso:
   injertar_inner_pes6.py CUERPO.p11m --origen COMPLETO.p11m --salida OUT.p11m
-      [--shade ../PES6-RECOMP-PSP/runtime/common/inner_shade.h] [--margen 4.0]
-      [--resumen]
+      [--shade ../PES6-RECOMP-PSP/runtime/common/inner_shade.h] [--resumen]
 """
 import argparse
-import math
 import os
 import re
 import struct
@@ -36,12 +34,6 @@ from estadio_a_p11m import make_mips  # noqa: E402
 
 INNER_CUFF = 298.0
 KNOTS = 7
-# Holgura radial (unidades del modelo) para que el inner no atraviese mangas/puño.
-# 4.0 cubre los pliegues de la manga (con 2.0 el interior de un triangulo del
-# inner aun asomaba 0.35 u en el pliegue x~168 del 1232).
-MARGEN_MANGA = 4.0
-SLEEVE_GRUPOS = ((0x68, 3), (0x68, 4), (0x6B, 3), (0x6B, 4),
-                 (0x6B, 20), (0x6B, 21), (0x6B, 22), (0x6B, 23), (0x7B, 31))
 
 
 def parse_shade(path):
@@ -141,98 +133,7 @@ def arm_uv(frame, p):
     return u, t
 
 
-
-
-def arm_center(frame, x):
-    """Centro (y, z) del eje del brazo a la altura x."""
-    lo, hi, cy, cz = frame
-    t = (abs(x) - lo) / (hi - lo)
-    t = 0.0 if t < 0 else 1.0 if t > 1 else t
-    k = int(t * (KNOTS - 1))
-    if k > KNOTS - 2:
-        k = KNOTS - 2
-    s = t * (KNOTS - 1) - k
-    return cy[k] + s * (cy[k + 1] - cy[k]), cz[k] + s * (cz[k + 1] - cz[k])
-
-
-def _ray_tri(o, d, a, b, c):
-    """Interseccion rayo-triangulo; t>0 o None."""
-    e1 = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
-    e2 = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
-    h = (d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2],
-         d[0] * e2[1] - d[1] * e2[0])
-    det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2]
-    if abs(det) < 1e-10:
-        return None
-    f = 1.0 / det
-    sv = (o[0] - a[0], o[1] - a[1], o[2] - a[2])
-    u = f * (sv[0] * h[0] + sv[1] * h[1] + sv[2] * h[2])
-    if u < -1e-6 or u > 1.0 + 1e-6:
-        return None
-    q = (sv[1] * e1[2] - sv[2] * e1[1], sv[2] * e1[0] - sv[0] * e1[2],
-         sv[0] * e1[1] - sv[1] * e1[0])
-    v = f * (d[0] * q[0] + d[1] * q[1] + d[2] * q[2])
-    if v < -1e-6 or u + v > 1.0 + 1e-6:
-        return None
-    t = f * (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2])
-    return t if t > 1e-6 else None
-
-
-def _triangulos_grupo(geom, mats, key):
-    out = []
-    V = geom["verts"]; I = geom["indices"]
-    for sec in geom["sections"]:
-        mt = mats[sec[0]]
-        if (mt["src_slot"], mt["src_chunk"]) != key:
-            continue
-        for k in range(sec[1], sec[1] + sec[2], 3):
-            out.append((V[I[k]][:3], V[I[k + 1]][:3], V[I[k + 2]][:3]))
-    return out
-
-
-def cargar_mangas(g, mats, go, matso):
-    """Superficies que el inner no debe atravesar: mangas del cuerpo destino
-    (0x68/0x6b) y puño del guante (0x7b c31) del origen."""
-    grupos = {}
-    for key in SLEEVE_GRUPOS:
-        tris = _triangulos_grupo(g, mats, key) if key != (0x7B, 31) else []
-        if not tris:
-            tris = _triangulos_grupo(go, matso, key)
-        if tris:
-            grupos[key] = tris
-    return grupos
-
-
-def limitar_a_mangas(p, frame, grupos, margen):
-    """Limita el radio del inner al de la superficie exterior mas interna de
-    manga/puño a ese x y angulo, con holgura margen. No cambia |x| ni la longitud."""
-    x, y, z = p
-    a, b = arm_center(frame, x)
-    dy, dz = y - a, z - b
-    r = math.hypot(dy, dz)
-    if r < 1e-6:
-        return p, False
-    d = (0.0, dy / r, dz / r)
-    o = (x, a, b)
-    nuevo = r
-    for tris in grupos.values():
-        hits = []
-        for tri in tris:
-            t = _ray_tri(o, d, tri[0], tri[1], tri[2])
-            if t is not None:
-                hits.append(t)
-        if hits:
-            nuevo = min(nuevo, max(hits) - margen)
-    if nuevo < 0.5:
-        nuevo = 0.5
-    if nuevo < r - 1e-6:
-        s = nuevo / r
-        return (x, a + dy * s, b + dz * s), True
-    return p, False
-
-
 def main():
-    global INNER_CUFF
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cuerpo", help="cuerpo PES 2011 .p11m con textura de kit (p. ej. assets/bodies/ID.p11m)")
@@ -240,8 +141,6 @@ def main():
     ap.add_argument("--salida", required=True)
     ap.add_argument("--shade", default=os.path.join(os.path.dirname(HERE), "..", "PES6-RECOMP-PSP",
                                                    "runtime", "common", "inner_shade.h"))
-    ap.add_argument("--margen", type=float, default=MARGEN_MANGA,
-                    help="holgura radial minima dentro de mangas/puño (%.2f)" % MARGEN_MANGA)
     ap.add_argument("--resumen", action="store_true")
     a = ap.parse_args()
     shade = parse_shade(a.shade)
@@ -305,8 +204,6 @@ def main():
             v0, vc = sec[3], sec[4]
             all_pts.extend((v[0], v[1], v[2]) for v in go["verts"][v0:v0 + vc])
     frame = arm_axis(all_pts)
-    mangas = cargar_mangas(g, mats, go, matso)
-    ajustes = [0, 0.0]
 
     def off_radial(p):
         x, y, z = p
@@ -383,19 +280,6 @@ def main():
                 for tri_v in tris:
                     if len({(round(q[0], 3), round(q[1], 3), round(q[2], 3)) for q in tri_v}) < 3:
                         continue
-                    # limitar el inner dentro de mangas/puño (sin cambiar |x|)
-                    tri_aj = []
-                    for q in tri_v:
-                        pn, ch = limitar_a_mangas(q[:3], frame, mangas, a.margen)
-                        if ch:
-                            ajustes[0] += 1
-                            dist = ((pn[0] - q[0]) ** 2 + (pn[1] - q[1]) ** 2 +
-                                    (pn[2] - q[2]) ** 2) ** 0.5
-                            if dist > ajustes[1]:
-                                ajustes[1] = dist
-                            q = (pn[0], pn[1], pn[2]) + tuple(q[3:])
-                        tri_aj.append(q)
-                    tri_v = tri_aj
                     # UV cilindricas por triangulo con costura
                     uvs = [arm_uv(frame, q[:3]) for q in tri_v]
                     us = [u for u, v in uvs]; lo = min(us); hi = max(us)
@@ -492,8 +376,6 @@ def main():
         (", c56 %d v/%d t" % (v56, t56)) if t56 else "", len(raw)))
     if a.resumen:
         print("  frame brazo: |x| %.1f..%.1f, puño %.0f" % (frame[0], frame[1], INNER_CUFF))
-        print("  inner limitado a mangas/puño: %d vertices (max %.2f u, margen %.2f)" % (
-            ajustes[0], ajustes[1], a.margen))
     return 0
 
 
