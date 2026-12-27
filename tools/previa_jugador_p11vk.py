@@ -132,6 +132,8 @@ def main():
     ap.add_argument("--verde-piezas", action="store_true",
                     help="pinta cara+pelo en verde (cuerpo en gris) para revisar la geometria")
     ap.add_argument("--sin-cabeza", action="store_true", help="omite los dos paneles de primer plano")
+    ap.add_argument("--perfil-cercano", action="store_true",
+                    help="solo un panel de cabeza de perfil (yaw 90, primer plano)")
     ap.add_argument("--font", default=None, help="TTF para las etiquetas (por defecto Montserrat-Bold si existe)")
     a = ap.parse_args()
 
@@ -149,7 +151,13 @@ def main():
     L = a.lado
     vistas = [("Frontal", 0.0), ("3/4", 35.0), ("Lateral", 90.0), ("Espalda", 180.0)]
     cab = []
-    if not a.sin_cabeza:
+    if a.perfil_cercano:
+        c, r = bounds_montado(a.cuerpo, a.hueso, [a.cara, a.pelo], a.escala, off)
+        if c is None:
+            raise SystemExit("sin geometria de cara/pelo para el encuadre de cabeza")
+        vistas = []
+        cab = [("Cabeza perfil", 90.0, c, r)]
+    elif not a.sin_cabeza:
         c, r = bounds_montado(a.cuerpo, a.hueso, [a.cara, a.pelo], a.escala, off)
         if c is None:
             raise SystemExit("sin geometria de cara/pelo para el encuadre de cabeza")
@@ -206,7 +214,7 @@ def main():
                 raise SystemExit("render_test fallo (%s): %s" % (titulo, rr.stderr.strip()))
             panels.append((titulo, Image.open(ppm).convert("RGB")))
 
-    cols = 3
+    cols = 1 if a.perfil_cercano else 3
     rows = (len(panels) + cols - 1) // cols
     sheet = Image.new("RGB", (cols * L, rows * L), a.fondo)
     dr = ImageDraw.Draw(sheet)
