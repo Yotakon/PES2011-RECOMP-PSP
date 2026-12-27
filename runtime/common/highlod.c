@@ -7,7 +7,8 @@
  * parche deja las 6 entradas apuntando a la 0 (0x0884F140): todos los jugadores
  * usan siempre la malla y la textura de mayor detalle, sea cual sea la distancia
  * (comprobado en PES-PSP: todos los PRIM de cuerpo piden la piel 256x128).
- * Se aplica en la memoria del EBOOT tras cargarlo y antes de arrancar el juego. */
+ * Se aplica en la memoria del EBOOT tras cargarlo y antes de arrancar el juego.
+ * Solo afecta al dibujo de los jugadores (no al entorno); por defecto va activo. */
 #include "highlod.h"
 #include <psprecomp/mem.h>
 #include <stdio.h>
@@ -23,12 +24,16 @@ static const uint32_t k_lod_orig[6] = {
 };
 
 void pes11_highlod_enable(void) {
-    /* Por defecto se deja la tabla original del EBOOT (LOD por distancia del juego): el parche
-     * de LOD alto forzado multiplica las primitivas y la CPU del guest en los planos de camara
-     * alejados (panorama del estadio). PES11_HIGHLOD=1 lo activa como antes. */
+    /* La tabla de 0x08AD67A0 son los 6 estados de dibujo de jugador (cuerpo, cara/pelo y
+     * accesorios por distancia). Forzar la entrada 0 solo cambia dibujos de jugador: el
+     * escenario, estadio, HUD y sprites no usan esta tabla (comprobado con volcados GE
+     * de un mismo cuadro: 3991 primitivas de entorno identicas; todas las diferencias
+     * son vtypes de jugador 0x1122/0x122/0x*522). Por defecto queda activo para que los
+     * jugadores carguen su detalle y accesorios maximos a cualquier distancia;
+     * PES11_HIGHLOD=0 lo desactiva (LOD de jugador por distancia original). */
     const char *e = getenv("PES11_HIGHLOD");
-    if (!e || !*e || *e == '0') {
-        fprintf(stderr, "[highlod] inactivo: LOD original del juego (PES11_HIGHLOD=1 fuerza LOD alto)\n");
+    if (e && (*e == '0' || *e == 'n' || *e == 'N')) {
+        fprintf(stderr, "[highlod] desactivado: jugadores con LOD original por distancia (PES11_HIGHLOD=0)\n");
         return;
     }
     uint32_t v[6];
@@ -39,8 +44,7 @@ void pes11_highlod_enable(void) {
         if (v[i] != LOD_ALTO) alto = 0;
     }
     if (alto) {
-        fprintf(stderr, "[highlod] activo: 6/6 entradas de 0x%08X al LOD alto (0x%08X)\n",
-                LOD_TABLE, LOD_ALTO);
+        fprintf(stderr, "[highlod] jugadores: 6/6 estados de 0x%08X al LOD alto (solo jugadores; entorno con LOD original)\n", LOD_TABLE);
         return;
     }
     if (!orig) {
@@ -53,8 +57,7 @@ void pes11_highlod_enable(void) {
     for (int i = 0; i < 6; i++)
         if (psp_read32(LOD_TABLE + 4u * (uint32_t)i) != LOD_ALTO) ok = 0;
     if (ok)
-        fprintf(stderr, "[highlod] activo: 6/6 entradas de 0x%08X al LOD alto (0x%08X)\n",
-                LOD_TABLE, LOD_ALTO);
+        fprintf(stderr, "[highlod] jugadores: 6/6 estados de 0x%08X al LOD alto (solo jugadores; entorno con LOD original)\n", LOD_TABLE);
     else
         fprintf(stderr, "[highlod] error: la tabla 0x%08X no quedo toda en 0x%08X\n", LOD_TABLE, LOD_ALTO);
 }
