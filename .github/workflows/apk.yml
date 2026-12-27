@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: apk
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   apk:
