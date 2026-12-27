@@ -158,19 +158,38 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   - Banda del cuello: negro de PES 6 (`0x71 c16`) adaptado dentro del cuello de
     la camiseta (`injertar_accesorio_pes6.py --tipo cuello`).
 - **Inner (camiseta/manga interior) — implementado (`tools/injertar_inner_pes6.py`):**
-  adaptacion directa de PES 6 (`add_inner.py` + `inner.c`):
-  - `0x65 c54`: copia exacta de la piel de brazos `0x65 c04` de PES 2011
-    completa (todos sus triangulos, sin recorte max|x|>=140 para que el inicio de
-    la manga corta no quede puntiagudo; misma posicion/normal/pesos; SIN offset PES 6);
+  - `0x65 c54`: copia exacta de la piel del brazo COMPLETA de PES 2011
+    (`0x65 c04` + `c22` + `c23`; todos sus triangulos, sin recorte max|x|>=140;
+    c22/c23 completan el brazo donde c04 no llega, sin hueco/pico en la manga
+    corta; misma posicion/normal/pesos; SIN offset PES 6);
   - `0x65 c55`: copia exacta de las muñecas `0x65 c26/c27` de PES 2011 con la misma
     forma (sin offset), cortada en el anillo nativo donde empiezan las `c28/c29`
     del cuerpo (en 1232: +298.892 / -298.960; si faltan, 298/-298 como PES 6); el tramo de piel tras el puño son las nativas
     `0x65 c28/c29` (equiv. cat 56 de PES 6); si el cuerpo no las trae se
     genera `0x65 c56` recortando c26/c27 en `|x|>=298` (igual que PES 6);
-  - UV cilindricas por triangulo (`arm_axis`/`arm_uv` de inner.c, costura con u+1);
-  - textura 128x256 propia: color dominante de las mangas del kit
-    (`pes6_inner_dominant`, en kit 6685 = `#d62c31`) x `inner_shade` de
-    `PES6-RECOMP-PSP/runtime/common/inner_shade.h` (160 = sin cambio).
+  - **Arrugas de PES 2021 aplicadas con su UV real:** fuente `inner.fmdl` malla
+    `accessory` (PES 2021, sha256 `b1224907...285880`) y `accessory_nrm.ftex`
+    de `dt00_x64.cpk` (sha256 `821113cf...260ec1b`; extraido con
+    `PES6-RECOMP-PSP/tools/pes2021_cpk.py extract ... --name accessory_nrm.ftex`).
+    Por cada brazo se mide el marco cilindrico normalizado (t hombro->muñeca,
+    theta alrededor, frente +Z/arriba +Y), la costura UV real de PES 2021
+    (vertices duplicados con distinta v) y se interpolan los triangulos de la
+    malla PES 2021 en `(t, theta)` para obtener su UV; la misma UV se aplica a la
+    piel PES 2011 con `arm_axis` y se cortan los triangulos que cruzan la
+    costura (26 en 1232) para no interpolar a traves de ella. Los 6 vertices del
+    borde del hombro PES 2011 que caen fuera del contorno real de `inner.fmdl`
+    se proyectan al punto mas proximo de la malla (dist max 0,00092 en t/rad).
+  - Textura 128x256 (atlas de la region UV real de los dos brazos PES 2021:
+    u 0.53125..0.97217, v 0.44556..0.98438): sombreado de `accessory_nrm`
+    (X en alfa, Y en verde, Z reconstruida) con luz fija tangente
+    `(0.35, 0.45, 0.82)`: `factor = 160 + 170*(N.L - Lz)`, recortado 0..255
+    (160 = sin cambio; antes era `inner_shade.h` cilindrico, mal orientado y con
+    las dos mangas mezcladas). Color = dominante de mangas del kit
+    (`#d62c31` en kit 6685) x `factor/160`.
+  - `c54` y `c55` tienen cada uno su material `n0065_c54_inner` /
+    `n0065_c55_inner` (antes la seccion c55 apuntaba al material de c54).
+    En 1232: c54 639 v / 213 t, c55 156 v / 52 t. Autotest de UV de PES 2021:
+    error max 0,0016 u. 73/73 `assets/bodies/*.p11m` regenerados.
   - `injertar_media_pes6.py --tipo 3 --origen <completo.p11m>` usa el c09 del cuerpo
     completo cuando el destino (p. ej. config manga larga) no lo trae y conserva kit,
     piel e inner del destino.
@@ -179,5 +198,6 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
     `manos_deformables_frio.p11m` es la mano deformable con `--piel 6`.
   - Los 73 `assets/bodies/*.p11m` llevan c54/c55 + textura inner embebida; para
     usarlo la configuracion muestra c54/c55 y oculta la piel tapada
-    (`0x65 c04/c26/c27` y variantes de brazo). Previa de demo manga corta + inner:
-    `assets/reference/previa_inner_1232.png` (c54 393 v/131 t, c55 132 v/44 t).
+    (`0x65 c04/c26/c27` y variantes de brazo). Previas: `previa_inner_1232_actual.png`
+    (cuerpo, inner 3/4 y referencia PES 2021) y `previa_inner_vs_piel_original_1232.png`
+    (piel original | inner anterior | inner actual).
