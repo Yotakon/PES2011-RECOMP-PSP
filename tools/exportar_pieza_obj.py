@@ -41,7 +41,7 @@ def escribir_png(path, w, h, rgba):
         f.write(png)
 
 
-def exportar(modelo, slot, obj_path, p11m_filtrado, con_texturas, resumen):
+def exportar(modelo, slot, obj_path, p11m_filtrado, con_texturas, resumen, solo_rigidos=False):
     m = P.read_p11m(modelo)
     errs, _ = P.validate(m)
     if errs:
@@ -55,22 +55,44 @@ def exportar(modelo, slot, obj_path, p11m_filtrado, con_texturas, resumen):
     sel_secs = [si for si, s in enumerate(g["sections"]) if s[0] in sel_m]
     if not sel_secs:
         raise ValueError("no hay secciones con materiales de src_slot=%#x" % slot)
-    # vértices compactos usados por las secciones
-    usados = []
+
+    def admitido(vi):
+        if not solo_rigidos or g["vertex_format"] != 1:
+            return True
+        return sum(1 for w in g["verts"][vi][17:21] if w) == 1
+
+    # triángulos válidos por sección (con --solo-rigidos se descartan los que usan
+    # vértices con más de un peso, p. ej. la caña del calcetín en los botines)
+    tris_por_sec = []
+    refs = set()
+    caidos = 0
     for si in sel_secs:
-        _, _, _, v0, vc, _, _, _ = g["sections"][si]
-        usados.extend(range(v0, v0 + vc))
-    usados = sorted(set(usados))
+        _, i0, ic, _, _, topo, sslot, chunk = g["sections"][si]
+        tris = []
+        for k in range(0, ic, 3):
+            ia, ib, icc = g["indices"][i0 + k], g["indices"][i0 + k + 1], g["indices"][i0 + k + 2]
+            if admitido(ia) and admitido(ib) and admitido(icc):
+                tris.append((ia, ib, icc))
+                refs.update((ia, ib, icc))
+            else:
+                caidos += 1
+        if tris:
+            tris_por_sec.append((si, tris))
+    if not tris_por_sec:
+        raise ValueError("no quedan triángulos tras filtrar")
+    usados = sorted(refs)
     remap = {v: i for i, v in enumerate(usados)}
     verts = [g["verts"][v] for v in usados]
     idx = []
     secciones = []
-    for si in sel_secs:
-        mi, i0, ic, v0, vc, topo, sslot, chunk = g["sections"][si]
+    for si, tris in tris_por_sec:
+        mi, _, _, _, _, topo, sslot, chunk = g["sections"][si]
         base = len(idx)
-        for k in range(ic):
-            idx.append(remap[g["indices"][i0 + k]])
-        secciones.append((mi, base, ic, remap[v0], vc, topo, sslot, chunk))
+        for ia, ib, icc in tris:
+            idx.extend((remap[ia], remap[ib], remap[icc]))
+        rv = [remap[x] for t in tris for x in t]
+        secciones.append((mi, base, len(tris) * 3, min(rv), max(rv) - min(rv) + 1,
+                          topo, sslot, chunk))
     # texturas usadas y MTL
     mtl_path = os.path.splitext(obj_path)[0] + ".mtl"
     base_dir = os.path.dirname(os.path.abspath(obj_path))
@@ -255,8 +277,9 @@ def exportar(modelo, slot, obj_path, p11m_filtrado, con_texturas, resumen):
                 no_manifiesto=nonman, winding_pos=npos, winding_neg=nneg,
                 winding_cero=nzero, volumen=vol, bmin=mn, bmax=mx)
     if resumen:
-        print("pieza slot %#x de %s: %d v, %d tri, %d sec, %d mat" %
-              (slot, modelo, len(verts), nf, len(secciones), len(usadas_m)))
+        print("pieza slot %#x de %s: %d v, %d tri, %d sec, %d mat%s" %
+              (slot, modelo, len(verts), nf, len(secciones), len(usadas_m),
+               " (solo rígidos: sin vértices de peso múltiple)" if solo_rigidos else ""))
         print("  bbox min=(%.3f, %.3f, %.3f) max=(%.3f, %.3f, %.3f)" %
               (mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]))
         print("  componentes=%d aristas=%d borde=%d no_manifiesto=%d winding +%d/-%d/0 %d volumen=%.2f" %
@@ -286,10 +309,13 @@ def main():
     ap.add_argument("--p11m-filtrado", help=".p11m con solo la pieza (para render_test)")
     ap.add_argument("--sin-texturas", action="store_true",
                     help="no escribir MTL ni PNG de texturas")
+    ap.add_argument("--solo-rigidos", action="store_true",
+                    help="descarta vértices con más de un peso y los triángulos que los usan "
+                         "(p. ej. la caña del calcetín en los botines)")
     ap.add_argument("--resumen", action="store_true", help="informe detallado")
     a = ap.parse_args()
     rc, _ = exportar(a.modelo, a.slot, a.obj, a.p11m_filtrado,
-                     not a.sin_texturas, a.resumen)
+                     not a.sin_texturas, a.resumen, a.solo_rigidos)
     return rc
 
 

@@ -551,3 +551,9 @@ Estructura real del nodo `0x70` de 1232 (idéntica en estilo a PES 6 1029):
   + caña de calcetín (por eso parece tubo). En contexto con pierna y kit es el
   botín que dibuja el GS. El OBJ/MTL+PNG y la previa de `previa_botin_1232_obj.png`
   son fieles al dato original; `previa_botin_1232.png` lo muestra con el cuerpo.
+
+- **Botín solo pie (`--solo-rigidos`):** `exportar_pieza_obj.py ... --slot 0x70
+  --solo-rigidos` descarta los 19 v de caña y sus triángulos → 202 v, 122 tri
+  (y 12.2..44.6, z −33.8..29.3, x ±50.8 los dos pies), 43 tiras, winding
+  +114/−8/0; OBJ/MTL+PNG en `assets/players_ps2/botin_1232_pie.obj` y previa en
+  `assets/reference/previa_botin_1232_pie.png` (ya se ve la forma de botín).
