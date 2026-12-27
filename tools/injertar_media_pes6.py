@@ -91,11 +91,14 @@ def main():
             ws = list(w) + [0] * (4 - len(w))
             wt = [int(round(x * 32)) for x in ws]
             uniq[u] = len(verts)
+            # Solo la media (0x68) invierte V; la piel PES 6 comparte la
+            # orientación V de la piel 256x128 de PES 2011 (sin invertir).
+            vv = (1.0 - uv[1]) if node == 0x68 else uv[1]
             verts.append((pos[0], pos[1], pos[2],
                           int(round(max(-1.0, min(1.0, n[0])) * 32767.0)),
                           int(round(max(-1.0, min(1.0, n[1])) * 32767.0)),
                           int(round(max(-1.0, min(1.0, n[2])) * 32767.0)), 0,
-                          uv[0], 1.0 - uv[1], 255, 255, 255, 255,
+                          uv[0], vv, 255, 255, 255, 255,
                           js[0], js[1], js[2], js[3], wt[0], wt[1], wt[2], wt[3]))
         for k in range(0, len(vi), 3):
             indices.extend((uniq[vi[k]], uniq[vi[k + 1]], uniq[vi[k + 2]]))
