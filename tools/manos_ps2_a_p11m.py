@@ -11,7 +11,10 @@ mano del esqueleto PS2 de 19 huesos (el mismo de los 73 cuerpos), con joint = 18
 peso 4096, para que sigan la animacion del cuerpo. Salidas:
   manos_deformables.p11m        (bloques 0+1; jugadores de campo)
   guantes_portero_deformables.p11m (bloques 2+3 + puños 0x7b c31 del cuerpo; solo portero)
-  guantes_frio.p11m (0x7b c01+c31 estaticos del cuerpo; jugadores de campo segun config)
+  guantes_portero_estaticos.p11m (0x7b c01+c31 estaticos; solo portero)
+Los guantes para el frio NO son malla aparte: son la paleta de piel +6 (tonos 6..11
+de 6383, tira negra u 0.14..0.26) sobre las manos normales; con --piel 6 la mano
+deformable sale con guantes negros.
 Texturas: piel 6383 (--piel, por defecto 0) para 0x65; kit K (--kit, por defecto 6685)
 para 0x71 y para los guantes 0x7b con color base negro (0.05).
 
@@ -150,7 +153,7 @@ def main():
     ap.add_argument("afs", help="0_text.afs PES 2011 PS2")
     ap.add_argument("--manos", required=True, help="salida .p11m manos deformables (bloques 0+1)")
     ap.add_argument("--guantes", required=True, help="salida .p11m guantes portero deformables (bloques 2+3 + puños 0x7b c31)")
-    ap.add_argument("--frio", help="salida opcional .p11m guantes para el frio (0x7b c01+c31 estaticos del cuerpo)")
+    ap.add_argument("--portero-estatico", dest="portero_estatico", help="salida opcional .p11m guante de portero estatico (0x7b c01+c31 del cuerpo; NO es guante de frio)")
     ap.add_argument("--cuerpo", type=int, default=1232, help="cuerpo PS2 de referencia para el esqueleto (1232)")
     ap.add_argument("--piel", type=int, default=0, help="tono de piel 0..11 (0; 6..11 llevan la tira de guantes negros)")
     ap.add_argument("--kit", type=int, default=6685, help="entrada K de kit para 0x71/guantes (6685)")
@@ -175,7 +178,7 @@ def main():
     vg, ig, sg, mg, tg = convertir_bloques(afs, {2: bloques[2], 3: bloques[3]}, bones_tuple, sk,
                                            skin_tex, kit_tex, "guantes")
     # puños de guante estaticos del cuerpo (0x7b c31) para que el guante de portero
-    # cubra la muneca como el guante estatico; y guantes para el frio completos (c01+c31)
+    # cubra la muneca como el guante estatico; --portero-estatico exporta el estatico completo
     datos = {}
     J.convertir(afs, a.cuerpo, kit=a.kit, accesorios=True, datos=datos)
     gdat = {"verts": datos["verts"], "indices": datos["indices"]}
@@ -223,7 +226,7 @@ def main():
              [("formato", "P11M 1"), ("tipo", "guantes_portero_deformables_ps2"),
               ("origen", "0_text.afs 6246 bloques 2/3 + cuerpo 0x7b c31 (puños)"),
               ("huesos", "18 dcha / 17 izq"), ("regla", "solo posicion de portero")])
-    if a.frio:
+    if a.portero_estatico:
         vf = []; inf = []; sf = []; mf = []; tf = []
         # textura kit + material 0x7b negro
         tf.append((a.kit, kw, kh, 0, 0, make_mips(kw, kh, kit_rgba)))
@@ -251,10 +254,10 @@ def main():
                            (0.05, 0.05, 0.05, 1.0)))
             sf.append((m_idx, base_i, len(old), base_v, len(vf) - base_v, 3, 0x7B, chunk))
             n += 1
-        escribir(a.frio, vf, inf, sf, mf, tf, {"bones": bones_tuple},
-                 [("formato", "P11M 1"), ("tipo", "guantes_frio_ps2"),
-                  ("origen", "cuerpo 0x7b c01+c31 (estaticos, malla sobre manos normales)"),
-                  ("regla", "jugadores de campo segun configuracion; nunca portero")])
+        escribir(a.portero_estatico, vf, inf, sf, mf, tf, {"bones": bones_tuple},
+                 [("formato", "P11M 1"), ("tipo", "guantes_portero_estaticos_ps2"),
+                  ("origen", "cuerpo 0x7b c01+c31 (guante de portero estatico)"),
+                  ("regla", "solo posicion de portero; los guantes de frio son paleta de piel +6")])
     return 0
 
 

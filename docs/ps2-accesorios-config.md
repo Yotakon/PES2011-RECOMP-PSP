@@ -20,8 +20,8 @@ atlas de kit (zonas de color del kit); `0x7B` -> guantes; `0x41A` -> insignia
 | `0x71 c11` | Polaina / calzon de compresion | 57 v / 39 tri; vertices identicos al muslo `0x65 c05`; UV kit u 0.938..0.968 v 0.316..0.371 |
 | `0x71 c28, c29` | Muñequeras izquierda/derecha (anchas) | 14 tri; x ±286..299, y 595..615; UV kit u 0.971..0.982 v 0.159..0.214 |
 | `0x71 c33, c34` | Cintas finas / vendaje de muñeca izq./dcha. | 12 tri; x ±294..299, y 592..618; UV kit u 0.986..0.998 v 0.160..0.216 |
-| `0x7B c01` | **Guantes para el frio**: malla superpuesta a las manos normales (siempre negros), ambas manos, 2 trozos | 246 tri; x -379..379, y 585..621 (mas grandes que la mano piel `0x65 c02/c32`, x±366); rigidos a hueso mano 17/18 |
-| `0x7B c31` | **Guantes para el frio**: puños/cinchas (negros) | 112 tri; ambas muñecas x ±282..314; pesos mezcla antebrazo 14/15 + mano 17/18 |
+| `0x7B c01` | **Guante de portero estatico** (mismo contorno que 6246 bloques 2/3; no es guante de frio) | x -379..379, y 585..621; rigido a hueso mano 17/18 |
+| `0x7B c31` | **Guante de portero estatico**: puños/cinchas | x ±282..314; mezcla antebrazo 14/15 + mano 17/18 |
 | `0x70 c00, c37` | Botin + suela/tacos | c00 2 trozos; c37 y -17..3 |
 
 No hay en PES 2011 PS2: vendaje de cabeza/cuello (snood o banda del cuello),
@@ -117,8 +117,8 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   `assets/bodies/manos_deformables.p11m` (406 v/435 tri, 5 secs) y
   `assets/bodies/guantes_portero_deformables.p11m` (268 v/370 tri, 3 secs; bloques
   2/3 + puños `0x7b c31` del cuerpo para cubrir la muñeca) y
-  `assets/bodies/guantes_frio.p11m` (256 v/280 tri; `0x7b c01+c31` estáticos del
-  cuerpo: malla negra que cubre mano y muñeca, dedos de piel como en el original),
+  `assets/bodies/guantes_portero_estaticos.p11m` (256 v/280 tri; `0x7b c01+c31`
+  estáticos del cuerpo; solo portero),
   con SKEL de 19 huesos (mismo de los cuerpos), vertices en bind mundial y
   joint 18/17 peso 4096; previa `assets/reference/previa_manos_deformables_vs_guantes_portero.png`.
 - Cuerpo 1232: manos de piel `0x65 c02/c32`, rigidas 100 % al hueso de mano
@@ -168,6 +168,9 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   - `injertar_media_pes6.py --tipo 3 --origen <completo.p11m>` usa el c09 del cuerpo
     completo cuando el destino (p. ej. config manga larga) no lo trae y conserva kit,
     piel e inner del destino.
+  - **Guantes para el frio:** no son malla aparte: son la paleta de piel **+6**
+    (tonos 6..11 de 6383, tira negra u 0.14..0.26) sobre las manos normales;
+    `manos_deformables_frio.p11m` es la mano deformable con `--piel 6`.
   - Los 73 `assets/bodies/*.p11m` llevan c54/c55 + textura inner embebida; para
     usarlo la configuracion muestra c54/c55 y oculta la piel tapada
     (`0x65 c04/c26/c27` y variantes de brazo). Previa de demo manga corta + inner:
