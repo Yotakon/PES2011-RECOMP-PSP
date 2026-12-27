@@ -799,3 +799,5 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - **Botín 1232 solo pie (2026-12-26):** `exportar_pieza_obj.py --solo-rigidos` → 202 v, 122 tri, y 12.2..44.6, winding +114/−8/0; OBJ en `assets/players_ps2/botin_1232_pie.obj`, previa en `assets/reference/previa_botin_1232_pie.png`.
 
 - **Previa completa de 1232 (2026-12-26):** `assets/reference/previa_rooney_1232_completo.png`: cuerpo 1232 (kit 6685, piel 6, botín GS, sin overlays) + cara 1954 + pelo 4021 en hueso 16 (2949 v, 3013 tri, 58 mat, 5 tex), vistas 0/35/90/180°, cabeza, piernas/botines, anim 124 t=0,5 s y captura GS. `montar_jugador_ps2.py` verifica por piezas con BOUNDS a 1e-3 y pesos 4093..4096 (como el dato PS2).
+
+- **Corrección montaje cara/pelo (2026-12-26):** la identidad daba cabeza a la mitad y cuello largo; el montaje correcto es el medido en PSP: `local = 2*v + (0,71,0)` en hueso 16 (`mundo = W16_bind*local`). Cara 94 u / cuerpo 689 = 13,6 % coincide con GS g150 41,2/305 px = 13,5 %. `montar_jugador_ps2.py` usa `--escala 2.0 --offset 0,71,0` por defecto; previa completa regenerada en `assets/reference/previa_rooney_1232_completo.png`.

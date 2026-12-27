@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Monta cuerpo + cara + pelo PS2 en un .p11m de vista previa (hueso 16).
 
-El montaje de cara y pelo en el hueso 16 del cuerpo está verificado contra el
-dump GS 130952 (PES 2011 PS2, vista cercana): el jugador de nivel 0 es el cuerpo
-1232 (Rooney, grupos g138-g156); su cara es la entrada 1954 (g150, DBP 2080) y
-su pelo la 4021 (g156, DBP 2400). Las coordenadas locales de cara y pelo ya
-están en el espacio local del hueso 16: proyectadas con la matriz proyectiva
-ajustada con los vértices rígidos del hueso 16 del cuerpo 1232 coinciden con
-los vértices GS de g150/g156 (error medio < 0,3 px en 640x480; 54 % de los
-vértices del pelo y 48 % de la cara a < 0,06 px tras refinar la matriz). El
-montaje es, por tanto, identidad en espacio local del hueso 16:
-    mundo_bind = W16_bind * local,  W16_bind = inversa(inv_bind[16]).
-No se aplica escala ni desplazamiento adicional.
+El montaje de cara y pelo en el hueso 16 usa la transformacion medida en el
+modelo PSP (kitserver11/docs/psp_modelo_esqueleto_pendiente.md):
+    local_hueso = escala 2 * v_local + (0, 71, 0)
+    mundo_bind  = W16_bind * local_hueso,  W16_bind = inversa(inv_bind[16])
+La escala 2 es necesaria: con escala 1 la cabeza queda a la mitad (47 u frente
+a 94 u de un cuerpo de 672) y el cuello parece estirado; con escala 2 la cara
+mide 94 u = 13,6 % de la altura (689 u), coherente con el GS 130952 (cara g150
+41,2 px sobre 305 px de altura total del jugador = 13,5 %). La verificacion
+anterior por proyectiva ajustada con 8 vertices rigidos del cuello estaba mal
+condicionada (cond 4,4e8): su extrapolacion absorbia el factor 2.
+
+El jugador de referencia del dump GS 130952 (vista cercana) es el cuerpo 1232
+(Rooney, grupos g138-g156), con cara 1954 (g150, textura 128x128 identica al
+87,2 % al snapshot del GS) y pelo 4021 (g156).
 
 Uso:
   montar_jugador_ps2.py --cuerpo CUERPO.p11m --cara CARA.p11m --pelo PELO.p11m \
@@ -99,7 +102,8 @@ def tex_tuple(t):
     return (t["tex_id"], t["w"], t["h"], t["format"], t["variant"], list(t["mips"]))
 
 
-def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
+def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen,
+           escala=1.0, off=(0.0, 0.0, 0.0)):
     b = leer_modelo(cuerpo_path)
     if b["geom"]["vertex_format"] != 1:
         raise ValueError("el cuerpo debe ser vfmt 1 (skin), es vfmt %d" % b["geom"]["vertex_format"])
@@ -138,7 +142,9 @@ def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
                          m["atest_ref"], m["cull"], ti, m["flags"], m["src_tex_id"],
                          m["src_slot"], m["src_chunk"], tuple(m["base_color"])))
         for v in a["geom"]["verts"]:
-            p = xform_point(W, (v[0], v[1], v[2]))
+            loc = (v[0] * escala + off[0], v[1] * escala + off[1],
+                   v[2] * escala + off[2])
+            p = xform_point(W, loc)
             n = xform_normal(W, (v[3] / 32767.0, v[4] / 32767.0, v[5] / 32767.0))
             verts.append((p[0], p[1], p[2],
                           int(round(max(-1.0, min(1.0, n[0])) * 32767.0)),
@@ -163,7 +169,8 @@ def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
         ("cara", os.path.basename(cara_path) if cara_path else "-"),
         ("pelo", os.path.basename(pelo_path) if pelo_path else "-"),
         ("hueso_montaje", hueso),
-        ("montaje", "identidad en espacio local del hueso; mundo_bind = W[%d]*local" % hueso),
+        ("montaje", "local = %g*v + (%g,%g,%g); mundo_bind = W[%d]*local" % (
+            escala, off[0], off[1], off[2], hueso)),
         ("vertices", len(verts)),
         ("triangulos", len(indices) // 3),
         ("secciones", len(sections)),
@@ -182,9 +189,9 @@ def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
     raw = P.pack_p11m(bloques, flags=P.FLAG_SKIN)
     m = {"version": 1, "flags": P.FLAG_SKIN, "size": len(raw), "blocks": {}}
     ver, flags, blocks = P.unpack_p11m(raw)
-    for typ, bver, data, off, size in blocks:
+    for typ, bver, data, boff, size in blocks:
         m["blocks"].setdefault(typ, []).append(
-            {"version": bver, "data": data, "offset": off, "size": size})
+            {"version": bver, "data": data, "offset": boff, "size": size})
     errs, res = P.validate(m)
     if errs:
         raise AssertionError("P11M invalido: " + "; ".join(errs))
@@ -193,7 +200,8 @@ def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
     with open(salida, "rb") as f:
         if f.read() != raw:
             raise IOError("escritura no coincide en %s" % salida)
-    ok = verificar_piezas(salida, piezas, W, hueso, mn, mx, skel_bytes, resumen)
+    ok = verificar_piezas(salida, piezas, W, hueso, mn, mx, skel_bytes, resumen,
+                          escala, off)
     if not ok:
         raise AssertionError("integridad por piezas: hay fallos")
     if not resumen:
@@ -202,7 +210,8 @@ def montar(cuerpo_path, cara_path, pelo_path, hueso, salida, resumen):
     return 0
 
 
-def verificar_piezas(salida, piezas, W, hueso, mn, mx, skel_bytes, informe):
+def verificar_piezas(salida, piezas, W, hueso, mn, mx, skel_bytes, informe,
+                     escala=1.0, off=(0.0, 0.0, 0.0)):
     """Comprueba el .p11m escrito contra cada pieza fuente y por secciones."""
     m = P.read_p11m(salida)
     g = P.parse_geom(P.block_of(m, P.T_GEOM, 1))
@@ -271,7 +280,8 @@ def verificar_piezas(salida, piezas, W, hueso, mn, mx, skel_bytes, informe):
             maxp = maxn = 0.0
             for j, v in enumerate(sg["verts"]):
                 o = g["verts"][pz["v0"] + j]
-                e = xform_point(W, (v[0], v[1], v[2]))
+                e = xform_point(W, (v[0] * escala + off[0], v[1] * escala + off[1],
+                                    v[2] * escala + off[2]))
                 maxp = max(maxp, max(abs(o[k] - e[k]) for k in range(3)))
                 e3 = xform_normal(W, (v[3] / 32767.0, v[4] / 32767.0, v[5] / 32767.0))
                 for k in range(3):
@@ -351,13 +361,20 @@ def main():
     ap.add_argument("--pelo", help="pelo .p11m vfmt 2 (opcional)")
     ap.add_argument("--salida", required=True, help=".p11m de salida")
     ap.add_argument("--hueso", type=int, default=16, help="hueso de montaje (por defecto 16)")
+    ap.add_argument("--escala", type=float, default=2.0,
+                    help="escala de cara/pelo en espacio local del hueso (2.0, medido en PSP)")
+    ap.add_argument("--offset", default="0,71,0",
+                    help="desplazamiento local de cara/pelo x,y,z (0,71,0 medido en PSP)")
     ap.add_argument("--resumen", action="store_true", help="informe de integridad por piezas")
     ap.add_argument("--verificar", action="store_true", help="igual que --resumen")
     a = ap.parse_args()
     if not a.cara and not a.pelo:
         ap.error("hay que indicar --cara y/o --pelo")
+    off = tuple(float(x) for x in a.offset.split(","))
+    if len(off) != 3:
+        ap.error("--offset necesita tres valores x,y,z")
     return montar(a.cuerpo, a.cara, a.pelo, a.hueso, a.salida,
-                  a.resumen or a.verificar)
+                  a.resumen or a.verificar, a.escala, off)
 
 
 if __name__ == "__main__":

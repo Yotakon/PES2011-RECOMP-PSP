@@ -557,3 +557,26 @@ Estructura real del nodo `0x70` de 1232 (idéntica en estilo a PES 6 1029):
   (y 12.2..44.6, z −33.8..29.3, x ±50.8 los dos pies), 43 tiras, winding
   +114/−8/0; OBJ/MTL+PNG en `assets/players_ps2/botin_1232_pie.obj` y previa en
   `assets/reference/previa_botin_1232_pie.png` (ya se ve la forma de botín).
+
+
+## Corrección del montaje de cara/pelo: escala 2 + offset (0,71,0) (26/12/2026)
+
+El "cuello largo/cabeza pequeña" de las previas anteriores era un error de
+montaje, no del modelo:
+
+- **Causa:** se montó cara/pelo con identidad suponiendo verificada una
+  proyectiva A_body ajustada con 8 vértices del cuello. Esa matriz estaba mal
+  condicionada (cond 4,4e8) y el contraste por vecino más cercano no medía
+  escala: el factor 2 se absorbía en la extrapolación.
+- **Montaje correcto (medido en PSP, mismo hueso 16):**
+  `local = 2*v + (0,71,0)`; `mundo_bind = W16_bind * local`. Evidencia de
+  proporción con el GS 130952: cara 94 u / altura 689 u = 13,6 %, frente a
+  g150 41,2 px / 305 px de altura del jugador = 13,5 % en pantalla (con escala
+  1 daba 47/715 = 6,6 %, la mitad). Con la corrección el mentón queda sobre el
+  cuello/cuello de la camiseta (y 586 frente a collar 595) y la cabeza tapa el
+  cuello.
+- **Herramienta:** `montar_jugador_ps2.py` usa ahora `--escala 2.0` y
+  `--offset 0,71,0` por defecto y verifica las piezas transformadas
+  (`pos_err 3e-5`, normales exactas, joint 16/peso 4096). `previa_rooney_1232_completo.png`
+  regenerada (cara 1954 + pelo 4021; vistas 0/35/90/180°, cabeza, piernas,
+  anim 124 y GS).
