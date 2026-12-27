@@ -10,7 +10,8 @@ Los vertices se llevan a la pose de bind mundial con la matriz de mundo del hues
 mano del esqueleto PS2 de 19 huesos (el mismo de los 73 cuerpos), con joint = 18/17 y
 peso 4096, para que sigan la animacion del cuerpo. Salidas:
   manos_deformables.p11m        (bloques 0+1; jugadores de campo)
-  guantes_portero_deformables.p11m (bloques 2+3; solo posicion de portero)
+  guantes_portero_deformables.p11m (bloques 2+3 + puños 0x7b c31 del cuerpo; solo portero)
+  guantes_frio.p11m (0x7b c01+c31 estaticos del cuerpo; jugadores de campo segun config)
 Texturas: piel 6383 (--piel, por defecto 0) para 0x65; kit K (--kit, por defecto 6685)
 para 0x71 y para los guantes 0x7b con color base negro (0.05).
 
@@ -148,7 +149,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("afs", help="0_text.afs PES 2011 PS2")
     ap.add_argument("--manos", required=True, help="salida .p11m manos deformables (bloques 0+1)")
-    ap.add_argument("--guantes", required=True, help="salida .p11m guantes portero deformables (bloques 2+3)")
+    ap.add_argument("--guantes", required=True, help="salida .p11m guantes portero deformables (bloques 2+3 + puños 0x7b c31)")
+    ap.add_argument("--frio", help="salida opcional .p11m guantes para el frio (0x7b c01+c31 estaticos del cuerpo)")
     ap.add_argument("--cuerpo", type=int, default=1232, help="cuerpo PS2 de referencia para el esqueleto (1232)")
     ap.add_argument("--piel", type=int, default=0, help="tono de piel 0..11 (0; 6..11 llevan la tira de guantes negros)")
     ap.add_argument("--kit", type=int, default=6685, help="entrada K de kit para 0x71/guantes (6685)")
@@ -172,10 +174,87 @@ def main():
               ("origen", "0_text.afs 6246 bloques 0/1"), ("huesos", "18 dcha / 17 izq")])
     vg, ig, sg, mg, tg = convertir_bloques(afs, {2: bloques[2], 3: bloques[3]}, bones_tuple, sk,
                                            skin_tex, kit_tex, "guantes")
+    # puños de guante estaticos del cuerpo (0x7b c31) para que el guante de portero
+    # cubra la muneca como el guante estatico; y guantes para el frio completos (c01+c31)
+    datos = {}
+    J.convertir(afs, a.cuerpo, kit=a.kit, accesorios=True, datos=datos)
+    gdat = {"verts": datos["verts"], "indices": datos["indices"]}
+    datos["geom"] = gdat
+    mats_dat = datos["mats"]
+    # localizar textura kit en guantes: ultimo tex de tipo kit (idx 1 en convertir_bloques)
+    tex_kit_idx = next((i for i, t in enumerate(tg) if t[0] == a.kit), None)
+    if tex_kit_idx is None:
+        sys.exit("sin textura de kit en guantes")
+    def copiar_0x7b(cats, mats_dst, texs_dst, verts_dst, indices_dst, secs_dst):
+        mat_idx = None
+        for x in mats_dst:
+            if x[8] == 0x7B:
+                mat_idx = len(mats_dst) - 1 if x is mats_dst[-1] else None
+                break
+        # material por categoria 0x7b
+        added = 0
+        for (mi, i0, ic, v0, vc, topo, slot, chunk) in datos["sections"]:
+            if slot != 0x7B or chunk not in cats:
+                continue
+            old = datos["indices"][i0:i0 + ic]
+            mp = {}
+            base_v = len(verts_dst); base_i = len(indices_dst)
+            for o in old:
+                if o not in mp:
+                    q = datos["verts"][o]
+                    mp[o] = len(verts_dst)
+                    verts_dst.append((q[0], q[1], q[2], q[3], q[4], q[5], q[6],
+                                      q[7], q[8], q[9], q[10], q[11], q[12],
+                                      q[13], q[14], q[15], q[16],
+                                      q[17], q[18], q[19], q[20]))
+            indices_dst.extend(mp[o] for o in old)
+            # reutilizar material 0x7b c00 si existe; si no crear
+            m_idx = next((i for i, x in enumerate(mats_dst) if x[8] == 0x7B and x[9] == chunk), None)
+            if m_idx is None:
+                m_idx = len(mats_dst)
+                mats_dst.append(("n007b_c%02d" % chunk, 0, 1, 1, 1, tex_kit_idx, 0, 0,
+                                 0x7B, chunk, (0.05, 0.05, 0.05, 1.0)))
+            secs_dst.append((m_idx, base_i, len(old), base_v, len(verts_dst) - base_v,
+                             3, 0x7B, chunk))
+            added += 1
+        return added
+    n_cuff = copiar_0x7b({31}, mg, tg, vg, ig, sg)
     escribir(a.guantes, vg, ig, sg, mg, tg, {"bones": bones_tuple},
              [("formato", "P11M 1"), ("tipo", "guantes_portero_deformables_ps2"),
-              ("origen", "0_text.afs 6246 bloques 2/3"), ("huesos", "18 dcha / 17 izq"),
-              ("regla", "solo posicion de portero")])
+              ("origen", "0_text.afs 6246 bloques 2/3 + cuerpo 0x7b c31 (puños)"),
+              ("huesos", "18 dcha / 17 izq"), ("regla", "solo posicion de portero")])
+    if a.frio:
+        vf = []; inf = []; sf = []; mf = []; tf = []
+        # textura kit + material 0x7b negro
+        tf.append((a.kit, kw, kh, 0, 0, make_mips(kw, kh, kit_rgba)))
+        mf.append(("n007b_c00", 0, 1, 1, 1, 0, 0, 0, 0x7B, 0, (0.05, 0.05, 0.05, 1.0)))
+        tex_kit_idx_orig = tex_kit_idx
+        n = 0
+        for (mi, i0, ic, v0, vc, topo, slot, chunk) in datos["sections"]:
+            if slot != 0x7B or chunk not in (1, 31):
+                continue
+            old = datos["indices"][i0:i0 + ic]
+            mp = {}; base_v = len(vf); base_i = len(inf)
+            for o in old:
+                if o not in mp:
+                    q = datos["verts"][o]
+                    mp[o] = len(vf)
+                    vf.append((q[0], q[1], q[2], q[3], q[4], q[5], q[6],
+                               q[7], q[8], q[9], q[10], q[11], q[12],
+                               q[13], q[14], q[15], q[16],
+                               q[17], q[18], q[19], q[20]))
+            inf.extend(mp[o] for o in old)
+            m_idx = next((i for i, x in enumerate(mf) if x[8] == 0x7B and x[9] == chunk), None)
+            if m_idx is None:
+                m_idx = len(mf)
+                mf.append(("n007b_c%02d" % chunk, 0, 1, 1, 1, 0, 0, 0, 0x7B, chunk,
+                           (0.05, 0.05, 0.05, 1.0)))
+            sf.append((m_idx, base_i, len(old), base_v, len(vf) - base_v, 3, 0x7B, chunk))
+            n += 1
+        escribir(a.frio, vf, inf, sf, mf, tf, {"bones": bones_tuple},
+                 [("formato", "P11M 1"), ("tipo", "guantes_frio_ps2"),
+                  ("origen", "cuerpo 0x7b c01+c31 (estaticos, malla sobre manos normales)"),
+                  ("regla", "jugadores de campo segun configuracion; nunca portero")])
     return 0
 
 

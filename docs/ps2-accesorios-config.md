@@ -115,8 +115,11 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   fija (6 LODs, 1 trozo nodo 0x71; misma que PSP 6278).
   Convertidas con `tools/manos_ps2_a_p11m.py` (piel tono 0 por defecto; 6..11 llevan la tira de guantes negros y dejaban dedos de piel) a
   `assets/bodies/manos_deformables.p11m` (406 v/435 tri, 5 secs) y
-  `assets/bodies/guantes_portero_deformables.p11m` (186 v/300 tri, 2 secs),
-  ambos con SKEL de 19 huesos (mismo de los cuerpos), vertices en bind mundial y
+  `assets/bodies/guantes_portero_deformables.p11m` (268 v/370 tri, 3 secs; bloques
+  2/3 + puños `0x7b c31` del cuerpo para cubrir la muñeca) y
+  `assets/bodies/guantes_frio.p11m` (256 v/280 tri; `0x7b c01+c31` estáticos del
+  cuerpo: malla negra que cubre mano y muñeca, dedos de piel como en el original),
+  con SKEL de 19 huesos (mismo de los cuerpos), vertices en bind mundial y
   joint 18/17 peso 4096; previa `assets/reference/previa_manos_deformables_vs_guantes_portero.png`.
 - Cuerpo 1232: manos de piel `0x65 c02/c32`, rigidas 100 % al hueso de mano
   (derecha 18, izquierda 17; 4096), sin huesos de dedos.
