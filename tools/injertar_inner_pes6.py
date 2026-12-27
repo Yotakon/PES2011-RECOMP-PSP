@@ -7,8 +7,10 @@ desplazamiento radial de PES 6 (-4..+1.5), porque la manga de PES 2011 es mas es
 y aquel offset sacaba el inner por fuera de manga/puno:
   - duplica la piel del brazo 0x65 c04 de PES 2011 como nodo 0x65 cat 54
     (triangulos max|x|>=140, misma posicion/normal/pesos que la piel);
-  - duplica la muneca 0x65 c26/c27 como cat 55, cortada en |x|<=298 (INNER_CUFF);
-    el tramo de piel junto a la mano es la piel nativa 0x65 c28/c29 (o c56);
+  - duplica la muneca 0x65 c26/c27 como cat 55, cortada exactamente en el
+    anillo donde empiezan las nativas c28/c29 del cuerpo (1232: +298.892 /
+    -298.960; si no hay c28/c29 se usa 298/-298 como en PES6); el tramo de piel
+    junto a la mano es la piel nativa 0x65 c28/c29 (o c56);
   - UV cilindricas por triangulo (arm_axis/arm_uv de inner.c) y textura 128x256 = color
     dominante de la manga del kit (pes6_inner_dominant) multiplicado por inner_shade
     (PES6 runtime/common/inner_shade.h, 160 = sin cambio).
@@ -205,6 +207,21 @@ def main():
             v0, vc = sec[3], sec[4]
             all_pts.extend((v[0], v[1], v[2]) for v in go["verts"][v0:v0 + vc])
     frame = arm_axis(all_pts)
+    corte_pos = None; corte_neg = None
+    for sec in go["sections"]:
+        mt = matso[sec[0]]
+        if mt["src_slot"] == 0x65 and mt["src_chunk"] in (28, 29):
+            for v in range(sec[3], sec[3] + sec[4]):
+                xv = go["verts"][v][0]
+                if xv > 0:
+                    corte_pos = xv if corte_pos is None else min(corte_pos, xv)
+                else:
+                    corte_neg = xv if corte_neg is None else max(corte_neg, xv)
+    if corte_pos is None: corte_pos = INNER_CUFF
+    if corte_neg is None: corte_neg = -INNER_CUFF
+
+    def dent_corte(x):
+        return (x <= corte_pos) if x >= 0 else (x >= corte_neg)
 
     def vfields(v):
         return list(v)
@@ -254,12 +271,12 @@ def main():
                     poly = []
                     for e in range(3):
                         i = fields[e]; j = fields[(e + 1) % 3]
-                        xi, xj = abs(i[0]), abs(j[0])
-                        ini = xi <= INNER_CUFF; inj = xj <= INNER_CUFF
+                        ini = dent_corte(i[0]); inj = dent_corte(j[0])
                         if ini:
                             poly.append(i)
-                        if ini != inj and xi != INNER_CUFF and xj != INNER_CUFF:
-                            poly.append(mix_v(i, j, (INNER_CUFF - xi) / (xj - xi)))
+                        if ini != inj and i[0] * j[0] >= 0:
+                            b = corte_pos if i[0] >= 0 else corte_neg
+                            poly.append(mix_v(i, j, (b - i[0]) / (j[0] - i[0])))
                     if len(poly) < 3:
                         continue
                     tris = [(poly[0], poly[t], poly[t + 1]) for t in range(1, len(poly) - 1)]
@@ -291,7 +308,7 @@ def main():
     mats2.append(("n0065_c55_inner", 0, 1, 1, 1, new_tex_idx, 0, 0, 0x65, 55, (1.0, 1.0, 1.0, 1.0)))
     v55, t55 = add_inner_section((26, 27), 55, True)
     v56 = t56 = 0
-    notas_inner = "0x65 c54 (brazo) + c55 (muneca |x|<=298)"
+    notas_inner = "0x65 c54 (brazo) + c55 (muneca hasta c28/c29: %.3f/%.3f)" % (corte_pos, corte_neg)
     if not tiene_28:
         # fallback PES6 exacto: piel desde el puño hasta la mano como cat 56 (de c26/c27, |x|>=298)
         skin_tex = next((x["tex_index"] for x in mats if x["src_slot"] == 0x65 and x["tex_index"] != 0xFFFFFFFF), None)
@@ -307,12 +324,12 @@ def main():
                 poly = []
                 for e in range(3):
                     i = fs[e]; j = fs[(e + 1) % 3]
-                    xi, xj = abs(i[0]), abs(j[0])
-                    ini = xi >= INNER_CUFF; inj = xj >= INNER_CUFF
+                    ini = not dent_corte(i[0]); inj = not dent_corte(j[0])
                     if ini:
                         poly.append(i)
-                    if ini != inj and xi != INNER_CUFF and xj != INNER_CUFF:
-                        poly.append(mix_v(i, j, (INNER_CUFF - xi) / (xj - xi)))
+                    if ini != inj and i[0] * j[0] >= 0:
+                        b = corte_pos if i[0] >= 0 else corte_neg
+                        poly.append(mix_v(i, j, (b - i[0]) / (j[0] - i[0])))
                 if len(poly) < 3:
                     continue
                 for t in range(1, len(poly) - 1):
@@ -363,7 +380,7 @@ def main():
         a.salida, color[0], color[1], color[2], v54, t54, v55, t55,
         (", c56 %d v/%d t" % (v56, t56)) if t56 else "", len(raw)))
     if a.resumen:
-        print("  frame brazo: |x| %.1f..%.1f, puño %.0f" % (frame[0], frame[1], INNER_CUFF))
+        print("  frame brazo: |x| %.1f..%.1f, corte c55: %.3f / %.3f" % (frame[0], frame[1], corte_pos, corte_neg))
     return 0
 
 

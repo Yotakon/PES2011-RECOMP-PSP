@@ -162,7 +162,8 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   - `0x65 c54`: copia exacta de la piel de brazos `0x65 c04` de PES 2011
     (triangulos `max|x|>=140`, misma posicion/normal/pesos; SIN offset PES 6);
   - `0x65 c55`: copia exacta de las muñecas `0x65 c26/c27` de PES 2011 con la misma
-    forma (sin offset), cortada en `|x|<=298` (INNER_CUFF); el tramo de piel tras el puño son las nativas
+    forma (sin offset), cortada en el anillo nativo donde empiezan las `c28/c29`
+    del cuerpo (en 1232: +298.892 / -298.960; si faltan, 298/-298 como PES 6); el tramo de piel tras el puño son las nativas
     `0x65 c28/c29` (equiv. cat 56 de PES 6); si el cuerpo no las trae se
     genera `0x65 c56` recortando c26/c27 en `|x|>=298` (igual que PES 6);
   - UV cilindricas por triangulo (`arm_axis`/`arm_uv` de inner.c, costura con u+1);
@@ -178,4 +179,4 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   - Los 73 `assets/bodies/*.p11m` llevan c54/c55 + textura inner embebida; para
     usarlo la configuracion muestra c54/c55 y oculta la piel tapada
     (`0x65 c04/c26/c27` y variantes de brazo). Previa de demo manga corta + inner:
-    `assets/reference/previa_inner_1232.png` (c54 372 v/124 t, c55 120 v/40 t).
+    `assets/reference/previa_inner_1232.png` (c54 372 v/124 t, c55 132 v/44 t).
