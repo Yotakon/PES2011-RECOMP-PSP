@@ -52,9 +52,9 @@ const char *render_mesh_anim_name(const render_mesh *m, uint32_t index);
 int render_mesh_load_animation(render_mesh *m, const char *path, char *err, size_t errlen);
 int render_mesh_pose_animation(render_mesh *m, uint32_t clip, float time, char *err, size_t errlen);
 
-/* Fisica de camiseta y pantaloneta en P11VK (cloth.h), apagada por defecto como en PES 6:
- * se activa con PES11_CLOTH=1 al cargar un cuerpo vfmt 1 con SKEL (entonces se subdividen
- * en memoria las secciones de kit nodo 0x68/0x0 cat 0; sin ella el modelo no se toca).
+/* Fisica de camiseta y pantaloneta en P11VK (cloth.h), encendida por defecto (se apaga
+ * con PES11_NO_CLOTH=1 o PES11_CLOTH=0): al cargar un cuerpo vfmt 1 con SKEL se
+ * subdividen en memoria las secciones de kit nodo 0x68/0x0 cat 0; los assets no se tocan.
  * render_mesh_cloth_step avanza la simulacion con las matrices de piel
  * actuales (las de render_mesh_pose_animation) al vblank dado (60 Hz) y actualiza el
  * buffer de vertices. Devuelve 1 si simulo. */

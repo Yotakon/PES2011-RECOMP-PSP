@@ -947,11 +947,11 @@ static render_mesh *mesh_from_model(render_engine *e, p11m_model *Mp, const char
     render_mesh *m = (render_mesh *)calloc(1, sizeof *m);
     if (!m) { p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
     {
-        /* La tela se activa solo si se pide (PES11_CLOTH=1; en PES 6 la fisica de
-         * camisetas tambien esta apagada por defecto): sin ella el modelo no se toca. */
+        /* La tela esta encendida por defecto; se apaga con PES11_NO_CLOTH=1 o
+         * PES11_CLOTH=0. Solo se subdivide en memoria: los assets no se tocan. */
         const char *on = getenv("PES11_CLOTH");
         const char *off = getenv("PES11_NO_CLOTH");
-        const int cloth_on = on && *on && *on != '0' && !(off && *off && *off != '0');
+        const int cloth_on = !(off && *off && *off != '0') && !(on && *on == '0');
         if (cloth_on && p11m_cloth_subdivide(&M)) {
             m->cloth = p11m_cloth_build(&M);
             if (m->cloth) { bounds_of(&M, m->lo, m->hi); }

@@ -86,8 +86,8 @@ static void usage(FILE *f) {
             "  --anim-time S   tiempo del clip en segundos (0)\n"
             "  --anim-frames N cuadros de animacion/tela a simular (1)\n"
             "  --anim-dt S     segundos entre cuadros de animacion (1/60)\n"
-            "  --cloth         activa la fisica de camiseta/pantaloneta en P11VK (apagada por defecto)\n"
-            "  --no-cloth      fuerza la fisica de camiseta/pantaloneta desactivada\n"
+            "  --cloth         fuerza la fisica de camiseta/pantaloneta en P11VK (encendida por defecto)\n"
+            "  --no-cloth      apaga la fisica de camiseta/pantaloneta\n"
             "  --quad          dibuja dos quads 2D encima (prueba de la capa 2D)\n"
             "  --frames N      repite el cuadro N veces y mide ms/cuadro (1)\n"
             "  --no-readback   no copia pixeles a CPU (prueba de rendimiento; no guarda PPM)\n"
@@ -156,7 +156,7 @@ int main(int argc, char **argv) {
     if (anim_frames < 1) anim_frames = 1;
     if (anim_dt < 0.0f) anim_dt = 0.0f;
     if (no_cloth) setenv("PES11_NO_CLOTH", "1", 1);
-    else if (use_cloth) setenv("PES11_CLOTH", "1", 1);
+    else if (use_cloth) { unsetenv("PES11_NO_CLOTH"); setenv("PES11_CLOTH", "1", 1); }
 
     char err[256] = "";
     render_engine *e = render_engine_create(width, height, err, sizeof err);

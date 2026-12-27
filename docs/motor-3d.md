@@ -281,23 +281,23 @@ montaje, piezas, caja y proporciones): `docs/modelo-jugador-proceso.md`.
   (medido en los 73 cuerpos: 692/692 triangulos `dot(cross,nsum)>0` y radial positivo),
   por eso el signo de colision es `+1` cuando `dot>0`. Pesos `u16/4096` normalizados en
   el punto medio y en `skin` como en PES 6.
-- **Integracion:** apagada por defecto como `shirt_physics` de PES 6: sin `PES11_CLOTH=1`
-  (o `render_test --cloth`) el modelo no se toca. Con ella, `mesh_from_model` subdivide en
-  memoria (nunca en los assets) y construye la tela al cargar un cuerpo vfmt 1;
+- **Integracion:** encendida por defecto (`PES11_NO_CLOTH=1` o `render_test --no-cloth`
+  la apaga; `PES11_CLOTH=0` tambien). `mesh_from_model` subdivide en memoria (nunca en
+  los assets) y construye la tela al cargar un cuerpo vfmt 1;
   `render_mesh_cloth_step(m, vblank)` avanza la
   simulacion con las matrices de piel actuales (las de `render_mesh_pose_animation`) y
   escribe `pos = reposo + off` en el buffer de vertices mapeado antes del skinning del
   shader (camino CPU, equivalente al de PES 6). API en `render.h`
   (`render_mesh_has_cloth/cloth_step/cloth_nodes/cloth_q/cloth_wt/cloth_unit`);
   `PES11_CLOTH_LOG=1` escribe por paso el maximo y el exceso sobre el tope blando.
-  `render_test` añade `--anim-frames N`, `--anim-dt S`, `--cloth` y `--no-cloth`.
+  `render_test` añade `--anim-frames N`, `--anim-dt S` y `--no-cloth` (por defecto la tela
+  va encendida; `--cloth` la fuerza).
 - **Pruebas:** 73/73 cuerpos de `assets/body` cargan y simulan con tela (2 cuadros).
   `1232` + animacion `124`: 458 nodos, 3427 v/2924 t tras subdividir (+1011) y
   1152 v/692 tri de colision; 120 cuadros (2 s): max 10,43 cm, ningun NaN, exceso max
   sobre `14 cm * peso` 3,33 cm (empujes de colision con las mangas/brazos al moverse);
-  con `--cloth`, runtime montado y `montar_jugador_ps2.py` dan el mismo PPM
-  (`sha256 50f744bc…`); por defecto (sin tela) el PPM es `3eaf2d0a…`, igual que antes de
-  anadir la fisica. Previa:
+  runtime montado y `montar_jugador_ps2.py` dan el mismo PPM con tela (`sha256 50f744bc…`);
+  con `--no-cloth` el PPM es `3eaf2d0a…`, igual que antes de anadir la fisica. Previa:
   `assets/reference/previa_tela_p11vk_1232.png` (tela a 1/30/60/90/120 y sin tela 120).
   **Pendiente:** camino GPU (compute) como el `cloth.comp` de PES 6 e integracion en el
   host con la pose viva del juego.

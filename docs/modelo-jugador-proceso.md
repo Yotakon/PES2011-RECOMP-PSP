@@ -63,10 +63,9 @@ el juego real (volcado GE del headless, `docs/ps2-jugadores.md`).
      hueso de cabeza del cuerpo).
 5. **Carga en P11VK** (`runtime/render/asset.c`, `render.c`): lee GEOM/MATL/TEX/
    SKEL/ANIM v2, sube mips, hace skinning GPU (hasta 4 pesos por vértice). La
-   física de camiseta/pantaloneta (`runtime/render/cloth.c`, `PES11_CLOTH=1` o
-   `render_test --cloth`) **está apagada por defecto**: sin ella el modelo no se
-   subdivide ni se deforma. Cuando se activa, subdivide en memoria solo
-   `0x68/0x0 cat 0` (nunca los assets) y colisiona con `0x65`.
+   física de camiseta/pantaloneta (`runtime/render/cloth.c`, **está encendida por defecto**
+   (se apaga con `PES11_NO_CLOTH=1` o `render_test --no-cloth`); subdivide en memoria
+   solo `0x68/0x0 cat 0` (nunca los assets) y colisiona con `0x65`.
 6. **Verificación**:
    ```sh
    python3 tools/verificar_ps2_jugador.py \
