@@ -815,3 +815,5 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - **Mangas cortas/interiores fuera (2026-12-26):** el cuerpo PS2 lleva además capas de manga corta/interior que hacían pliegues/cortes en el brazo (`0x68` cat 4 y `0x6b` cat 4). Se ocultan junto al resto: `--ocultar 0x65:3,4,9,22,23,25 --ocultar 0x68:9,4 --ocultar 0x6b:4`; queda la manga larga limpia de la config GS. Previa actualizada `assets/reference/previa_rooney_1232_sin_cabeza.png`.
 
 - **Manga larga limpia (2026-12-26):** la manga larga usa `0x68 c03` (brazo derecho completo + antebrazo izquierdo) y `0x6b c03 + c20` (hombro/brazo izquierdo, espejo exacto del derecho salvo 0,09 u); `0x6b c21/c22/c23` son otras variantes que se superponían (anillos/desniveles) y se ocultan. Filtro final: `--ocultar 0x65:3,4,9,22,23,25 --ocultar 0x68:9,4 --ocultar 0x6b:4,21,22,23`; previa actualizada.
+
+- **Previa manga corta (2026-12-26):** `assets/reference/previa_rooney_1232_manga_corta.png`: kit corto `0x68 c04` + `0x6b c04`, piel de brazos visible, ocultas manga larga (`0x68:3`, `0x6b:3,20,21,22,23`), media corta (`0x68:9`) y rodilla (`0x65:9`).
