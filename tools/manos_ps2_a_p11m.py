@@ -86,8 +86,10 @@ def convertir_bloques(afs, bloques, bones_tuple, sk, skin_tex, kit_tex, tipo):
             runs = J.ps2_triangle_runs(b, c, size)
             local = {}
             base_v = len(verts); base_i = len(indices)
-            idx = []
             for run in runs:
+                # cada racha es una tira independiente: la paridad de triangulos
+                # se reinicia en cada una (no concatenar rachas consecutivas)
+                idx_local = []
                 for v in run:
                     if v["p"] is None or v["n"] is None or v["t"] is None:
                         continue
@@ -105,14 +107,14 @@ def convertir_bloques(afs, bloques, bones_tuple, sk, skin_tex, kit_tex, tipo):
                                       int(round(nout[2] * 32767)), 0,
                                       uv[0], uv[1], 255, 255, 255, 255,
                                       joint, 0, 0, 0, 4096, 0, 0, 0))
-                    idx.append(local[a])
-            for k in range(2, len(idx)):
-                a, bb, cc = idx[k - 2], idx[k - 1], idx[k]
-                if k % 2 == 1:
-                    bb, cc = cc, bb
-                if a == bb or bb == cc or a == cc:
-                    continue
-                indices.extend((a, bb, cc))
+                    idx_local.append(local[a])
+                for k in range(2, len(idx_local)):
+                    a, bb, cc = idx_local[k - 2], idx_local[k - 1], idx_local[k]
+                    if k % 2 == 1:
+                        bb, cc = cc, bb
+                    if a == bb or bb == cc or a == cc:
+                        continue
+                    indices.extend((a, bb, cc))
             if len(indices) > base_i:
                 secs.append((get_mat(node, cat), base_i, len(indices) - base_i,
                              base_v, len(verts) - base_v, 3, node, cat))
