@@ -252,7 +252,7 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
   4021 = 91,38 u). Proporción cara/cuerpo 13,7 % frente a 13,5 % del GS 130952 y
   del juego real. Detalle en `docs/ps2-jugadores.md`.
 - **Previa y encuadre:** `render_test` añade `--centro x,y,z` y `--radio R`;
-  `tools/previa_jugador_p11vk.py` genera la hoja de contactos P11VK
+  `tools/previa_jugador_p11vk.py` (con `--sin-textura` / `--verde-piezas` para diagnóstico) genera la hoja de contactos P11VK
   (`assets/reference/previa_rooney_1232_p11vk_cara_pelo.png`, 6 paneles con
   cabeza). Pendiente de asignar a las secciones de piel de la cara (nodos
   `0x66/0x76/0x73/0x67`) la textura global de piel que usa el juego.

@@ -645,3 +645,5 @@ de ULUS10553, PES11_GPU=1) volcando las primitivas GE reales:
   entrada 1954; el conversor actual les asigna la 128x128 y por eso la previa
   muestra zonas lisas de piel en mandíbula/nuca. Hay que llevar la textura de
   piel a esas secciones (y el chunk 0x67 a su textura real) para fidelidad total.
+
+- **Diagnóstico sin textura:** `previa_jugador_p11vk.py --sin-textura --verde-piezas` pinta cara+pelo en verde y el cuerpo en gris (sin TEX) → `assets/reference/previa_rooney_1232_p11vk_cara_pelo_verde.png`; confirma que la malla de cara+pelo asienta sobre el cuello sin depender de las texturas.

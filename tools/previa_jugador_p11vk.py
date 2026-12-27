@@ -15,6 +15,10 @@ Uso:
       --salida assets/reference/previa_rooney_1232_p11vk_cara_pelo.png
   previa_jugador_p11vk.py --help
 
+Opciones de diagnostico: --sin-textura quita todas las texturas (materiales sin TEX) y
+--verde-piezas pinta en verde los vertices de cara+pelo (el cuerpo queda en gris claro)
+para revisar la geometria y la posicion del montaje sin la textura.
+
 Requiere Pillow y `render_test` compilado (--render, por defecto build/render/render_test).
 """
 import argparse
@@ -25,6 +29,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import p11m as P  # noqa: E402
 import montar_jugador_ps2 as M  # noqa: E402
 
 
@@ -51,6 +56,58 @@ def bounds_montado(cuerpo, hueso, piezas, escala, off):
     return [(lo[k] + hi[k]) * 0.5 for k in range(3)], max(hi[k] - lo[k] for k in range(3))
 
 
+def modelo_diagnostico(cuerpo, cara, pelo, hueso, escala, off, td, verde):
+    """Monta el jugador y reescribe el .p11m sin texturas (y piezas en verde si verde=True)."""
+    tmp = os.path.join(td, "diag.p11m")
+    old = sys.stdout
+    try:
+        import io
+        sys.stdout = io.StringIO()
+        M.montar(cuerpo, cara, pelo, hueso, tmp, False, escala, off)
+    finally:
+        sys.stdout = old
+    m = P.read_p11m(tmp)
+    g = P.parse_geom(P.block_of(m, P.T_GEOM, 1))
+    body = M.leer_modelo(cuerpo)
+    nbody = body["geom"]["nverts"]
+    verts = []
+    for i, v in enumerate(g["verts"]):
+        v = list(v)
+        if verde and i >= nbody:
+            v[9], v[10], v[11], v[12] = 0, 255, 0, 255
+        elif not verde or True:
+            if i < nbody:
+                v[9], v[10], v[11], v[12] = 190, 190, 190, 255
+        verts.append(tuple(v))
+    mats = []
+    for mt in P.parse_matl(P.block_of(m, P.T_MATL, 1)):
+        mats.append((mt["name"], mt["shader"], mt["blend"], mt["atest_ref"], mt["cull"],
+                     0xFFFFFFFF, mt["flags"], mt["src_tex_id"], mt["src_slot"], mt["src_chunk"],
+                     (1.0, 1.0, 1.0, 1.0)))
+    bloques = [
+        (P.T_GEOM, 1, P.build_geom(verts, g["indices"], g["sections"], vertex_format=1)),
+        (P.T_MATL, 1, P.build_matl(mats)),
+    ]
+    for typ in (P.T_TEX, P.T_SKEL, P.T_BOUNDS, P.T_META):
+        if P.block_of(m, typ, 1) is not None:
+            if typ == P.T_TEX:
+                bloques.append((typ, 1, P.build_tex([])))
+            else:
+                bloques.append((typ, 1, P.block_of(m, typ, 1)))
+    raw = P.pack_p11m(bloques, flags=P.FLAG_SKIN)
+    out = os.path.join(td, "diag_flat.p11m")
+    open(out, "wb").write(raw)
+    mm = {"version": 1, "flags": P.FLAG_SKIN, "blocks": {}}
+    _, _, blocks = P.unpack_p11m(raw)
+    for typ, bver, data, boff, size in blocks:
+        mm["blocks"].setdefault(typ, []).append(
+            {"version": bver, "data": data, "offset": boff, "size": size})
+    errs, _ = P.validate(mm)
+    if errs:
+        raise SystemExit("p11m de diagnostico invalido: " + "; ".join(errs))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Hoja de contactos P11VK de cuerpo+cara+pelo (ver cabecera).",
@@ -71,6 +128,9 @@ def main():
     ap.add_argument("--escala", type=float, default=1.0)
     ap.add_argument("--offset", default="0,0,0")
     ap.add_argument("--fondo", default="#080a10")
+    ap.add_argument("--sin-textura", action="store_true", help="quita todas las texturas (diagnostico)")
+    ap.add_argument("--verde-piezas", action="store_true",
+                    help="pinta cara+pelo en verde (cuerpo en gris) para revisar la geometria")
     ap.add_argument("--sin-cabeza", action="store_true", help="omite los dos paneles de primer plano")
     ap.add_argument("--font", default=None, help="TTF para las etiquetas (por defecto Montserrat-Bold si existe)")
     a = ap.parse_args()
@@ -97,16 +157,27 @@ def main():
         cab = [("Cabeza (cara+pelo)", 0.0, c, r), ("Cabeza 3/4", 35.0, c, r)]
     panels = []
     with tempfile.TemporaryDirectory(prefix="previa_p11vk_") as td:
+        flat = a.sin_textura or a.verde_piezas
+        asset = None
+        if flat:
+            asset = modelo_diagnostico(os.path.abspath(a.cuerpo), os.path.abspath(a.cara),
+                                       os.path.abspath(a.pelo) if a.pelo else None,
+                                       a.hueso, a.escala, off, td, a.verde_piezas)
         for i, (titulo, yaw) in enumerate(vistas):
             ppm = os.path.join(td, "v%d.ppm" % i)
-            cmd = [render_bin, os.path.abspath(a.cuerpo), ppm, "--hueso", str(a.hueso),
-                   "--escala", str(a.escala), "--offset", a.offset, "--width", str(L),
-                   "--height", str(L), "--yaw", str(yaw), "--pitch", str(a.pitch), "--fov", str(a.fov),
-                   "--dist", str(a.dist), "--light", str(a.luz)]
-            if a.cara:
-                cmd += ["--cara", os.path.abspath(a.cara)]
-            if a.pelo:
-                cmd += ["--pelo", os.path.abspath(a.pelo)]
+            if flat:
+                cmd = [render_bin, asset, ppm, "--width", str(L), "--height", str(L),
+                       "--yaw", str(yaw), "--pitch", str(a.pitch), "--fov", str(a.fov),
+                       "--dist", str(a.dist), "--light", str(a.luz)]
+            else:
+                cmd = [render_bin, os.path.abspath(a.cuerpo), ppm, "--hueso", str(a.hueso),
+                       "--escala", str(a.escala), "--offset", a.offset, "--width", str(L),
+                       "--height", str(L), "--yaw", str(yaw), "--pitch", str(a.pitch), "--fov", str(a.fov),
+                       "--dist", str(a.dist), "--light", str(a.luz)]
+                if a.cara:
+                    cmd += ["--cara", os.path.abspath(a.cara)]
+                if a.pelo:
+                    cmd += ["--pelo", os.path.abspath(a.pelo)]
             rr = subprocess.run(cmd, cwd=os.path.dirname(os.path.abspath(a.salida)) or ".",
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             if rr.returncode != 0:
@@ -114,15 +185,21 @@ def main():
             panels.append((titulo, Image.open(ppm).convert("RGB")))
         for i, (titulo, yaw, c, r) in enumerate(cab):
             ppm = os.path.join(td, "h%d.ppm" % i)
-            cmd = [render_bin, os.path.abspath(a.cuerpo), ppm, "--hueso", str(a.hueso),
-                   "--escala", str(a.escala), "--offset", a.offset, "--width", str(L),
-                   "--height", str(L), "--yaw", str(yaw), "--pitch", str(a.pitch),
-                   "--fov", str(a.fov), "--dist", str(a.dist), "--light", str(a.luz),
-                   "--centro", "%.4f,%.4f,%.4f" % tuple(c), "--radio", "%.4f" % r]
-            if a.cara:
-                cmd += ["--cara", os.path.abspath(a.cara)]
-            if a.pelo:
-                cmd += ["--pelo", os.path.abspath(a.pelo)]
+            if flat:
+                cmd = [render_bin, asset, ppm, "--width", str(L), "--height", str(L),
+                       "--yaw", str(yaw), "--pitch", str(a.pitch), "--fov", str(a.fov),
+                       "--dist", str(a.dist), "--light", str(a.luz),
+                       "--centro", "%.4f,%.4f,%.4f" % tuple(c), "--radio", "%.4f" % r]
+            else:
+                cmd = [render_bin, os.path.abspath(a.cuerpo), ppm, "--hueso", str(a.hueso),
+                       "--escala", str(a.escala), "--offset", a.offset, "--width", str(L),
+                       "--height", str(L), "--yaw", str(yaw), "--pitch", str(a.pitch),
+                       "--fov", str(a.fov), "--dist", str(a.dist), "--light", str(a.luz),
+                       "--centro", "%.4f,%.4f,%.4f" % tuple(c), "--radio", "%.4f" % r]
+                if a.cara:
+                    cmd += ["--cara", os.path.abspath(a.cara)]
+                if a.pelo:
+                    cmd += ["--pelo", os.path.abspath(a.pelo)]
             rr = subprocess.run(cmd, cwd=os.path.dirname(os.path.abspath(a.salida)) or ".",
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             if rr.returncode != 0:
