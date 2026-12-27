@@ -526,3 +526,28 @@ Verificación de la pieza de botines (nodo `0x70`) del ejemplo 1232 con
   OBJ y comprueba índices, recuentos y bbox. Previa:
   `assets/reference/previa_botin_1232_obj.png` (vistas 0/45/90/180°, cenital;
   textura GS aclarada 2,2× para ver la forma).
+
+
+## Por qué la forma del botín es "tubo": contraste con el lector PES 6 (26/12/2026)
+
+El lector VIF de PES 2011 PS2 es el mismo del port PES 6 (`pes6_ps2model.py`):
+aplicado a 1232 c42/c43/c44 da exactamente lo mismo que el conversor
+(`indices 164/44/128`, direcciones únicas `101/32/96`, tiras `19/9/32`, triángulos
+crudos `118/26/32` → 156 tras omitir 20 degenerados).
+
+Estructura real del nodo `0x70` de 1232 (idéntica en estilo a PES 6 1029):
+
+- **Pie** (vértices de un solo hueso 12/13): VIF x −10..47.4, y −17.9..23.8,
+  z ±14.3 en el marco local del pie (c42 88 v, c43 26 v, c44 96 v).
+- **Caña del calcetín** (19 v con pesos): c42 trae 13 v con binds `(0,4)`/`(1,5)`
+  (hueso 4/5, espinilla) a x 85.4..94.2 en ese marco, que en bind pasan a
+  y≈100..133; c43 otros 6. Son triángulos largos que unen el pie con la caña
+  hasta media pierna (el cuerpo solo trae la pierna hasta y≈147). Igual que en
+  PES 6 c51 (10 v a x 87..94.2). El resto de trozos PES 6 c68..c73 no están en
+  PES 2011 (malla reducida).
+- **Prueba GS:** g142 tiene n=336 y adc=180; 336−180 = 156 = los triángulos del
+  `.p11m`. UV 229/229 en g142 (60 únicas); pie rígido 210/210 a ≤1/16 px.
+- **Conclusión:** no falta lector ni es VIF distinto; el OBJ aislado muestra pie
+  + caña de calcetín (por eso parece tubo). En contexto con pierna y kit es el
+  botín que dibuja el GS. El OBJ/MTL+PNG y la previa de `previa_botin_1232_obj.png`
+  son fieles al dato original; `previa_botin_1232.png` lo muestra con el cuerpo.
