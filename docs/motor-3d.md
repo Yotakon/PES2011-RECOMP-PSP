@@ -259,6 +259,9 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
 
 ## Fisica de camiseta y pantaloneta en P11VK (2026-12-27)
 
+Proceso completo y forma canonica del modelo de jugador (fuentes, conversion,
+montaje, piezas, caja y proporciones): `docs/modelo-jugador-proceso.md`.
+
 - **Port de PES 6:** `runtime/render/cloth.c|h` implementa en P11VK la misma fisica que
   `PES6-RECOMP-PSP/runtime/common/p6mcloth.c` (docs/86): subdivision por punto medio
   de camiseta/pantaloneta, muelle 1.7 Hz, amortiguacion 0.11, alcance 14 cm, inercia
