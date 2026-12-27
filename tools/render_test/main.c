@@ -8,7 +8,7 @@
  *               [--quad] [--frames N] [--no-readback]
  *               [--cara PATH] [--pelo PATH] [--hueso N] [--escala F] [--offset x,y,z]
  *               [--centro x,y,z] [--radio R] [--anim-file P] [--anim-track N] [--anim-time S]
- *               [--anim-frames N] [--anim-dt S] [--no-cloth]
+ *               [--anim-frames N] [--anim-dt S] [--cloth] [--no-cloth]
  *               (con --cara/--pelo carga el cuerpo y monta las piezas en el hueso, P11VK;
  *                --centro/--radio fijan el encuadre en vez del automatico; --anim-frames
  *                avanza animacion y fisica de tela N cuadros de --anim-dt segundos)
@@ -86,7 +86,8 @@ static void usage(FILE *f) {
             "  --anim-time S   tiempo del clip en segundos (0)\n"
             "  --anim-frames N cuadros de animacion/tela a simular (1)\n"
             "  --anim-dt S     segundos entre cuadros de animacion (1/60)\n"
-            "  --no-cloth      desactiva la fisica de camiseta/pantaloneta (P11VK)\n"
+            "  --cloth         activa la fisica de camiseta/pantaloneta en P11VK (apagada por defecto)\n"
+            "  --no-cloth      fuerza la fisica de camiseta/pantaloneta desactivada\n"
             "  --quad          dibuja dos quads 2D encima (prueba de la capa 2D)\n"
             "  --frames N      repite el cuadro N veces y mide ms/cuadro (1)\n"
             "  --no-readback   no copia pixeles a CPU (prueba de rendimiento; no guarda PPM)\n"
@@ -111,7 +112,7 @@ int main(int argc, char **argv) {
     float anim_time = 0.0f;
     int anim_frames = 1;
     float anim_dt = 1.0f / 60.0f;
-    int no_cloth = 0;
+    int use_cloth = 0, no_cloth = 0;
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "--entry") && i + 1 < argc) entry = strtol(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--width") && i + 1 < argc) width = atoi(argv[++i]);
@@ -142,6 +143,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--anim-time") && i + 1 < argc) anim_time = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--anim-frames") && i + 1 < argc) anim_frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--anim-dt") && i + 1 < argc) anim_dt = (float)atof(argv[++i]);
+        else if (!strcmp(argv[i], "--cloth")) use_cloth = 1;
         else if (!strcmp(argv[i], "--no-cloth")) no_cloth = 1;
         else if (!strcmp(argv[i], "--quad")) add_quads = 1;
         else if (!strcmp(argv[i], "--no-readback")) no_readback = 1;
@@ -154,6 +156,7 @@ int main(int argc, char **argv) {
     if (anim_frames < 1) anim_frames = 1;
     if (anim_dt < 0.0f) anim_dt = 0.0f;
     if (no_cloth) setenv("PES11_NO_CLOTH", "1", 1);
+    else if (use_cloth) setenv("PES11_CLOTH", "1", 1);
 
     char err[256] = "";
     render_engine *e = render_engine_create(width, height, err, sizeof err);

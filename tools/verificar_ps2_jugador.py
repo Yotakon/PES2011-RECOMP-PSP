@@ -9,7 +9,8 @@ Comprueba:
     unitarios y posicion de raiz finita; se evalua la pose completa (convencion PS2:
     raiz q0*FLIP(0,0,1,0), posicion (x,-y,z)) en el primer, medio y ultimo fotograma y
     se comprueba que rotaciones/posiciones son finitas y acotadas.
-  - Cada cuerpo: GEOM vfmt 1 valido, SKEL de 19 huesos y todos los joints < 19.
+  - Cada cuerpo: GEOM vfmt 1 valido, SKEL de 19 huesos y todos los joints < 19, y el
+    botin completo: nodo 0x70 cat 0 (bota) y cat 37 (tacos, 32 triangulos).
 
 Uso:
   verificar_ps2_jugador.py [--bodies DIR] [--anims DIR] [--faces DIR] [--hair DIR]
@@ -93,6 +94,14 @@ def main():
             continue
         if r.get("vertex_format") != 1 or r.get("bones") != 19:
             errs.append("cuerpo %s: vfmt=%s huesos=%s" % (f, r.get("vertex_format"), r.get("bones")))
+        g = P.parse_geom(P.block_of(m, P.T_GEOM, 1))
+        secs = g["sections"]
+        boot = [s for s in secs if s[6] == 0x70 and s[7] == 0]
+        studs = [s for s in secs if s[6] == 0x70 and s[7] == 37]
+        if not boot:
+            errs.append("cuerpo %s: sin botin (0x70 c0)" % f)
+        if not studs or sum(s[2] for s in studs) // 3 != 32:
+            errs.append("cuerpo %s: tacos (0x70 c37) ausentes o no son 32 triangulos" % f)
         sk = P.block_of(m, P.T_SKEL)
         if skel_ref is None:
             skel_ref = sk
