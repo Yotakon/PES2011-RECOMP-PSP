@@ -2439,6 +2439,7 @@ static gl_pull_cache g_pullc;
 static void pull_cache_drop(void) { g_pullc.valid = 0; }
 static int pull_cache_ok(uint32_t type) {
     const gl_pull_cache *k = &g_pullc;
+    if (g_dump_on) return 0;
     if (!k->valid || !G.on || k->type != (int)type) return 0;
     if (k->state_ver != g_state_ver || k->clut_gen != g_clut_gen || k->tex_epoch != g_tex_epoch ||
         k->flush_seq != g_flush_seq || k->glx != (uint32_t)g_glx) return 0;

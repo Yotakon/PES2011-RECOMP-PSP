@@ -15,20 +15,21 @@ Datos medidos en `0_text.afs` (2011PS2), mismo contenedor VIF que los cuerpos:
     6-7 trozos), bloque 1 = segundo modelo/LOD bajo (1 hueso, 3 nodos, 3 trozos;
     158 vertices / 273 triangulos, misma caja), bloque 2 = textura 128x128 8 bits
     (cabecera 0x80 + paleta CSM1 0x400 + indices 0x4000) seguida de 4096 bytes =
-    mip 64x64 con la misma paleta. Modelo local de cabeza (~30x47x40 unidades /32).
+    mip 64x64 con la misma paleta. Modelo local de cabeza en unidades de modelo
+    (int16/16; p. ej. 1954: 57x94x82 unidades), igual que el cuerpo PS2.
   - Pelos: 3568-5167 (1600). Bloque 0 = modelo (1 hueso, 2 nodos, 1-22 trozos),
     bloque 1 = textura 128x128 8 bits con paleta, bloque 2 = mip 64x64 (4224 B sin
     paleta si fmt no trae 0x400; usa la paleta del bloque 1; si la trae, se decodifica
     con su propia paleta, p. ej. 5248 B en 6213-6223). Los bloques 5169+ sin textura
     no se incluyen en este hito.
-  - Geometria: V3-16 posicion int16 (/32), V3-16 normal int16 (/32767; se niega como
+  - Geometria: V3-16 posicion int16 (/16), V3-16 normal int16 (/32767; se niega como
     en cuerpos; las normales PS2 apuntan hacia dentro: 337/351 en 1501, 64/64 en 5169,
     312/312 en 6213), V2-16 UV (/4096), indices V4-16 con ADC y paridad GS/PES6.
     Caras y pelos no traen V4-8/V1-16 de colores: RGBA de vertice = blanco.
   - Salida: GEOM vfmt 2 (estatico con normales y color), MATL por (nodo,categoria) con
     la textura embebida, TEX con mip0 128x128 y mip1 64x64 reales + mips inferiores
     generados desde mip1, BOUNDS y META (coordenadas locales de cabeza; el montaje en
-    el hueso 0x10 se aplica en el runtime/juego, aun pendiente). El binario se verifica
+    el hueso 16 es identidad, medido en el juego real: docs/ps2-jugadores.md). El binario se verifica
     contra la reconstruccion antes de devolverlo y se relee tras escribirlo.
 """
 import argparse

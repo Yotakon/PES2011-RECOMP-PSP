@@ -24,7 +24,7 @@ lectura VIF contrastada con tools/pes6_port de kitserver11, 2026-12-10):
   - Trozo: +0x00 tam, +0x34 indice de nodo, +0x40 flags (byte +0x43 = categoria);
     VIF1 desde +0xB0. Grupos: cabecera V4-16 con inicio/fin de vertices y direcciones
     de matrices (slots (addr-base)//4), V2-16 con (nverts, nweights). Vertices a 4
-    quadwords: +0 pos int16 x3 (/32 = unidades de mundo), +1 normal int16 x3 (/32767),
+    quadwords: +0 pos int16 x3 (/16 = unidades de modelo), +1 normal int16 x3 (/32767),
     +2 pesos 12 bits (nweights 0/2/4/6 = 1/2/3/4 huesos), +3 UV u16 x2 (/4096).
     Cada trozo trae ademas un UNPACK V1-32 auxiliar en addr 0 (valor 1..0x0a) que no
     se usa; no hay V4-8/V1-16 de colores en cuerpos (RGBA de vertice = blanco).
@@ -39,7 +39,7 @@ lectura VIF contrastada con tools/pes6_port de kitserver11, 2026-12-10):
     (nodo, categoria), TEX vacio salvo --kit/--piel/--botin, SKEL de 19
     huesos (TRS local de reposo + inversa de bind), BOUNDS y META. Vertices en pose de
     bind (mundo): p = sum w_i * (M1[marco_i] * (p_local)); misma convencion que
-    anim_malla.py de PES 2011: escala /32, x derecha, y arriba, -y de la posicion de
+    anim_malla.py de PES 2011: escala /16, x derecha, y arriba, -y de la posicion de
     animacion. Normales negadas (convencion PSP; comprobado contra el winding en los
     73 cuerpos: dot(normal, cara)>0 en el 96,2 % de los vertices referenciados).
   - Se omiten triangulos degenerados (indices repetidos o area nula). El bloque 1
@@ -705,7 +705,7 @@ def exportar_obj_modelo(afs, rid, path):
     geom = P.parse_geom(P.block_of(model, P.T_GEOM, 1))
     mats = P.parse_matl(P.block_of(model, P.T_MATL, 1))
     out = ["# PES 2011 PS2 cuerpo %d reconstruido (pose bind)" % rid,
-           "# ejes de motor, escala /32, normales negadas (convencion PSP)"]
+           "# ejes de motor, escala /16 (unidades de modelo), normales negadas (convencion PSP)"]
     for v in geom["verts"]:
         nx, ny, nz = v[3] / 32767.0, v[4] / 32767.0, v[5] / 32767.0
         out.append("v %.6f %.6f %.6f" % (v[0], v[1], v[2]))

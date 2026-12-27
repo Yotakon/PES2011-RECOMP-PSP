@@ -1689,9 +1689,152 @@ void pes11_ge_thread_stats(uint64_t *cpu_ns, uint64_t *wait_ns) {
     *wait_ns = atomic_load_explicit(&T.wait_ns, memory_order_relaxed);
 }
 
+/* Volcado de estado GE (PES11_GE_DUMP, ver ge_dump_prim): el caché de pull se
+ * desactiva mientras se volca para no saltarse primitivas. */
+static int g_dump_on;
+
 #ifdef PES11_USE_VK
 #include "ge_vk.c"          /* GPU rasterization on Vulkan */
 #endif
+
+/* ---- volcado GE (PES11_GE_DUMP) -----------------------------------------
+ * Para medir el juego real sin suposiciones. PES11_GE_DUMP=archivo vuelca a un
+ * binario el estado completo de cada primitiva dibujable de los vblancos
+ * [PES11_GE_DUMP_AT, PES11_GE_DUMP_AT + PES11_GE_DUMP_N) (por defecto desde 0,
+ * 1 vblanco): formato de vértice, vaddr/iaddr, textura, matrices de mundo, vista,
+ * proyección y huesos (8x12), y los bytes crudos de cada vértice referenciado.
+ * Lo lee tools/ge_drawdump.py. PES11_GE_DUMP_TEX=dir escribe además cada textura
+ * usada como PPM (RGB). */
+#define GE_DUMP_MAGIC 0x31524447u   /* "GDR1" */
+typedef struct __attribute__((packed)) {
+    uint64_t vblank;
+    uint32_t magic, seq, type, count, vtype, stride, vaddr, iaddr;
+    int32_t  ftc, fcol, fnrm, fpos, fwt, fidx, fnw, fmorph, fthrough, fsize;
+    uint32_t tex_en, tex_addr, tex_clut, tex_w, tex_h, tex_fmt, tex_bufw, tex_swz, tex_func;
+    float    texsu, texou, texsv, texov;
+    uint32_t blend, blend_a, blend_b, blend_eq, atest, atest_func, atest_ref;
+    uint32_t ztest, ztest_func, zwrite, cull_en, cull, lighting, fog, clearmode, fb_fmt;
+    float    world[12], view[12], proj[16], bone[96];
+} ge_dump_rec;
+
+static struct {
+    int state;                   /* 0 sin inicializar, 1 volcando, -1 apagado */
+    FILE *f;
+    uint64_t from, to;
+    uint32_t seq;
+    char texdir[400];
+    uint64_t seen[512];
+    int nseen;
+} GD;
+
+static void ge_dump_init(void) {
+    if (GD.state) return;
+    const char *path = getenv("PES11_GE_DUMP");
+    if (!path || !*path) { GD.state = -1; return; }
+    const char *at = getenv("PES11_GE_DUMP_AT");
+    const char *nn = getenv("PES11_GE_DUMP_N");
+    GD.from = at ? strtoull(at, NULL, 0) : 0;
+    GD.to = GD.from + (nn ? (strtoull(nn, NULL, 0) ? strtoull(nn, NULL, 0) : 1) : 1) - 1;
+    const char *td = getenv("PES11_GE_DUMP_TEX");
+    if (td && *td) snprintf(GD.texdir, sizeof GD.texdir, "%s", td);
+    GD.f = fopen(path, "wb");
+    if (!GD.f) { fprintf(stderr, "[gedump] no puedo abrir %s\n", path); GD.state = -1; return; }
+    fwrite("P11GEDMP", 1, 8, GD.f);
+    GD.state = 1; g_dump_on = 1;
+    fprintf(stderr, "[gedump] %s vblancos %llu..%llu\n", path,
+            (unsigned long long)GD.from, (unsigned long long)GD.to);
+}
+
+static void ge_dump_prim(const draw_ctx *c, uint32_t type, uint32_t count,
+                         const vformat *f, uint32_t stride) {
+    const uint64_t v = psp_display_vblanks();
+    if (v < GD.from) return;
+    if (v > GD.to) {
+        fclose(GD.f); GD.f = NULL; GD.state = -1; g_dump_on = 0;
+        fprintf(stderr, "[gedump] fin (%u primitivas)\n", GD.seq);
+        return;
+    }
+    ge_dump_rec r;
+    memset(&r, 0, sizeof r);
+    r.vblank = v; r.magic = GE_DUMP_MAGIC; r.seq = GD.seq++;
+    r.type = type; r.count = count; r.vtype = S.cmd[C_VTYPE]; r.stride = stride;
+    r.vaddr = S.vaddr; r.iaddr = S.iaddr;
+    r.ftc = f->tc; r.fcol = f->col; r.fnrm = f->nrm; r.fpos = f->pos; r.fwt = f->wt;
+    r.fidx = f->idx; r.fnw = f->nweights; r.fmorph = f->morph; r.fthrough = f->through; r.fsize = f->size;
+    r.tex_en = c->textured ? 1u : 0u;
+    r.tex_addr = ((S.cmd[C_TEXBUFW0] & 0xFF0000u) << 8) | (S.cmd[C_TEXADDR0] & 0xFFFFFFu);
+    r.tex_clut = ((S.cmd[C_CLUTADDRHI] & 0xFF0000u) << 8) | (S.cmd[C_CLUTADDR] & 0xFFFFFFu);
+    r.tex_w = (uint32_t)c->tex.w; r.tex_h = (uint32_t)c->tex.h; r.tex_fmt = (uint32_t)c->tex.fmt;
+    r.tex_bufw = (uint32_t)c->tex.bufw; r.tex_swz = (uint32_t)c->tex.swizzled;
+    r.tex_func = (uint32_t)c->tex_func;
+    r.texsu = f24(S.cmd[C_TEXSCALEU]); r.texou = f24(S.cmd[C_TEXOFFSETU]);
+    r.texsv = f24(S.cmd[C_TEXSCALEV]); r.texov = f24(S.cmd[C_TEXOFFSETV]);
+    r.blend = (uint32_t)c->blend; r.blend_a = (uint32_t)c->blend_a;
+    r.blend_b = (uint32_t)c->blend_b; r.blend_eq = (uint32_t)c->blend_eq;
+    r.atest = (uint32_t)c->atest; r.atest_func = (uint32_t)c->atest_func; r.atest_ref = (uint32_t)c->atest_ref;
+    r.ztest = (uint32_t)c->ztest; r.ztest_func = (uint32_t)c->ztest_func; r.zwrite = (uint32_t)c->zwrite;
+    r.cull_en = S.cmd[C_CULLENABLE] & 1; r.cull = S.cmd[C_CULL] & 1;
+    r.lighting = S.cmd[C_LIGHTING] & 1; r.fog = (uint32_t)c->fog;
+    r.clearmode = S.cmd[C_CLEARMODE] & 0xFFF; r.fb_fmt = (uint32_t)c->fb_fmt;
+    memcpy(r.world, S.world, sizeof r.world);
+    memcpy(r.view, S.view, sizeof r.view);
+    memcpy(r.proj, S.proj, sizeof r.proj);
+    memcpy(r.bone, S.bone, sizeof r.bone);
+    fwrite(&r, sizeof r, 1, GD.f);
+
+    /* Bytes crudos de cada vértice referenciado (primer objetivo de morph). */
+    const uint32_t isz = f->idx == 1 ? 1u : f->idx == 2 ? 2u : 4u;
+    const uint32_t nb = (uint32_t)(f->size > 64 ? 64 : f->size);
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t idx = i, wd = 1;
+        if (f->idx) {
+            const uint8_t *ip = (const uint8_t *)psp_mem_ptr(S.iaddr + i * isz, isz);
+            if (ip) {
+                if (f->idx == 1) idx = ip[0];
+                else if (f->idx == 2) idx = (uint32_t)rdu16(ip);
+                else memcpy(&idx, ip, 4);
+            } else idx = 0;
+        }
+        uint8_t raw[64];
+        memset(raw, 0, sizeof raw);
+        const uint32_t va = S.vaddr + idx * stride;
+#if defined(PSP_MEM_FAST) && !defined(PSPRECOMP_TRACE)
+        memcpy(raw, PSP_HOST(va), nb);
+#else
+        const void *vp = psp_mem_ptr(va, nb);
+        if (vp) memcpy(raw, vp, nb);
+#endif
+        wd = idx; fwrite(&wd, 4, 1, GD.f);
+        wd = nb;  fwrite(&wd, 4, 1, GD.f);
+        fwrite(raw, 1, nb, GD.f);
+    }
+
+    /* Cada textura usada, una vez, como PPM. */
+    if (c->textured && GD.texdir[0] && GD.nseen < 512 && c->tex.data) {
+        const uint64_t key = ((uint64_t)r.tex_addr << 32) ^ ((uint64_t)c->tex.w << 16) ^
+                             ((uint64_t)c->tex.h << 4) ^ (uint64_t)c->tex.fmt;
+        int dup = 0;
+        for (int k = 0; k < GD.nseen; k++) if (GD.seen[k] == key) { dup = 1; break; }
+        if (!dup) {
+            GD.seen[GD.nseen++] = key;
+            char path[512];
+            snprintf(path, sizeof path, "%s/tex_%08X_%dx%d_f%d.ppm", GD.texdir, r.tex_addr,
+                     c->tex.w, c->tex.h, c->tex.fmt);
+            FILE *tf = fopen(path, "wb");
+            if (tf) {
+                fprintf(tf, "P6\n%d %d\n255\n", c->tex.w, c->tex.h);
+                for (int y = 0; y < c->tex.h; y++)
+                    for (int x = 0; x < c->tex.w; x++) {
+                        const uint32_t t = tex_fetch(&c->tex, x, y);
+                        const uint8_t rgb[3] = { (uint8_t)CR(t), (uint8_t)CG(t), (uint8_t)CB(t) };
+                        fwrite(rgb, 1, 3, tf);
+                    }
+                fclose(tf);
+            }
+        }
+    }
+    fflush(GD.f);
+}
 
 /* PES11_GE_NODRAW=1: lists, signals and vertex addresses as ever, but no triangle set up or drawn -- for
  * long headless runs that only need the match (bot matches). */
@@ -1750,6 +1893,8 @@ GE_STAGE static void draw_prim(uint32_t arg) {
     g_stats.prims_by_type[type]++;
     g_stats.vertices += count;
 
+    ge_dump_init();
+
 #ifdef PES11_USE_VK
     /* Consecutive PRIMs usually repeat the same GE state (the log shows ~10 per draw): reuse the
      * decode, texture, state and transform block of the last pull primitive when the version
@@ -1781,6 +1926,7 @@ GE_STAGE static void draw_prim(uint32_t arg) {
 
     if (drawable) {
         if (c.textured) g_stats.textured_prims++;
+        if (g_dump_on) ge_dump_prim(&c, type, count, &f, stride);
 #if defined(PSP_MEM_FAST) && !defined(PSPRECOMP_TRACE)
         const uint8_t *ip = f.idx ? (const uint8_t *)PSP_HOST(S.iaddr) : NULL;
 #else

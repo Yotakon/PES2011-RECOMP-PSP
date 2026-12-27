@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 """Monta cuerpo + cara + pelo PS2 en un .p11m de vista previa (hueso 16).
 
-El montaje de cara y pelo en el hueso 16 usa la transformacion medida en el
-modelo PSP (kitserver11/docs/psp_modelo_esqueleto_pendiente.md):
-    local_hueso = escala 2 * v_local + (0, 71, 0)
+Montaje medido en el juego real (PES 2011 PSP ULUS10553 en headless, volcado GE
+con PES11_GE_DUMP; detalle en docs/ps2-jugadores.md, "Montaje medido en el juego
+real"): el juego dibuja cara, pelo, ojos y piel de cabeza con la MISMA matriz que
+el hueso de la cabeza (hueso 16) del cuerpo; en los vblancos 15000 y 21000 la
+matriz de mundo de cada cara coincide exactamente (diferencia 0.0000) con la
+matriz de paleta del hueso de cabeza que skinna el cuello del cuerpo. El pelo,
+los ojos y la piel de cabeza comparten esa misma matriz. Las piezas PS2 actuales
+se convierten en unidades de modelo (int16/16, igual que el cuerpo), asi que el
+montaje en el espacio local del hueso 16 es la identidad:
+    local_hueso = v_local
     mundo_bind  = W16_bind * local_hueso,  W16_bind = inversa(inv_bind[16])
-La escala 2 es necesaria: con escala 1 la cabeza queda a la mitad (47 u frente
-a 94 u de un cuerpo de 672) y el cuello parece estirado; con escala 2 la cara
-mide 94 u = 13,6 % de la altura (689 u), coherente con el GS 130952 (cara g150
-41,2 px sobre 305 px de altura total del jugador = 13,5 %). La verificacion
-anterior por proyectiva ajustada con 8 vertices rigidos del cuello estaba mal
-condicionada (cond 4,4e8): su extrapolacion absorbia el factor 2.
+(escala 1 y offset 0; --escala/--offset quedan solo para diagnosticos).
+
+Antes se usaba escala 2 + offset (0,71,0) porque los .p11m de cara/pelo de disco
+se habian generado con el conversor viejo /32 (mitad de tamano) y el montaje
+compensaba esa mitad; con los assets regenerados a /16 (cara 1954: 94,31 u de
+alto) la identidad da cara 94,31 u / cuerpo 690,5 u = 13,7 %, acorde al GS 130952
+(cara g150 sobre cuerpo 1232 = 13,5 %) y al juego real (13,5 %).
 
 El jugador de referencia del dump GS 130952 (vista cercana) es el cuerpo 1232
 (Rooney, grupos g138-g156), con cara 1954 (g150, textura 128x128 identica al

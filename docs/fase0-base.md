@@ -60,8 +60,8 @@ Muestras verificadas del contenedor base:
 Estructura del modelo base ya documentada en `PES-PSP/kitserver11/docs/` (rama
 `PES2011PSP`): 168 modelos de cuerpo con esqueleto de 19 huesos, 155 en el rango
 1218–1368 más sueltos; cuerpo estándar 1220 = 2350 vértices / 3189 triángulos; caras
-1534+ (1 modelo + textura), pelo 3601+, montaje de cara/pelo en el hueso 16 (escala 2,
-offset 0,+71,0). Puntos abiertos: nodo→hueso de dedos, raíz/6 int16 de animación,
+1534+ (1 modelo + textura), pelo 3601+, montaje de cara/pelo en el hueso 16
+(identidad; medido en el juego real el 2026-12-27, docs/ps2-jugadores.md). Puntos abiertos: nodo→hueso de dedos, raíz/6 int16 de animación,
 botines, y qué cuerpo usa cada jugador.
 
 ## Referencias visuales del GE actual

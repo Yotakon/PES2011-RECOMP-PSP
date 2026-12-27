@@ -7,7 +7,9 @@
  *               [--yaw GRADOS] [--pitch GRADOS] [--fov GRADOS] [--dist FACTOR] [--light 0..1]
  *               [--quad] [--frames N] [--no-readback]
  *               [--cara PATH] [--pelo PATH] [--hueso N] [--escala F] [--offset x,y,z]
- *               (con --cara/--pelo carga el cuerpo y monta las piezas en el hueso, P11VK)
+ *               [--centro x,y,z] [--radio R]
+ *               (con --cara/--pelo carga el cuerpo y monta las piezas en el hueso, P11VK;
+ *                --centro/--radio fijan el encuadre en vez del automatico)
  */
 #include "render.h"
 
@@ -73,8 +75,10 @@ static void usage(FILE *f) {
             "  --cara PATH     cara .p11m vfmt 2 montada en el hueso (P11VK)\n"
             "  --pelo PATH     pelo .p11m vfmt 2 montado en el hueso (P11VK)\n"
             "  --hueso N       hueso de montaje para --cara/--pelo (16)\n"
-            "  --escala F      escala local de cara/pelo (1.0)\n"
+            "  --escala F      escala local de cara/pelo (1.0; identidad medida en el juego)\n"
             "  --offset x,y,z  desplazamiento local de cara/pelo (0,0,0)\n"
+            "  --centro x,y,z  centro de camara fijo (por defecto, centro de la caja del modelo)\n"
+            "  --radio R       radio de encuadre fijo (por defecto, mayor lado de la caja)\n"
             "  --anim-file P   .p11m de animacion (ANIM v2) a aplicar a la malla\n"
             "  --anim-track N  clip/pista a aplicar (0)\n"
             "  --anim-time S   tiempo del clip en segundos (0)\n"
@@ -96,6 +100,8 @@ int main(int argc, char **argv) {
     const char *face_path = NULL, *hair_path = NULL;
     int mount_bone = 16;
     float mount_scale = 1.0f, mount_off[3] = { 0.0f, 0.0f, 0.0f };
+    float fixed_center[3] = { 0.0f, 0.0f, 0.0f }, fixed_rad = 0.0f;
+    int has_center = 0;
     int anim_track = 0;
     float anim_time = 0.0f;
     for (int i = 3; i < argc; i++) {
@@ -117,6 +123,13 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "render_test: --offset necesita x,y,z\n"); return 2;
             }
         }
+        else if (!strcmp(argv[i], "--centro") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%f,%f,%f", &fixed_center[0], &fixed_center[1], &fixed_center[2]) != 3) {
+                fprintf(stderr, "render_test: --centro necesita x,y,z\n"); return 2;
+            }
+            has_center = 1;
+        }
+        else if (!strcmp(argv[i], "--radio") && i + 1 < argc) fixed_rad = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--anim-track") && i + 1 < argc) anim_track = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--anim-time") && i + 1 < argc) anim_time = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--quad")) add_quads = 1;
@@ -170,6 +183,8 @@ int main(int argc, char **argv) {
         if (d > rad) rad = d;
     }
     if (rad < 1e-5f) rad = 1.0f;
+    if (has_center) for (int k = 0; k < 3; k++) center[k] = fixed_center[k];
+    if (fixed_rad > 0.0f) rad = fixed_rad;
     const float eye_dist = dist * rad;
     const float near_z = eye_dist * 0.05f;
     const float far_z = eye_dist + rad * 10.0f;

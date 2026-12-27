@@ -237,6 +237,26 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
 - P11VK sustituye a GE en el juego para **caras, peinados y modelos PS2**; GE no debe dibujar esas piezas.
 - Estado: P11VK ya carga `.p11m` (vfmt 0/1/2, SKEL, ANIM v2, TEX/mips), hace skinning en GPU y renderiza cuerpos y animaciones en `render_test`; faltan el montaje en runtime de caras/pelo sobre el hueso 16, la integración en el host/juego y la retirada de esos draws de GE.
 
+## Montaje de caras y pelo medido en el juego real (2026-12-27)
+
+- **Volcado GE del juego headless:** `runtime/common/ge.c` admite
+  `PES11_GE_DUMP=archivo` (`PES11_GE_DUMP_AT`, `PES11_GE_DUMP_N`,
+  `PES11_GE_DUMP_TEX=dir`) y `tools/ge_drawdump.py` lo lee/exporta. En los
+  vblancos 15000 y 21000 (4 + 6 jugadores) la matriz de mundo de cada cara es
+  idéntica a la matriz de hueso de la cabeza que usa el cuerpo, y pelo, ojos y
+  piel de cabeza comparten la misma matriz: el montaje es **identidad** en el
+  espacio local del hueso 16 con las mallas PS2 en `/16` (escala 1, offset 0).
+- **Assets corregidos:** los `.p11m` de `assets/players_ps2/faces/` y `hair/`
+  estaban generados con el conversor viejo `/32` (mitad de tamaño, 1954 medía
+  47,16 u); regenerados los 3 281 con el conversor `/16` (1954 = 94,31 u, pelo
+  4021 = 91,38 u). Proporción cara/cuerpo 13,7 % frente a 13,5 % del GS 130952 y
+  del juego real. Detalle en `docs/ps2-jugadores.md`.
+- **Previa y encuadre:** `render_test` añade `--centro x,y,z` y `--radio R`;
+  `tools/previa_jugador_p11vk.py` genera la hoja de contactos P11VK
+  (`assets/reference/previa_rooney_1232_p11vk_cara_pelo.png`, 6 paneles con
+  cabeza). Pendiente de asignar a las secciones de piel de la cara (nodos
+  `0x66/0x76/0x73/0x67`) la textura global de piel que usa el juego.
+
 ## Montaje en runtime de caras y pelo en P11VK (2026-12-27)
 
 - `runtime/render` (P11VK) añade `render_mesh_load_mounted` y `render_mount`: carga el cuerpo
@@ -245,7 +265,8 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
   `mundo_bind = W(hueso) * local`, peso total en el hueso, normales cuantizadas a i16) y
   fusiona geometría, secciones, materiales y texturas antes de subir la malla.
 - `tools/render_test` añade `--cara`, `--pelo`, `--hueso` (16), `--escala` (1) y `--offset`
-  (`0,0,0`) para cargar el jugador montado directamente en P11VK.
+  (`0,0,0`) para cargar el jugador montado directamente en P11VK (identidad en el hueso,
+  medida en el juego real).
 - Prueba lavapipe (320x240, yaw 35, pitch -20, `--light 0`, animación 124 pista 0 t=0,5 s):
   `assets/body/1232.p11m` + `assets/players_ps2/faces/1954.p11m` +
   `assets/players_ps2/hair/4021.p11m` da 2993 v, 2505 t, 46 mats, 6 tex, 27 draw calls y un

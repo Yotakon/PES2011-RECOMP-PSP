@@ -561,6 +561,12 @@ Estructura real del nodo `0x70` de 1232 (idéntica en estilo a PES 6 1029):
 
 ## Corrección del montaje de cara/pelo: escala 2 + offset (0,71,0) (26/12/2026)
 
+> **Corregido el 2026-12-27:** esta sección partía de los `.p11m` de cara/pelo
+> generados con el conversor viejo `/32` (la mitad de tamaño) y compensaba esa
+> mitad con escala 2 + offset (0,71,0). La medición en el juego real (abajo,
+> "Montaje medido en el juego real") da **identidad en el hueso 16 con las mallas
+> actuales `/16`** (escala 1, offset 0). El offset (0,71,0) hundía la cara 71 u.
+
 El "cuello largo/cabeza pequeña" de las previas anteriores era un error de
 montaje, no del modelo:
 
@@ -580,3 +586,62 @@ montaje, no del modelo:
   (`pos_err 3e-5`, normales exactas, joint 16/peso 4096). `previa_rooney_1232_completo.png`
   regenerada (cara 1954 + pelo 4021; vistas 0/35/90/180°, cabeza, piernas,
   anim 124 y GS).
+
+
+## Montaje medido en el juego real (2026-12-27)
+
+Medición directa en el juego headless (`build/run/pes2011_vk`, EBOOT/ISO/savedata
+de ULUS10553, PES11_GPU=1) volcando las primitivas GE reales:
+
+- **Volcado:** `runtime/common/ge.c` añade `PES11_GE_DUMP=archivo` (+
+  `PES11_GE_DUMP_AT=vblanco`, `PES11_GE_DUMP_N=cuadros`, `PES11_GE_DUMP_TEX=dir`):
+  escribe cada primitiva dibujable de esos vblancos con tipo, count, vtype,
+  vaddr/iaddr, textura, matrices mundo/vista/proyección, las 8 matrices de hueso
+  y los bytes crudos de cada vértice. `tools/ge_drawdump.py` lo lee, decodifica
+  (incluido skinning) y exporta a OBJ.
+- **Medición (vblancos 15000 túnel y 21000 alineación, 4 + 6 jugadores):** la
+  matriz de mundo de cada draw de cara (vtype `0x001122`, textura 128x128, sin
+  skin) es **exactamente igual** (`max|dif| = 0.0`) a la matriz de paleta del
+  hueso de cabeza que skinna el cuello del cuerpo (`vtype 0x019522`, textura de
+  piel 256x128), y pelo, ojos (8x8), piel de cabeza y cara comparten todos esa
+  misma matriz. En el vblanco 15000, 4 caras (11 primitivas, 304 índices cada
+  una) coinciden con el hueso 2 de la paleta de su cuerpo; en el 21000, las 6
+  caras también. No hay escala ni desplazamiento extra: **la cara/pelo están en
+  el espacio local del hueso de la cabeza (hueso 16) y se dibujan con su misma
+  matriz**.
+- **Unidades:** en el juego las posiciones crudas int16 se decodifican /32768 y
+  la matriz de hueso tiene escala lineal ~250/1024 (p. ej. columnas de 250,6 /
+  266,4 / 253,2 en el 21000); el esqueleto (traslaciones de huesos) escala
+  0,1199 respecto a la tabla 1 del modelo (hueso 16 y=670,6 → mundo y=-0,32;
+  tobillo y=41,1 → 75,2) y las mallas locales usan `int16/16`: p. ej. el cuello
+  de 49 vértices del 1220 (chunk 0, `vtype 0x19522`) coincide byte a byte con
+  los vértices crudos del volcado y mide ~146 u de modelo. Por tanto los
+  `.p11m` de PS2 en `int16/16` ya están en unidades de modelo y el montaje es
+  **identidad**:
+  `local_hueso = v_local; mundo_bind = W16_bind * local_hueso`.
+- **Proporción:** cara 1954 `/16` = 94,31 u de alto (y -80,75..13,56 local);
+  pelo 4021 `/16` = 91,38 u; cuerpo 1232 = 690,5 u (y -16,73..673,76) → cara
+  94,3/690,5 = 13,7 % (con la cabeza encima, 767,7 u totales, 12,3 %), acorde al
+  GS 130952 (g150 41,2 px / cuerpo 305 px = 13,5 %) y al juego PSP real (cara
+  12,31 u / jugador 91,1 u = 13,5 % en el vblanco 21000).
+- **Causa de la previa rechazada:** los `.p11m` de `assets/players_ps2/faces/`
+  y `hair/` en disco se habían generado el 26/12 a las 19:16-19:21 con el
+  conversor `/32` (cara 1954 medía 47,16 u, la mitad); el conversor se cambió a
+  `/16` a las 20:49 pero los ~3 281 ficheros no se regeneraron. Con la cara a
+  mitad de tamaño y `escala=1, offset=0`, la cabeza salía pequeña y baja
+  (y 663,8..711 en vez de 657,0..751,3). Regenerados los 1 681 + 1 600 con el
+  conversor actual `/16` y verificados; `montar_jugador_ps2.py` y
+  `runtime/render` usan escala 1 y offset 0 (identidad).
+- **Previa:** `tools/previa_jugador_p11vk.py` (nuevo) genera la hoja de
+  contactos con `render_test`; `render_test` añade `--centro x,y,z` y `--radio R`
+  para el plano de cabeza. `assets/reference/previa_rooney_1232_p11vk_cara_pelo.png`
+  regenerada (frontal, 3/4, lateral, espalda, cabeza y cabeza 3/4); cuerpo 1232 +
+  cara 1954 + pelo 4021, identidad en hueso 16. `render_test` con montaje en
+  runtime y `montar_jugador_ps2.py` dan el mismo PPM (sha256 `3eaf2d0a…` a
+  320x240, anim 124 t=0,5).
+- **Pendiente (texturas de cabeza):** en el GS las secciones de cara con nodos
+  `0x66/0x76/0x73` (piel de cabeza/orejas) y `0x67` usan en el juego la textura
+  global de piel (`g149/g151/g152`), no la textura 128x128 embebida en la
+  entrada 1954; el conversor actual les asigna la 128x128 y por eso la previa
+  muestra zonas lisas de piel en mandíbula/nuca. Hay que llevar la textura de
+  piel a esas secciones (y el chunk 0x67 a su textura real) para fidelidad total.
