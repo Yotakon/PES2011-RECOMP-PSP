@@ -115,11 +115,11 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   fija (6 LODs, 1 trozo nodo 0x71; misma que PSP 6278).
   Convertidas con `tools/manos_ps2_a_p11m.py` (piel tono 0 por defecto; 6..11 llevan la tira de guantes negros y dejaban dedos de piel) a
   `assets/bodies/manos_deformables.p11m` (406 v/350 tri, 5 secs) y
-  `assets/bodies/guantes_portero_deformables.p11m` (268 v/304 tri, 3 secs; bloques
-  2/3 + puño estático `0x7b c31` del cuerpo; igual que el modelo PSP original:
-  `PES-PSP/kitserver11/docs/manos_fijas.md` §16-17 y `mano_muneca_portero.py`/
-  `mano_pieza_muneca.py` aplican 6279 bloques 2/3 + la pieza del guante estático
-  (anillo de muñeca/puño), cubriendo la muñeca sin banda de piel) y
+  `assets/bodies/guantes_portero_deformables.p11m` (186 v/234 tri, 2 secs; solo
+  6246 bloques 2/3, con su puño propio; SIN el puño estático `0x7b c31` del
+  cuerpo: así la manga/inner terminan en x≈298-299, se ve la banda de piel de
+  muñeca `0x65 c28/c29` (299..307.6) y empieza el guante en x≈307.6, como la
+  referencia) y
   `assets/bodies/guantes_portero_estaticos.p11m` (256 v/280 tri; `0x7b c01+c31`
   estáticos del cuerpo; solo portero),
   con SKEL de 19 huesos (mismo de los cuerpos), vertices en bind mundial y
