@@ -100,10 +100,10 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
 
 ## Manos fijas / deformables y guantes (dos cosas distintas)
 
-- **Guantes para el frio** (malla superpuesta a las manos normales, siempre
-  negros): van EN EL CUERPO, nodo `0x7B` categorias `1` (manos) y `31` (puños);
-  `c01` rigido a hueso mano 17/18 y `c31` (puños) mezcla antebrazo 14/15 + mano
-  17/18. Presentes en todos los cuerpos.
+- **Guante de portero estatico** (en el CUERPO, nodo `0x7B` categorias `1` manos y
+  `31` puños; `c01` rigido a hueso mano 17/18 y `c31` mezcla antebrazo 14/15 + mano
+  17/18). Los **guantes para el frio** no son malla: son la paleta de piel **+6**
+  (tonos 6..11 de 6383, tira negra) sobre las manos normales (ver abajo).
 - **Manos deformables y guantes de portero deformables (entrada PS2 6246):**
   bloque 0 = mano derecha (0x65, hueso 18), bloque 1 = mano izquierda (0x65 + pieza
   0x71, hueso 17), bloque 2 = guante de portero derecho (0x7b cat 0, hueso 18),
@@ -115,8 +115,10 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
   fija (6 LODs, 1 trozo nodo 0x71; misma que PSP 6278).
   Convertidas con `tools/manos_ps2_a_p11m.py` (piel tono 0 por defecto; 6..11 llevan la tira de guantes negros y dejaban dedos de piel) a
   `assets/bodies/manos_deformables.p11m` (406 v/350 tri, 5 secs) y
-  `assets/bodies/guantes_portero_deformables.p11m` (268 v/304 tri, 3 secs; bloques
-  2/3 + puños `0x7b c31` del cuerpo para cubrir la muñeca) y
+  `assets/bodies/guantes_portero_deformables.p11m` (186 v/234 tri, 2 secs;
+  bloques 2/3 solos, SIN el puño estático `0x7b c31`: empieza en x≈307.6, después
+  del inner original (x<=298) y de la manga (x≈299.3), y deja ver la piel de
+  muñeca `0x65 c28/c29` como en la referencia) y
   `assets/bodies/guantes_portero_estaticos.p11m` (256 v/280 tri; `0x7b c01+c31`
   estáticos del cuerpo; solo portero),
   con SKEL de 19 huesos (mismo de los cuerpos), vertices en bind mundial y
@@ -124,16 +126,17 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
 - Cuerpo 1232: manos de piel `0x65 c02/c32`, rigidas 100 % al hueso de mano
   (derecha 18, izquierda 17; 4096), sin huesos de dedos.
 - `jugador_ps2_a_p11m.py --accesorios` incluye los accesorios `0x71/0x6C` con
-  textura de kit (polaina, muñequeras, cintas, brazalete) y los guantes para el
-  frio `0x7B c01/c31` en negro sobre las manos normales.
+  textura de kit (polaina, muñequeras, cintas, brazalete) y los guantes de portero
+  estaticos `0x7B c01/c31` en negro.
 
 ### Reglas de carga de guantes (comprobado/indicado por el usuario)
 
 - **Solo a la posicion de portero** se aplican los guantes de portero (entrada
   **6246 bloques 2/3**, nodo `0x7b cat 0`). El portero **no** carga los guantes
   para el frio del cuerpo (`0x7b c01/c31`).
-- **Jugadores de campo:** cargan los guantes para el frio `0x7b c01/c31` (negros,
-  sobre las manos normales) **segun su configuracion** (no siempre).
+- **Jugadores de campo:** cargan los guantes para el frio (paleta de piel **+6**,
+  tonos 6..11 de 6383, sobre las manos normales) **segun su configuracion** (no
+  siempre).
 - Los guantes de portero nunca se usan en jugadores de campo.
 
 ## Reglas del modelo de cuerpo PES 2011 PS2 (acordadas)
@@ -147,9 +150,9 @@ Probada sobre 1232 (`r1232_cuello.p11m`, 34 secciones, validado); previa local
     (`0x71 c11`), muñequeras (`0x71 c28/29`), cintas/vendaje de muñeca
     (`0x71 c33/34`), insignia/overlays dinamicos (`0x41a`, `0x6a`, `0x79`,
     `0x6d`, `0x6e`, `0x82`).
-  - Guantes para el frio (`0x7b c01/c31`, malla negra sobre las manos normales):
-    solo jugadores de campo y segun su configuracion. Guantes de portero
-    (entrada 6246 bloques 2/3): solo posicion de portero; el portero no carga
+  - Guantes para el frio (paleta de piel +6 sobre las manos normales): solo
+    jugadores de campo y segun su configuracion. Guantes de portero (entrada 6246
+    bloques 2/3, sin `0x7b c31`): solo posicion de portero; el portero no carga
     los guantes para el frio.
   - Banda del cuello: negro de PES 6 (`0x71 c16`) adaptado dentro del cuello de
     la camiseta (`injertar_accesorio_pes6.py --tipo cuello`).
