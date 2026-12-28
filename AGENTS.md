@@ -35,5 +35,8 @@ Sustituir el motor por uno propio en este orden: **1) GPU**, con motor gráfico 
 3. **Antes de compilar**, reescribe `NOTAS.md` (no acumules versiones anteriores): `apk.yml` lo publica como notas de la release.
 4. **Un commit por entrega:** une los commits locales sin subir en uno, con el mismo criterio.
 5. No presentes como comprobado lo que no se haya probado.
+## Datos en Android
+- Todo dato que la app lea o escriba (ajustes, opciones, caché, partidas, paquetes) va en la carpeta `PES2011Recomp`; en ninguna otra.
+
 ## PES 2011 no es PES 6
 PES 6 es solo referencia de infraestructura (Vulkan/port). No heredar formatos, direcciones, cámaras, materiales ni lógica de PES 6 como verdad: cada pieza se valida contra el binario/datos de PES 2011 (ULUS10553) y, si aplica, PPSSPP como oráculo. Los supuestos vivos del motor están en `docs/motor-3d.md` ("Supuestos implementados").

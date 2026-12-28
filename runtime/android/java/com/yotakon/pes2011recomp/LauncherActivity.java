@@ -8,10 +8,15 @@ import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.IntentFilter;
-import android.content.SharedPreferences;
 import android.graphics.Rect;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.io.StringWriter;
+import java.nio.file.Files;
+import java.util.Properties;
+import java.util.Map;
 import android.content.pm.PackageInstaller;
 import android.provider.Settings;
 import android.content.Context;
@@ -287,14 +292,14 @@ public final class LauncherActivity extends Activity {
         saveChoices();
     }
 
-    private static final String DEFAULT_ISO = "/sdcard/PES2011Recomp/PES2011.iso";
+    private static final String DATA_DIR = "/sdcard/PES2011Recomp";   /* todos los datos, aquí */
+    private static final String DEFAULT_ISO = DATA_DIR + "/PES2011.iso";
+    private boolean stored;                       /* ajustes ya leídos de la carpeta del Recomp */
     private static final int ROWS = 7;
     private String iso = DEFAULT_ISO, isoNote = "";
     private File folder;                          /* null: lista de almacenamientos */
     private final List<File> entries = new ArrayList<>();
     private int first;                            /* primera fila visible del explorador */
-
-    private SharedPreferences prefs() { return getSharedPreferences("graficos", MODE_PRIVATE); }
 
     /* Lo que viaja en el saludo P11N2 y se enseña en la configuración LAN. */
     private static String cleanLanName(String s) {
@@ -334,44 +339,93 @@ public final class LauncherActivity extends Activity {
     private void loadChoices() {
         final Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();
         final long wide = Math.max(b.width(), b.height()), tall = Math.min(b.width(), b.height());
-        final SharedPreferences pref = prefs();
-        scaleChoice = pref.getInt("escala", 0);
-        fullChoice = pref.getInt("completa", wide * 9 > tall * 16 ? 1 : 0);
-        controlsChoice = pref.getInt("tactiles", 0);
-        iso = pref.getString("iso", DEFAULT_ISO);
-        volume = pref.getInt("volumen", 100);
-        mono = pref.getInt("mono", 0);
-        lanName = cleanLanName(pref.getString("lan_nombre", ""));
+        /* ajustes.txt de la carpeta del Recomp; si aún no existe, lo que guardaron versiones
+         * anteriores en la carpeta interna (se borra en cuanto ajustes.txt queda escrito). */
+        final Properties pref = new Properties();
+        final File file = new File(DATA_DIR, "ajustes.txt");
+        stored = Environment.isExternalStorageManager();
+        if (file.isFile()) {
+            try (InputStreamReader in = new InputStreamReader(new FileInputStream(file), "UTF-8")) {
+                pref.load(in);
+            } catch (java.io.IOException ignored) { }
+        } else {
+            for (Map.Entry<String, ?> e : getSharedPreferences("graficos", MODE_PRIVATE).getAll().entrySet())
+                pref.setProperty(e.getKey(), String.valueOf(e.getValue()));
+        }
+        scaleChoice = number(pref, "escala", 0);
+        fullChoice = number(pref, "completa", wide * 9 > tall * 16 ? 1 : 0);
+        controlsChoice = number(pref, "tactiles", 0);
+        iso = pref.getProperty("iso", DEFAULT_ISO);
+        volume = number(pref, "volumen", 100);
+        mono = number(pref, "mono", 0);
+        lanName = cleanLanName(pref.getProperty("lan_nombre", ""));
         if (lanName.isEmpty()) lanName = cleanLanName(android.os.Build.MODEL);
         if (lanName.isEmpty()) lanName = "PES2011";
-        for (int i = 0; i < pad.length; i++) pad[i] = pref.getInt("mando" + i, PAD_DEFAULT[i]);
+        for (int i = 0; i < pad.length; i++) pad[i] = number(pref, "mando" + i, PAD_DEFAULT[i]);
     }
 
     /* El juego lee estos archivos al arrancar. */
-    private void write(String name, String text) {
-        try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), name))) {
+    private boolean write(String name, String text) {
+        new File(DATA_DIR).mkdirs();
+        try (FileOutputStream out = new FileOutputStream(new File(DATA_DIR, name))) {
             out.write(text.getBytes("UTF-8"));
-        } catch (java.io.IOException ignored) { }
+            return true;
+        } catch (java.io.IOException e) {
+            return false;                         /* sin permiso de archivos todavía */
+        }
+    }
+
+    private static int number(Properties p, String key, int def) {
+        try {
+            return Integer.parseInt(p.getProperty(key, "").trim());
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
+    /* env.txt de versiones anteriores: a la carpeta del Recomp. */
+    private boolean moveEnv(File old) {
+        if (!old.isFile()) return false;
+        try {
+            Files.copy(old.toPath(), new File(DATA_DIR, "env.txt").toPath());
+            return true;
+        } catch (java.io.IOException e) {
+            return false;
+        }
     }
 
     private void saveChoices() {
-        prefs().edit().putInt("escala", scaleChoice).putInt("completa", fullChoice)
-                .putInt("tactiles", controlsChoice).putString("iso", iso)
-                .putInt("volumen", volume).putInt("mono", mono)
-                .putString("lan_nombre", lanName).apply();
-        final SharedPreferences.Editor map = prefs().edit();
+        final Properties all = new Properties();
+        all.setProperty("escala", "" + scaleChoice);
+        all.setProperty("completa", "" + fullChoice);
+        all.setProperty("tactiles", "" + controlsChoice);
+        all.setProperty("iso", iso);
+        all.setProperty("volumen", "" + volume);
+        all.setProperty("mono", "" + mono);
+        all.setProperty("lan_nombre", lanName);
         final StringBuilder keys = new StringBuilder();
         for (int i = 0; i < pad.length; i++) {
-            map.putInt("mando" + i, pad[i]);
+            all.setProperty("mando" + i, "" + pad[i]);
             keys.append(pad[i]).append(' ');
         }
-        map.apply();
         write("mando.txt", keys.toString().trim() + "\n");
         write("graficos.txt", "escala=" + scaleChoice + " completa=" + fullChoice + "\n");
         write("controles.txt", "tactiles=" + controlsChoice + "\n");
         write("iso.txt", iso + "\n");
         write("sonido.txt", "volumen=" + volume + " mono=" + mono + "\n");
         write("lan_nombre.txt", lanName + "\n");
+        final StringWriter text = new StringWriter();
+        try {
+            all.store(text, null);
+        } catch (java.io.IOException ignored) { }
+        if (write("ajustes.txt", text.toString())) {   /* ya a salvo: fuera las copias internas */
+            deleteSharedPreferences("graficos");
+            for (String n : new String[] { "mando.txt", "graficos.txt", "controles.txt", "iso.txt",
+                                           "sonido.txt", "lan_nombre.txt", "env.txt" }) {
+                final File old = new File(getFilesDir(), n);
+                if (!n.equals("env.txt") || new File(DATA_DIR, n).isFile() || moveEnv(old)) old.delete();
+            }
+        }
         view.invalidate();
     }
 
@@ -460,7 +514,7 @@ public final class LauncherActivity extends Activity {
             iso = f.getAbsolutePath();
                         sound.load(f);
             isoNote = t("ISO cargada. Ya puedes iniciar el juego.", "ISO loaded. You can start the game.");
-            new File("/sdcard/PES2011Recomp/EBOOT.elf").delete();     /* se vuelve a sacar de la ISO elegida */
+            new File(DATA_DIR, "EBOOT.elf").delete();     /* se vuelve a sacar de la ISO elegida */
             saveChoices();
         }
         open(Screen.DATA);
@@ -904,6 +958,11 @@ public final class LauncherActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (!stored && Environment.isExternalStorageManager()) {   /* permiso recién dado */
+            if (new File(DATA_DIR, "ajustes.txt").isFile()) loadChoices();
+            stored = true;
+            saveChoices();
+        }
         view.invalidate();                        /* al volver de dar un permiso */
         sound.load(new File(iso));
     }

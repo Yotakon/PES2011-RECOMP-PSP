@@ -210,7 +210,7 @@ static void graphics_prefs(int *scale, int *full, int *auto_sel) {
     *full = (int64_t)g_w * 9 > (int64_t)g_h * 16;
     int s = 0, c = -1;
     char path[512];
-    snprintf(path, sizeof path, "%s/graficos.txt", g_app->activity->internalDataPath);
+    snprintf(path, sizeof path, ROOT "/graficos.txt");
     FILE *f = fopen(path, "r");
     if (f) {
         if (fscanf(f, "escala=%d completa=%d", &s, &c) >= 2 && (c == 0 || c == 1)) *full = c;
@@ -1204,10 +1204,10 @@ static int g_map[NMAP] = { AKEYCODE_DPAD_UP, AKEYCODE_DPAD_DOWN, AKEYCODE_DPAD_L
                            AKEYCODE_BUTTON_L1, AKEYCODE_BUTTON_R1, AKEYCODE_BUTTON_START, AKEYCODE_BUTTON_SELECT,
                            AKEYCODE_BUTTON_L2, AKEYCODE_BUTTON_R2, AKEYCODE_BUTTON_THUMBL, AKEYCODE_BUTTON_THUMBR };
 
-/* Una línea de un archivo que deja el menú (LauncherActivity) en la carpeta interna de la app. */
+/* Una línea de un archivo que deja el menú (LauncherActivity) en la carpeta del Recomp. */
 static int menu_file(const char *name, char *line, size_t size) {
     char path[512];
-    snprintf(path, sizeof path, "%s/%s", g_app->activity->internalDataPath, name);
+    snprintf(path, sizeof path, ROOT "/%s", name);
     FILE *f = fopen(path, "r");
     if (!f) return 0;
     const int ok = fgets(line, (int)size, f) != NULL;
@@ -1268,11 +1268,11 @@ static void update_hidden(struct android_app *app) {
     atomic_store(&g_hide, g_controls_mode == 2 || (g_controls_mode == 0 && gamepad_connected(app)));
 }
 
-/* Optional <files>/env.txt: KEY=VALUE lines applied to the environment before the runtime reads
+/* Optional PES2011Recomp/env.txt: KEY=VALUE lines applied to the environment before the runtime reads
  * its switches (PES11_SLOW_MS, PES11_AUDIO_MMAP, PES11_VFPU_LOG, ...), as in PES 6. */
-static void load_env(const char *dir) {
-    char path[768], line[2096];
-    snprintf(path, sizeof path, "%s/env.txt", dir);
+static void load_env(void) {
+    const char *path = ROOT "/env.txt";
+    char line[2096];
     FILE *f = fopen(path, "r");
     if (!f) {
         f = fopen(path, "w");
@@ -1302,11 +1302,6 @@ static void start(struct android_app *app) {
     mkdir(ROOT, 0775);
     static char logbuf[1 << 16];
     if (freopen(ROOT "/log.txt", "w", stderr)) setvbuf(stderr, logbuf, _IOFBF, sizeof logbuf);
-    static int env_loaded;
-    if (!env_loaded) {
-        env_loaded = 1;
-        if (app->activity->internalDataPath) load_env(app->activity->internalDataPath);
-    }
     menu_choices();
     if (access(g_iso, R_OK)) {
         show_message(NO_ISO);
@@ -1322,16 +1317,19 @@ static void start(struct android_app *app) {
         if (rc != ISO_EBOOT_OK) { show_message(BAD_ISO); return; }
     }
     g_running = 1;
+    load_env();                                   /* con el permiso de archivos ya dado */
+    /* Cuerpo PS2: se activa solo si el paquete está en la carpeta del Recomp (env.txt manda). */
+    if (!access(ROOT "/cuerpo.p11c", R_OK)) setenv("PES11_CUERPO_PS2", ROOT "/cuerpo.p11c", 0);
     setenv("PES11_DISC_ISO", g_iso, 1);
     setenv("PES11_AUDIO_LOG", "1", 1);             /* cada corte de sonido queda en log.txt, con su momento */
     if (!access(ROOT "/volcar_video", F_OK)) setenv("PES11_MPEG_DUMP", ROOT, 1);   /* prueba del CI */
 #ifdef PES11_USE_VK
-    if (app->activity->internalDataPath) {
-        char cache_dir[512], cache_file[560];
-        snprintf(cache_dir, sizeof cache_dir, "%s/cache", app->activity->internalDataPath);
-        mkdir(cache_dir, 0755);
-        snprintf(cache_file, sizeof cache_file, "%s/pipeline_cache.bin", cache_dir);
-        pes11_vk_set_cache(cache_file);
+    mkdir(ROOT "/cache", 0775);
+    pes11_vk_set_cache(ROOT "/cache/pipeline_cache.bin");
+    if (app->activity->internalDataPath) {        /* la caché de versiones anteriores */
+        char old[600];
+        snprintf(old, sizeof old, "%s/cache/pipeline_cache.bin", app->activity->internalDataPath);
+        unlink(old);
     }
 #endif
     pthread_attr_t at;
