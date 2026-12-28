@@ -1054,7 +1054,8 @@ static render_mesh *mesh_from_model(render_engine *e, p11m_model *Mp, const char
     }
     /* Agrupa los indices por material: un draw call por material en vez de uno por
      * seccion del formato. */
-    m->sec = (render_section *)calloc(M.nmats ? M.nmats : 1u, sizeof *m->sec);
+    const uint32_t max_sec = M.nsec > M.nmats ? M.nsec : M.nmats;
+    m->sec = (render_section *)calloc(max_sec ? max_sec : 1u, sizeof *m->sec);
     uint32_t *sorted_idx = (uint32_t *)malloc((size_t)M.nt * 3u * sizeof(uint32_t));
     if (!m->sec || !sorted_idx) {
         free(sorted_idx); free(verts);
@@ -1062,22 +1063,44 @@ static render_mesh *mesh_from_model(render_engine *e, p11m_model *Mp, const char
         fail(err, errlen, "sin memoria"); return NULL;
     }
     uint32_t out_idx = 0;
-    for (uint32_t mat = 0; mat < M.nmats; mat++) {
-        const uint32_t first = out_idx;
+    if (M.flags & P11M_FLAG_GE_TEX) {
+        /* Materiales con estado GE: conservar el orden de las secciones del .p11m (orden
+         * de dibujo del volcado) y fusionar solo secciones contiguas del mismo material;
+         * agrupar por material cambia el orden de capas alfa (ojos/cara, piel, etc.). */
         for (uint32_t k = 0; k < M.nsec; k++) {
             const p11m_section *sec = &M.sec[k];
-            if (sec->mat != mat) continue;
             if (sec->first_index > M.nt * 3u || sec->index_count > M.nt * 3u - sec->first_index) continue;
             uint32_t count = sec->index_count - sec->index_count % 3u;
             if (count < 3u) continue;
+            if (m->nsec && m->sec[m->nsec - 1].mat == sec->mat) {
+                m->sec[m->nsec - 1].count += count;
+            } else {
+                m->sec[m->nsec].first = out_idx;
+                m->sec[m->nsec].count = count;
+                m->sec[m->nsec].mat = sec->mat;
+                m->nsec++;
+            }
             memcpy(sorted_idx + out_idx, M.idx + sec->first_index, (size_t)count * sizeof(uint32_t));
             out_idx += count;
         }
-        if (out_idx > first) {
-            m->sec[m->nsec].first = first;
-            m->sec[m->nsec].count = out_idx - first;
-            m->sec[m->nsec].mat = mat;
-            m->nsec++;
+    } else {
+        for (uint32_t mat = 0; mat < M.nmats; mat++) {
+            const uint32_t first = out_idx;
+            for (uint32_t k = 0; k < M.nsec; k++) {
+                const p11m_section *sec = &M.sec[k];
+                if (sec->mat != mat) continue;
+                if (sec->first_index > M.nt * 3u || sec->index_count > M.nt * 3u - sec->first_index) continue;
+                uint32_t count = sec->index_count - sec->index_count % 3u;
+                if (count < 3u) continue;
+                memcpy(sorted_idx + out_idx, M.idx + sec->first_index, (size_t)count * sizeof(uint32_t));
+                out_idx += count;
+            }
+            if (out_idx > first) {
+                m->sec[m->nsec].first = first;
+                m->sec[m->nsec].count = out_idx - first;
+                m->sec[m->nsec].mat = mat;
+                m->nsec++;
+            }
         }
     }
     if (!m->nsec) {

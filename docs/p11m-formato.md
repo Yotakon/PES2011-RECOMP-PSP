@@ -108,8 +108,10 @@ bloque van en little-endian:
   de cada material guarda el estado de muestreo GE: b0 clamp U, b1 clamp V, b2 linear
   (magnificación), b3 min_linear, b4 mip, b5 mip_linear, b6 tex_alpha; el runtime elige
   el sampler por material (clamp/repeat y filtro; `maxLod=0.25` si no hay mip) en vez
-  del sampler trilineal por defecto. El dither/cuantización 5551 del GE no va en el
-  archivo: es estado de salida del motor (`render_engine_set_ge_dither`).
+  del sampler trilineal por defecto, y conserva el orden de las secciones del archivo
+  (orden de dibujo del volcado; solo fusiona secciones contiguas del mismo material).
+  El dither/cuantización 5551 del GE no va en el archivo: es estado de salida del
+  motor (`render_engine_set_ge_dither`).
 - **TEX (3, v1):** `u32 n` + `n` registros `<6I`: `tex_id`, `w`, `h`, `format`
   (0 = RGBA8), `nmips`, `variant`; seguido de cada mip como `w*h*4` B RGBA8 desde
   `w×h` hasta `1×1`. Los mips se generan en el conversor (promedio 2×2 ponderado por
