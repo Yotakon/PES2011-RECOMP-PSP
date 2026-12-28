@@ -211,3 +211,12 @@ python3 tools/estadio_ps2_a_p11m.py ~/ps2work/0_text.afs 8914 --obj 8914.obj
 texturas. 136 vertices conservan normal `(0,0,0)` real, 148 379 tienen alfa < 255 y
 1 388 223 color distinto de blanco. Sin textura quedan `0x2747` (96 estadios),
 `0x4266`/`0x4267` (4); `0x2b03` ya esta resuelto en los 4 estadios que lo usaban.
+
+## Cesped por estadio (2026-12-28)
+
+- Cada entrada principal (8914..9814 de 9 en 9) lleva su textura de cesped, ID `0x2710`
+  (256x256, 8 bits): 6 imagenes distintas en las 101. Desde 8923 van en grupos de 4
+  entradas con el mismo cesped (probables variantes de hora/estacion, sin confirmar).
+- En PSP los 52 estadios traen una unica `0x2710` (128x128) identica.
+- Pendiente: como compone el juego el cesped en el campo, que entrada PS2 corresponde a
+  cada estadio PSP y cada clima, y la sustitucion en P11VK.

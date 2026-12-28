@@ -339,7 +339,7 @@ montaje, piezas, caja y proporciones): `docs/modelo-jugador-proceso.md`.
 |---|---|---|
 | 0 | Capa 2D del juego rasterizada en vivo por P11VK | hecha |
 | 1 | 3D del juego (misma geometría PSP) rasterizado en vivo por P11VK | hecha en PC; falta dispositivo |
-| 2 | Jugadores PS2 (cuerpo, cara, pelo) en vivo: pose, huesos y cámara del partido; quitar sus dibujos PSP | pendiente |
+| 2 | Jugadores PS2 (cuerpo, cara, pelo) en vivo: pose, huesos y cámara del partido; quitar sus dibujos PSP | en curso: cuerpo, cuellos y guante de portero en PC (opcional) |
 | 3 | Animación y física de ropa en el partido | pendiente |
 | 4 | Estadios PS2: cámara, transparencias y recorte, iluminación, texturas que faltan | pendiente |
 | 5 | Ambiente: sombras, lluvia, nieve y pasto | pendiente |

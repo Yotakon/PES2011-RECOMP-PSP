@@ -14,3 +14,7 @@
 08821C80 pad_deadzone site
 08821CA4 pad_deadzone site
 08821F14 pad_axis_active site
+
+# Pesos de las manos deformables para el cuerpo PS2 (runtime/common/ge_cuerpo.c): al empezar a
+# dibujar un nodo ($s1) se anotan sus 9 pesos por mano en la lista grafica.
+08824480 mano_marca site

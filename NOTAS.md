@@ -1,1 +1,1 @@
-- Gráficos: la imagen del juego (2D y 3D) la dibuja en vivo el motor propio P11VK; desactivable con `PES11_P11VK_2D=0` y `PES11_P11VK_3D=0`.
+- Gráficos: la imagen del juego (2D y 3D) la dibuja en vivo el motor propio P11VK; desactivable con `PES11_P11VK_2D=0` y `PES11_P11VK_3D=0`; modelo de cuerpo de jugador de PS2 opcional, con manos y guantes deformables.

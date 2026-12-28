@@ -25,6 +25,7 @@ Uso:
 """
 import argparse
 import os
+import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,7 +40,20 @@ def cargar_bloques(afs, eid):
     return bs
 
 
-def convertir_bloques(afs, bloques, bones_tuple, sk, skin_tex, kit_tex, tipo):
+def formas(b):
+    """(base, deltas) de la tabla de formas de un bloque: h[17] vertices base en h[18] (3xint16)
+    y h[19] formas en h[20] ((n, offset) -> n x (dx, dy, dz, indice))."""
+    h = struct.unpack_from("<24I", b, 0)
+    base = [struct.unpack_from("<3h", b, h[18] + 6 * i) for i in range(h[17])]
+    deltas = []
+    for k in range(h[19]):
+        n, off = struct.unpack_from("<2I", b, h[20] + 8 * k)
+        d = [struct.unpack_from("<4h", b, off + 8 * i) for i in range(n)]
+        deltas.append({i: (x, y, z) for x, y, z, i in d})
+    return base, deltas
+
+
+def convertir_bloques(afs, bloques, bones_tuple, sk, skin_tex, kit_tex, tipo, forma=None):
     """Devuelve verts, indices, secs, mats, texs para los bloques dados."""
     bone_of = {0: 18, 1: 17, 2: 18, 3: 17}
     texs = []
@@ -76,6 +90,9 @@ def convertir_bloques(afs, bloques, bones_tuple, sk, skin_tex, kit_tex, tipo):
         b = bloques[bi]
         joint = bone_of[bi]
         M = sk["world"][joint]
+        if forma is not None:
+            base, deltas = formas(b)
+            usados = 0
         nn = struct.unpack_from("<I", b, 0x38)[0]
         on = struct.unpack_from("<I", b, 0x3C)[0]
         nodes = list(struct.unpack_from("<%dI" % nn, b, on))
@@ -85,6 +102,21 @@ def convertir_bloques(afs, bloques, bones_tuple, sk, skin_tex, kit_tex, tipo):
             cat = (rf >> 24) & 0xFF
             node = nodes[ni]
             runs = J.ps2_triangle_runs(b, c, size)
+            if forma is not None:
+                # cada trozo es [vertices fijos][tramo contiguo de la tabla de formas]
+                pos = {v["a"]: tuple(v["p"][:3]) for run in runs for v in run}
+                st = [pos.get(a) for a in range(4, max(pos) + 1, 4)]
+                k = next(k for k in range(len(st)) if st[k:] == base[usados:usados + len(st) - k])
+                # las rachas comparten vertices: la posicion nueva sale de la original, una vez
+                for a, p0 in list(pos.items()):
+                    i = a // 4 - 1
+                    d = deltas[forma].get(usados + i - k) if i >= k else None
+                    if d:
+                        pos[a] = tuple(p0[n] + d[n] for n in range(3))
+                for run in runs:
+                    for v in run:
+                        v["p"] = pos[v["a"]]
+                usados += len(st) - k
             local = {}
             base_v = len(verts); base_i = len(indices)
             for run in runs:
@@ -161,6 +193,7 @@ def main():
     ap.add_argument("--piel", type=int, default=0, help="tono de piel 0..11 (0; 6..11 llevan la tira de guantes negros)")
     ap.add_argument("--kit", type=int, default=6685, help="entrada K de kit para 0x71/guantes (6685)")
     ap.add_argument("--resumen", action="store_true")
+    ap.add_argument("--forma", type=int, choices=range(1, 10), help="forma 1..9 de la tabla (canal de mano del juego) para --manos y --guantes; sin ella, la base")
     a = ap.parse_args()
     afs = J.Afs(a.afs)
     bs, _ = J.read_blocks(afs, a.cuerpo)
@@ -174,12 +207,14 @@ def main():
     if len(bloques) != 4:
         sys.exit("entrada 6246: %d bloques (esperados 4)" % len(bloques))
     vh, ih, sh_, mh, th = convertir_bloques(afs, {0: bloques[0], 1: bloques[1]}, bones_tuple, sk,
-                                            skin_tex, kit_tex, "manos")
+                                            skin_tex, kit_tex, "manos",
+                                            forma=None if a.forma is None else a.forma - 1)
     escribir(a.manos, vh, ih, sh_, mh, th, {"bones": bones_tuple},
              [("formato", "P11M 1"), ("tipo", "manos_deformables_ps2"),
               ("origen", "0_text.afs 6246 bloques 0/1"), ("huesos", "18 dcha / 17 izq")])
     vg, ig, sg, mg, tg = convertir_bloques(afs, {2: bloques[2], 3: bloques[3]}, bones_tuple, sk,
-                                           skin_tex, kit_tex, "guantes")
+                                           skin_tex, kit_tex, "guantes",
+                                           forma=None if a.forma is None else a.forma - 1)
     escribir(a.guantes, vg, ig, sg, mg, tg, {"bones": bones_tuple},
              [("formato", "P11M 1"), ("tipo", "guantes_portero_deformables_ps2"),
               ("origen", "0_text.afs 6246 bloques 2/3 (puño propio; sin 0x7b c31)"),

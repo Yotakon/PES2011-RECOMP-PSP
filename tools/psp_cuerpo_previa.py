@@ -9,12 +9,10 @@ Usa los lectores probados de PES-PSP (pes6_models/pes6_malla):
   - posiciones int16/32768*2048 (raw/16, misma escala que PS2), bind world de la
     tabla 1 (+0x80) ponderado por CALL/slots (misma matematica que psp_malla.py
     pero con la escala correcta: raw/32 dejaba el cuerpo a media anchura);
-  - configuracion manga corta (--config corta): camiseta 0x68 c00/c30/c04 + torso,
-    manga corta 0x82 c04 / 0x6b c04+c22, piel 0x65 c00/c04/c05/c09/c11/c22/c23/
-    c25/c26/c27/c30, pantalon/cintas 0x68 c07/c08/c09/c10/c12/c24 y 0x71 c11,
-    botin 0x70 c00 y manos fijas chunks 12 (derecha, hueso 18) y 17 (izquierda,
-    hueso 17). Los trozos sin CALL de manos se colocan con el bind del hueso de su
-    lado; el resto de trozos sin CALL no se incluyen.
+  - configuracion manga corta (--config corta): las piezas medidas en SEL_CORTA y
+    las manos (chunk 12, hueso 17; chunk 17, hueso 18; comprobado contra la matriz
+    con la que el juego los dibuja en un volcado GE). Los trozos
+    sin CALL de manos se colocan con el bind del hueso de su lado.
   - colores planos para comparar SOLO geometria: piel (0.80,0.62,0.50), kit
     (0.72,0.10,0.13), botin (0.15,0.15,0.18), resto gris claro. Textura blanca 4x4.
   - SKEL: se reutiliza el bloque SKEL de un cuerpo PS2 (19 huesos, mismo bind);
@@ -54,15 +52,14 @@ KIT = (0.72, 0.10, 0.13, 1.0)
 BOTIN = (0.15, 0.15, 0.18, 1.0)
 OTRO = (0.85, 0.85, 0.85, 1.0)
 
+# Medido en un volcado GE de partido (PES11_GE_DUMP): piezas que el juego dibuja en
+# un jugador de campo de manga corta. Las manos son los trozos 12 y 17.
 SEL_CORTA = {
-    (0x68, 0): True, (0x68, 30): True, (0x68, 4): True,
-    (0x68, 9): True, (0x68, 10): True, (0x68, 12): True, (0x68, 24): True,
-    (0x68, 7): True, (0x68, 8): True,
-    (0x82, 4): True, (0x6b, 4): True, (0x6b, 22): True,
     (0x65, 0): True, (0x65, 4): True, (0x65, 5): True, (0x65, 9): True,
-    (0x65, 11): True, (0x65, 22): True, (0x65, 23): True, (0x65, 25): True,
-    (0x65, 26): True, (0x65, 27): True, (0x65, 30): True,
-    (0x71, 11): True, (0x70, 0): True,
+    (0x65, 22): True, (0x65, 26): True, (0x65, 27): True, (0x65, 30): True,
+    (0x68, 0): True, (0x68, 4): True, (0x68, 7): True, (0x68, 9): True,
+    (0x68, 12): True, (0x68, 30): True,
+    (0x6b, 4): True, (0x6b, 22): True, (0x70, 0): True, (0x7c, 0): True,
 }
 
 
@@ -132,7 +129,7 @@ def main():
             continue
         pos = []
         if k in (12, 17):
-            bone = 18 if k == 12 else 17
+            bone = 17 if k == 12 else 18
             for v in c["verts"]:
                 loc = [x * 32768 / 16.0 for x in v["p"]]
                 pos.append([mv(cu.Rb[bone], loc)[i] + cu.Tb[bone][i] for i in range(3)])

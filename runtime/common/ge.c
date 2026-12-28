@@ -1918,6 +1918,11 @@ static void ge_dump_prim(const draw_ctx *c, uint32_t type, uint32_t count,
 static int g_nodraw;
 
 static void draw_prim(uint32_t arg);
+#ifdef PES11_USE_VK
+#include "ge_cuerpo.c"        /* cuerpo PS2 en lugar del PSP (PES11_CUERPO_PS2) */
+#else
+void (*psp_site_mano_marca)(void);      /* sin Vulkan no hay cuerpo PS2 */
+#endif
 
 /* PES11_SLOW_LOG: en qué se va el hilo de dibujo, por clase de primitiva. Cada 10 s: ms por cuadro de
  * media y el reparto del cuadro que más costó (los tirones son picos). */
@@ -1973,6 +1978,15 @@ GE_STAGE static void draw_prim(uint32_t arg) {
     ge_dump_init();
 
 #ifdef PES11_USE_VK
+    if (G.on && count && !g_nodraw && cp_on() && p11vk_3d_on() && !CP.repitiendo &&
+        ((S.cmd[C_CLEARMODE] & 1) ? (cp_flush(), 0) : cp_prim(type, count))) {
+        vformat cf;
+        vformat_decode(S.cmd[C_VTYPE], &cf);
+        pull_cache_drop();
+        if (cf.idx) S.iaddr += count * ISZ[cf.idx];
+        else        S.vaddr += count * (uint32_t)(cf.size * cf.morph);
+        return;
+    }
     /* Consecutive PRIMs usually repeat the same GE state (the log shows ~10 per draw): reuse the
      * decode, texture, state and transform block of the last pull primitive when the version
      * counters say no register/matrix changed and the geometry is still a pull candidate. */
@@ -2313,6 +2327,9 @@ static void run_list(ge_list *l) {
         case C_VADDR: S.vaddr = rel_addr(arg); break;
         case C_IADDR: S.iaddr = rel_addr(arg); break;
         case C_PRIM:  draw_timed(arg); break;
+#ifdef PES11_USE_VK
+        case C_NOP:   if (arg && G.on) cp_marca(arg); break;
+#endif
         case C_BEZIER: case C_SPLINE: g_stats.skipped_prims++; break;
         case C_BBOX:  break;                 /* treated as "visible" */
         case C_BJUMP: break;                 /* ...so the conditional skip is not taken */
@@ -2336,6 +2353,9 @@ static void run_list(ge_list *l) {
 
         case C_SIGNAL: l->signal = arg + 1; break;
         case C_FINISH: {                     /* the END that follows ends the list */
+#ifdef PES11_USE_VK
+            if (G.on && CP.state > 0) cp_flush();
+#endif
             uint32_t fn, carg;
             ge_cb_get(2, &fn, &carg);
             ge_callback(fn, arg & 0xFFFF, carg);
