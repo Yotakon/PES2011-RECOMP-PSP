@@ -41,14 +41,13 @@ jobs:
           if [ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi
           mkdir -p build/run build/2d/tex
           (cd build && PES11_DISC_ISO="$RUNNER_TEMP/ULUS10553.iso" PES11_GPU=1 PES11_GE_SCALE=1 \
-            PES2011_BENCH_VBLANK=3100 PES2011_SHOTS=3000 PES11_GE_DUMP=2d/d.ged PES11_GE_DUMP_AT=3000 \
+            PES2011_BENCH_VBLANK=3100 PES11_SHOT_FLIP_AT=3001 PES11_SHOT_FLIP_PATH=2d/ge.ppm PES11_GE_DUMP=2d/d.ged PES11_GE_DUMP_AT=3000 \
             PES11_GE_DUMP_N=1 PES11_GE_DUMP_TEX=2d/tex timeout 600 run/pes2011_vk \
             datos/ULUS10553_EBOOT.BIN 60 > 2d/juego.log 2>&1) || { tail -n 40 build/2d/juego.log; exit 1; }
           python3 tools/ui_ge_a_p11m.py build/2d/d.ged build/2d/ui.p11m --tex-dir build/2d/tex --mvp build/2d/ui.mvp | tee build/2d/conv.txt
           D=$(sed -n 's/^dither=//p' build/2d/conv.txt)
           build/render/render_test build/2d/ui.p11m build/2d/p11vk.ppm --width 480 --height 272 \
             --mvp-file build/2d/ui.mvp --light 0 --no-cloth --fondo 0,0,0,1 --ge-dither "$D"
-          cp build/run/shot-03000.ppm build/2d/ge.ppm
           python3 - <<'PY'
           from PIL import Image, ImageChops
           a = Image.open("build/2d/ge.ppm").convert("RGB"); b = Image.open("build/2d/p11vk.ppm").convert("RGB")
