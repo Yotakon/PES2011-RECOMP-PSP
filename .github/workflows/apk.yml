@@ -116,7 +116,18 @@ jobs:
           path: ~/.ccache
           key: ccache-pes2011-arm64-v8a-${{ github.run_id }}
 
+      # Fuera de main no se publica: el APK queda como artefacto de la ejecución.
+      - name: APK de prueba (rama)
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-prueba
+          path: build/android/PES2011-Recomp-arm64-v8a.apk
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Publicar APK (release de este repo)
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -129,7 +140,7 @@ jobs:
           gh release create "v0.$VNUM-alfa" "$APK" LICENSE NOTICE --prerelease --target "$GITHUB_SHA" --title "PES 2011 Recomp 0.$VNUM Alfa" --notes "$NOTAS"
 
       - name: Subir registros y capturas
-        if: always()
+        if: always() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
