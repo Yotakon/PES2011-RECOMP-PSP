@@ -59,9 +59,6 @@ jobs:
           print("diferencia maxima:", max(max(p) for p in px))
           h = Image.new("RGB", (480 * 3, 272)); h.paste(a, (0, 0)); h.paste(b, (480, 0)); h.paste(d.point(lambda v: min(255, v * 16)), (960, 0))
           h.resize((2880, 544), Image.NEAREST).save("build/2d/comparacion.png")
-          import base64, io
-          m = io.BytesIO(); s = Image.new("RGB", (960, 272)); s.paste(a, (0, 0)); s.paste(b, (480, 0)); s.save(m, "PNG", optimize=True)
-          print("PAR:" + base64.b64encode(m.getvalue()).decode())
           PY
       - uses: actions/upload-artifact@v4
         if: always()
