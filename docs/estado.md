@@ -1016,3 +1016,8 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - Activo por defecto; `PES11_P11VK_2D=0` lo apaga. Un estado no cubierto (función de textura distinta de modulate, mipmap, mezcla no alfa normal, alpha test distinto de GREATER) sigue por el GE y se cuenta en el informe `p11vk 2D`.
 - Comparación GE contra P11VK en lavapipe x86_64 (arranque, menús y partido): 150/150 capturas idénticas; escala 2 y ancho 640 (recorrido inicial): 50/50 cada una. En el recorrido con partido no hubo primitivas 2D por el GE salvo borrados.
 - Sin comprobar: compilación del APK y ejecución en Adreno/Mali.
+
+## 2026-12-27: fase 1, 3D en vivo por P11VK (rama `p11vk-2d`)
+
+- Las primitivas 3D del juego (salvo borrados) se rasterizan con `runtime/render/shaders/p3d*`; fases en
+  `docs/motor-3d.md`. `PES11_P11VK_3D=0` lo apaga. No cambia la imagen ni el coste de CPU.

@@ -72,7 +72,7 @@ for f in ge.vert ge.frag ov.vert ov.frag ge_pull.vert ge_tex.comp; do
     [ -f "$SPV/$f.spv" ] || need_spv=1
     [ "$SH/$f" -nt "$SPV/$f.spv" ] && need_spv=1
 done
-for f in ui2d.vert ui2d.frag ui2d_pull.vert; do
+for f in ui2d.vert ui2d.frag ui2d_pull.vert p3d.vert p3d.frag p3d_pull.vert; do
     [ -f "$SPV/$f.spv" ] || need_spv=1
     [ "$ROOT/runtime/render/shaders/$f" -nt "$SPV/$f.spv" ] && need_spv=1
 done
@@ -82,12 +82,13 @@ if [ "$need_spv" = 1 ]; then
     for f in ge.vert ge.frag ov.vert ov.frag ge_pull.vert ge_tex.comp; do
         "$GLSLC" -V --target-env vulkan1.1 -o "$SPV/$f.spv" "$SH/$f" >/dev/null
     done
-    for f in ui2d.vert ui2d.frag ui2d_pull.vert; do
+    for f in ui2d.vert ui2d.frag ui2d_pull.vert p3d.vert p3d.frag p3d_pull.vert; do
         "$GLSLC" -V --target-env vulkan1.1 -o "$SPV/$f.spv" "$ROOT/runtime/render/shaders/$f" >/dev/null
     done
     python3 "$ROOT/tools/spv2c.py" "$SPV/ge.vert.spv" "$SPV/ge.frag.spv" "$SPV/ov.vert.spv" \
         "$SPV/ov.frag.spv" "$SPV/ge_pull.vert.spv" "$SPV/ge_tex.comp.spv" \
-        "$SPV/ui2d.vert.spv" "$SPV/ui2d.frag.spv" "$SPV/ui2d_pull.vert.spv" "$SPV/ge_vk_spv.h"
+        "$SPV/ui2d.vert.spv" "$SPV/ui2d.frag.spv" "$SPV/ui2d_pull.vert.spv" \
+        "$SPV/p3d.vert.spv" "$SPV/p3d.frag.spv" "$SPV/p3d_pull.vert.spv" "$SPV/ge_vk_spv.h"
 fi
 
 # 2. Código recompilado: dividir el principal si hace falta y compilar a caché.

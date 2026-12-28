@@ -332,3 +332,22 @@ montaje, piezas, caja y proporciones): `docs/modelo-jugador-proceso.md`.
 - Pendiente para sustituir a GE en el juego: integrar P11VK en el host y retirar de GE los
   draws de caras, peinados y modelos (asignando entidad/jugador, huesos y animación del juego
   a las instancias de P11VK).
+
+## Fases para sustituir el GE (2026-12-27)
+
+| Fase | Contenido | Estado |
+|---|---|---|
+| 0 | Capa 2D del juego rasterizada en vivo por P11VK | hecha |
+| 1 | 3D del juego (misma geometría PSP) rasterizado en vivo por P11VK | hecha en PC; falta dispositivo |
+| 2 | Jugadores PS2 (cuerpo, cara, pelo) en vivo: pose, huesos y cámara del partido; quitar sus dibujos PSP | pendiente |
+| 3 | Animación y física de ropa en el partido | pendiente |
+| 4 | Estadios PS2: cámara, transparencias y recorte, iluminación, texturas que faltan | pendiente |
+| 5 | Ambiente: sombras, lluvia, nieve y pasto | pendiente |
+| 6 | Retirar el GE: lectura de listas, texturas, estado fijo y borrados | pendiente |
+
+### Fase 1
+
+- Shaders `runtime/render/shaders/p3d.vert`, `p3d.frag`, `p3d_pull.vert` sobre el dispositivo y target
+  de `ge_vk.c` (variante `PROG_P11VK3D`). Misma matemática que los del GE, por paridad de píxel.
+- El GE sigue interpretando las listas, gestionando texturas y estado y haciendo los borrados.
+- `PES11_P11VK_3D=0` devuelve el 3D al GE.
