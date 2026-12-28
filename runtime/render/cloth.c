@@ -20,6 +20,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include <time.h>
 
 #define UNITS_PER_M 419.515f          /* escala de los cuerpos (docs/85 de PES 6) */
