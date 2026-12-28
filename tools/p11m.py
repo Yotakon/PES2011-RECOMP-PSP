@@ -48,6 +48,7 @@ T_LOD = 7
 T_BOUNDS = 8
 T_META = 9
 T_SHADER = 10
+T_PSPM = 11      # trozos PSP que sustituye el cuerpo (cuerpo_ps2_pack.py)
 
 # Vértice GEOM vfmt 0 (estático): (x, y, z, u, v, r, g, b, a)
 VERTEX_FMT = "<3f2f4B"

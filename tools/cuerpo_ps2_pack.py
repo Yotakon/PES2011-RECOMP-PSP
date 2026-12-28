@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""Empaqueta el cuerpo PS2 para dibujarlo en lugar del cuerpo PSP (runtime/common/ge_cuerpo.c).
+"""Convierte el cuerpo PS2 a .p11m para dibujarlo en lugar del cuerpo PSP (runtime/common/ge_cuerpo.c).
 
-El paquete lleva (1) los trozos del cuerpo PSP (entrada 1220 de 0TEXT.cpk): bytes de vertice
-para reconocerlos en el GE y la inversa de la pose de bind de cada slot de hueso, y (2) las
-piezas PS2 por (nodo, categoria): cuerpo (jugador_ps2_a_p11m.py --accesorios) y manos
-deformables y el guante de portero (manos_ps2_a_p11m.py). El 0x7b c01 de PSP es guante y puno
-en una pieza; en PS2 son dos: el deformable (6246) y el puno 0x7b c31 del cuerpo. Contiene datos del juego: no se versiona.
+Salida (assets/body; contiene datos del juego, no se versiona):
+  ID.p11m       cuerpo PS2 ID (sustituye al PSP ID+33): sus piezas y el bloque PSPM con los trozos
+                PSP que sustituyen (bytes de vertice, huesos e inversas de bind)
+  manos_deformables.p11m            manos (PS2 6246) con sus 9 formas en MORPH
+  guantes_portero_deformables.p11m  guante de portero con sus 9 formas; el puno (0x7b c31) va en cada cuerpo
 
-Cada modelo de cuerpo PSP (el que carga el juego segun el uniforme: cuello, etc.) va con su
-entrada PS2 (la PSP N es la PS2 N-33: 1220 = 1187, 1265 = 1232). Hasta 128 modelos.
+MANOS.p11m y GUANTES.p11m de entrada van con sus *_forma{1..9}.p11m (manos_ps2_a_p11m.py --forma).
 
-MANOS.p11m y GUANTES.p11m van con sus *_forma{1..9}.p11m al lado (manos_ps2_a_p11m.py --forma).
-
-Uso: cuerpo_ps2_pack.py DIR_CON_N.bin MANOS.p11m GUANTES.p11m SALIDA.p11c 1220:PS2_1187.p11m [N:PS2.p11m ...]
+Uso: cuerpo_ps2_pack.py DIR_CON_N.bin MANOS.p11m GUANTES.p11m SALIDA_DIR 1220:PS2_1187.p11m [N:PS2.p11m ...]
 Requiere el repo PES-PSP en ~/PES-PSP (psp_malla, quitar_manos_fijas).
 """
 import os
@@ -35,6 +32,8 @@ import p11m as P  # noqa: E402
 PIEL, KIT, BOTIN, GUANTE = 0, 1, 2, 3
 CLASE = {0x65: PIEL, 0x68: KIT, 0x6B: KIT, 0x6C: KIT, 0x71: KIT, 0x70: BOTIN, 0x7B: GUANTE}
 MANO = 0x100  # categoria de las manos deformables: MANO + hueso (17 o 18)
+PSP_PS2 = 33  # el cuerpo PSP N es el PS2 N-33
+LIB_PROPIA, LIB_MANOS, LIB_GUANTE = 0, 1, 2  # archivo donde esta la pieza PS2 de un trozo
 NFORMAS = 9   # formas de 6246 = canales de mano del juego; el motor las mezcla con sus pesos
 
 
@@ -108,7 +107,6 @@ def main():
 
     mapas = [anadir(f, False) for _, f in pares]
     mano = anadir(manos, True)
-    # formas: la misma conversion con la forma puesta; se guarda la diferencia de posicion
     guante = anadir(guantes, False, True)
     assert list(guante) == [(0x7B, 1)]
     # formas: la misma conversion con la forma puesta; se guarda la diferencia de posicion
@@ -122,23 +120,16 @@ def main():
                 v = np.frombuffer(b"".join(piezas[i][2]), np.uint8).reshape(-1, 52)
                 assert b.shape == v.shape and (b[:, :8] == v[:, :8]).all() and (b[:, 32:] == v[:, 32:]).all()
                 d = (np.frombuffer(v[:, 20:32].tobytes(), "<f4") - np.frombuffer(b[:, 20:32].tobytes(), "<f4"))
-                deltas.setdefault(mapa[clave], []).append(d.astype("<f4").tobytes())
+                deltas.setdefault(mapa[clave], []).append(d.reshape(-1, 3))
     del piezas[base:]
-    juntas = {}  # puno del cuerpo -> pieza guante + puno
-    for mapa in mapas:
-        puno = mapa.pop((0x7B, 31), None)
-        if puno is None:  # la PS2 1190 no trae 0x7b: queda el deformable solo
-            mapa.update(guante)
-            continue
-        if puno not in juntas:
-            juntas[puno] = len(piezas)
-            cero = bytes(12 * len(piezas[puno][2]))  # el puno no se deforma
-            deltas[len(piezas)] = [d + cero for d in deltas[guante[(0x7B, 1)]]]
-            piezas.append((0x7B, 1, piezas[guante[(0x7B, 1)]][2] + piezas[puno][2]))
-        mapa[(0x7B, 1)] = juntas[puno]
 
-    trozos = []          # [{modelo: posicion en su orden de dibujo}, clave de pieza, registro]
-    por_clave = {}
+    os.makedirs(salida, exist_ok=True)
+    lib_manos = sorted(set(mano.values()))
+    escribir(os.path.join(salida, "manos_deformables.p11m"), [piezas[i] for i in lib_manos],
+             [deltas[i] for i in lib_manos])
+    g = guante[(0x7B, 1)]
+    escribir(os.path.join(salida, "guantes_portero_deformables.p11m"), [piezas[g]], [deltas[g]])
+
     for n, (modelo, _) in enumerate(pares):
         cu = M.Cuerpo(carpeta, modelo)
 
@@ -156,9 +147,17 @@ def main():
             assert 0 < padre < 19 and marco < 19, (modelo, s, marco, padre)
             return marco, padre
 
-        veces = {}
+        secciones = []  # piezas de este cuerpo; en el guante va solo el puno (c31)
+        seccion = {}
+
+        def propia(i):
+            if i not in seccion:
+                seccion[i] = len(secciones)
+                secciones.append(piezas[i])
+            return seccion[i]
+
+        registros = []
         for k, (nodo, cat, vt, vsz, raw, calls) in enumerate(trozos_psp(carpeta, modelo)):
-            rep = veces[(nodo, cat)] = veces.get((nodo, cat), -1) + 1
             slots, hueso_mano = [], 0
             if not calls and nodo == 0x65 and 31 <= cat <= 40:
                 hueso_mano = 17 if cat <= 35 else 18
@@ -166,33 +165,57 @@ def main():
             else:
                 for s in calls[:8]:
                     slots.append((s, s) if s < 19 else par(s))
+            if hueso_mano:
+                lib, sec = LIB_MANOS, lib_manos.index(mano[(0x65, MANO + hueso_mano)])
+            elif (nodo, cat) == (0x7B, 1):
+                puno = mapas[n].get((0x7B, 31))  # la PS2 1190 no trae 0x7b: guante solo
+                lib, sec = LIB_GUANTE, -1 if puno is None else propia(puno)
+            elif (nodo, cat) in mapas[n] and (nodo, cat) != (0x7B, 31):
+                lib, sec = LIB_PROPIA, propia(mapas[n][(nodo, cat)])
+            else:
+                lib, sec = LIB_PROPIA, -1
             cuerpo = struct.pack("<6I", nodo, cat, vt, vsz, len(raw) // vsz, len(slots)) + struct.pack("<I", hueso_mano)
             cuerpo += b"".join(struct.pack("<I", padre) + inv(marco).tobytes() for marco, padre in slots) + raw
-            if (rep, cuerpo) not in por_clave:
-                por_clave[(rep, cuerpo)] = len(trozos)
-                clave = (0x65, MANO + hueso_mano) if hueso_mano else (nodo, cat)
-                trozos.append([{}, clave, cuerpo])
-            trozos[por_clave[(rep, cuerpo)]][0][n] = k
+            registros.append(struct.pack("<Ii", lib, sec) + cuerpo + bytes(-len(raw) & 3))
 
-    assert len(trozos) <= 512 and len(piezas) <= 512
+        pspm = struct.pack("<I", len(registros)) + b"".join(registros)
+        escribir(os.path.join(salida, "%d.p11m" % (modelo - PSP_PS2)), secciones, [None] * len(secciones), pspm)
+    print("%s: %d cuerpos, manos y guantes deformables" % (salida, len(pares)))
 
-    out = [b"P11F", struct.pack("<2I", len(pares), len(trozos))]
-    out += [cuerpo for _, _, cuerpo in trozos]
-    # por modelo: posicion de cada trozo en su orden de dibujo (-1 = no lo tiene) y pieza PS2
-    for n in range(len(pares)):
-        out.append(struct.pack("<%dh" % len(trozos), *[pos.get(n, -1) for pos, _, _ in trozos]))
-    for n in range(len(pares)):
-        out.append(struct.pack("<%dh" % len(trozos), *[
-            (mano if clave[1] >= MANO else mapas[n]).get(clave, -1) if n in pos else -1
-            for pos, clave, _ in trozos]))
-    out.append(struct.pack("<I", len(piezas)))
-    for i, (nodo, cat, lst) in enumerate(piezas):
-        formas = deltas.get(i, [])
-        assert len(formas) in (0, NFORMAS)
-        out.append(struct.pack("<5I", nodo, cat, CLASE[nodo], len(lst), len(formas)) + b"".join(lst) + b"".join(formas))
-    with open(salida, "wb") as f:
-        f.write(b"".join(out))
-    print("%s: %d modelos, %d trozos PSP, %d piezas PS2" % (salida, len(pares), len(trozos), len(piezas)))
+
+def escribir(ruta, piezas, deltas, pspm=None):
+    """Un .p11m: una seccion GEOM por pieza (nodo en source_slot, categoria en source_chunk)."""
+    verts, secciones, mats, morfos = [], [], [], [([], []) for _ in range(NFORMAS)]
+    for s, ((nodo, cat, lst), formas) in enumerate(zip(piezas, deltas)):
+        ini = len(verts)
+        for i, crudo in enumerate(lst):
+            v = struct.unpack("<8f4B4f", crudo)
+            # nor: int16 tal como venia; el motor la normaliza tras los huesos
+            uv, nor, pos, j, w = v[0:2], v[2:5], v[5:8], v[8:12], v[12:16]
+            verts.append(pos + tuple(int(x) for x in nor) + (0,) + uv +
+                         (255, 255, 255, 255) + j + tuple(int(round(x * 65535)) for x in w))
+            for f, d in enumerate(formas or []):
+                if d[i].any():
+                    morfos[f][0].append(ini + i)
+                    morfos[f][1].extend(float(x) for x in d[i])
+        secciones.append((s, ini, len(lst), ini, len(lst), 3, nodo, cat))
+        mats.append(("cuerpo_%02x_%d" % (nodo, cat), 0, 0, 0, 0, 0xFFFFFFFF, 0, 0, nodo, cat, (1.0, 1.0, 1.0, 1.0)))
+    huesos = [("psp%02d" % b, 0xFFFFFFFF, (0, 0, 0), (0, 0, 0, 1), (1, 1, 1),
+               (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)) for b in range(19)]
+    bloques = [(P.T_GEOM, 1, P.build_geom(verts, list(range(len(verts))), secciones, 1)),
+               (P.T_MATL, 1, P.build_matl(mats)), (P.T_TEX, 1, P.build_tex([])),
+               (P.T_SKEL, 1, P.build_skel(huesos))]
+    banderas = P.FLAG_SKIN
+    if any(m[0] for m in morfos):
+        banderas |= P.FLAG_MORPH
+        bloques.append((P.T_MORPH, 1, P.build_morph(
+            [("mano_forma%d" % (f + 1), 1, 0.0, vi, dp, None, None) for f, (vi, dp) in enumerate(morfos)])))
+    if pspm:
+        bloques.append((P.T_PSPM, 1, pspm))
+    with open(ruta, "wb") as f:
+        f.write(P.pack_p11m(bloques, banderas))
+    errores, _ = P.validate(P.read_p11m(ruta))
+    assert not errores, (ruta, errores)
 
 
 if __name__ == "__main__":

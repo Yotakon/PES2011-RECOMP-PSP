@@ -1,6 +1,6 @@
 /* Cuerpo PS2 en lugar del cuerpo PSP (se incluye desde ge.c; solo con Vulkan y P11VK 3D).
  *
- * PES11_CUERPO_PS2=fichero.p11c (tools/cuerpo_ps2_pack.py). Cada primitiva de jugador se
+ * PES11_CUERPO_PS2=assets/body, .p11m (tools/cuerpo_ps2_pack.py). Cada primitiva de jugador se
  * reconoce por sus bytes de vertice. Si el paquete tiene la pieza PS2 de ese (nodo, categoria),
  * la primitiva PSP no se dibuja y se anotan sus matrices de hueso; al terminar el jugador se
  * dibujan las piezas PS2 de lo que el juego pidio, con la textura y las luces de esa primitiva.
@@ -8,6 +8,8 @@
  * entrada del puno hacia la mano solo van guante y puno: la piel que queda entera dentro no se dibuja.
  * Las demas primitivas con pesos del jugador (dorsales, escudo, cabeza) van sobre el cuerpo: se
  * retienen y se dibujan, en su orden, despues de las piezas PS2. */
+
+#include <dirent.h>
 
 enum { CP_NFORMAS = 9, CP_MARCAS = 256, CP_MARCA = 0xC50000, CP_CLASES = 4, CP_MANO = 0x100, CP_RETEN = 256, CP_MAX = 512, CP_PAL = CP_MAX / 64, CP_MODELOS = 128 };
 /* Los dorsales y escudos copian vertices de la superficie PSP; la camiseta PS2, con otra
@@ -69,72 +71,260 @@ static cp_hash *cp_slot(uint64_t h) {
         if (!CP.tabla[i].h || CP.tabla[i].h == h) return &CP.tabla[i];
 }
 
-static int cp_leer(FILE *f, void *d, size_t n) { return fread(d, 1, n, f) == n; }
+/* Lectura de los .p11m del cuerpo (tools/cuerpo_ps2_pack.py; docs/p11m-formato.md). */
+typedef struct { const uint8_t *p; uint32_t n; } cp_bloque;
+typedef struct {
+    uint8_t *raw;
+    cp_bloque geom, morph, pspm;
+    int npiezas;
+    cp_pieza piezas[64];
+} cp_fichero;
 
-static int cp_cargar(const char *path) {
-    FILE *f = fopen(path, "rb");
-    char magia[4];
-    if (!f || !cp_leer(f, magia, 4) || memcmp(magia, "P11F", 4) || !cp_leer(f, &CP.nmodelos, 4) ||
-        !cp_leer(f, &CP.ntrozos, 4) || CP.nmodelos < 1 || CP.nmodelos > CP_MODELOS || CP.ntrozos > CP_MAX) goto mal;
+static uint32_t cp_u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static float cp_f32(const uint8_t *p) { float v; memcpy(&v, p, 4); return v; }
+
+/* Secciones de GEOM (vfmt 1, una por pieza) a triangulos sueltos, con las formas de MORPH. */
+static int cp_piezas(cp_fichero *f) {
+    const uint8_t *g = f->geom.p;
+    if (f->geom.n < 24 || cp_u32(g) != 1 || cp_u32(g + 4) != 44) return 0;
+    const uint32_t nv = cp_u32(g + 8), ni = cp_u32(g + 12), largo = cp_u32(g + 16) ? 4 : 2, ns = cp_u32(g + 20);
+    const uint64_t vb = (uint64_t)nv * 44, ib = ((uint64_t)ni * largo + 3) & ~3ull;
+    if (nv > 100000 || ni > 100000 || ns > 64 || 24 + vb + ib + (uint64_t)ns * 32 != f->geom.n) return 0;
+    const uint8_t *v = g + 24, *ix = v + vb, *sec = ix + ib;
+    float *formas = NULL;
+    if (f->morph.n) {
+        const uint8_t *m = f->morph.p, *fin = m + f->morph.n;
+        if (f->morph.n < 4 || cp_u32(m) != CP_NFORMAS || !(formas = calloc((size_t)CP_NFORMAS * nv * 3, 4))) return 0;
+        m += 4;
+        for (int k = 0; k < CP_NFORMAS; k++) {
+            if (fin - m < 44 || cp_u32(m + 32) != 1) goto mal;
+            const uint32_t n = cp_u32(m + 36);
+            m += 44;
+            if (n > nv || (uint64_t)(fin - m) < (uint64_t)n * 16) goto mal;
+            for (uint32_t i = 0; i < n; i++) {
+                const uint32_t q = cp_u32(m + i * 4);
+                if (q >= nv) goto mal;
+                memcpy(formas + ((size_t)k * nv + q) * 3, m + (size_t)n * 4 + (size_t)i * 12, 12);
+            }
+            m += (size_t)n * 16;
+        }
+    }
+    for (uint32_t s = 0; s < ns; s++, sec += 32) {
+        const uint32_t ini = cp_u32(sec + 4), n = cp_u32(sec + 8);
+        cp_pieza *p = &f->piezas[s];
+        p->nodo = cp_u32(sec + 24); p->cat = cp_u32(sec + 28); p->nverts = n;
+        p->clase = p->nodo == 0x65 ? 0 : p->nodo == 0x70 ? 2 : p->nodo == 0x7B ? 3 : 1;
+        if (!n || n > 30000 || n % 3 || (uint64_t)ini + n > ni) goto mal;
+        p->v = calloc(n, sizeof *p->v);
+        p->d = formas ? calloc((size_t)CP_NFORMAS * n * 3, sizeof *p->d) : NULL;
+        if (!p->v || (formas && !p->d)) goto mal;
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t q = largo == 4 ? cp_u32(ix + (size_t)(ini + i) * 4)
+                                          : (uint32_t)(ix[(ini + i) * 2] | ix[(ini + i) * 2 + 1] << 8);
+            if (q >= nv) goto mal;
+            const uint8_t *a = v + (size_t)q * 44;
+            cp_vert *o = &p->v[i];
+            for (int k = 0; k < 3; k++) {
+                int16_t c;
+                memcpy(&c, a + 12 + k * 2, 2);
+                o->p[k] = cp_f32(a + k * 4);
+                o->n[k] = (float)c / 32767.0f;
+            }
+            o->uv[0] = cp_f32(a + 20); o->uv[1] = cp_f32(a + 24);
+            float total = 0.0f;
+            for (int j = 0; j < 4; j++) {
+                uint16_t w;
+                memcpy(&w, a + 36 + j * 2, 2);
+                o->j[j] = a[32 + j];
+                total += o->w[j] = (float)w;
+                if (o->j[j] >= 19) goto mal;
+            }
+            for (int j = 0; j < 4 && total > 0.0f; j++) o->w[j] /= total;
+            for (int k = 0; formas && k < CP_NFORMAS; k++)
+                memcpy(p->d + ((size_t)k * n + i) * 3, formas + ((size_t)k * nv + q) * 3, 12);
+        }
+    }
+    f->npiezas = (int)ns;
+    free(formas);
+    return 1;
+mal:
+    free(formas);
+    return 0;
+}
+
+static int cp_abrir(cp_fichero *f, const char *dir, const char *nombre) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", dir, nombre);
+    memset(f, 0, sizeof *f);
+    FILE *h = fopen(path, "rb");
+    long n = 0;
+    if (h && !fseek(h, 0, SEEK_END)) n = ftell(h);
+    int ok = h && n >= 16 && n < (32 << 20) && !fseek(h, 0, SEEK_SET) && (f->raw = malloc((size_t)n)) &&
+             fread(f->raw, 1, (size_t)n, h) == (size_t)n && !memcmp(f->raw, "P11M", 4) && cp_u32(f->raw + 4) == 1;
+    if (h) fclose(h);
+    size_t o = 16;
+    for (uint32_t b = 0; ok && b < cp_u32(f->raw + 12); b++) {
+        if (o + 12 > (size_t)n || cp_u32(f->raw + o + 4) > (size_t)n - o - 12) { ok = 0; break; }
+        const uint32_t tipo = cp_u32(f->raw + o), tam = cp_u32(f->raw + o + 4);
+        const cp_bloque bl = { f->raw + o + 12, tam };
+        if (tipo == 1) f->geom = bl;
+        else if (tipo == 5) f->morph = bl;
+        else if (tipo == 11) f->pspm = bl;
+        o += 12 + (((size_t)tam + 3) & ~(size_t)3);
+    }
+    ok = ok && cp_piezas(f);
+    if (!ok) fprintf(stderr, "[cuerpo] %s: p11m no valido o ilegible\n", path);
+    return ok;
+}
+
+static int cp_tiene_pspm(const char *dir, const char *nombre, cp_fichero *f) {
+    const int ok = cp_abrir(f, dir, nombre) && f->pspm.n >= 4;
+    free(f->raw);
+    for (int i = 0; i < f->npiezas; i++) { free(f->piezas[i].v); free(f->piezas[i].d); }
+    return ok;
+}
+
+/* Guarda la pieza una sola vez y devuelve su numero (-1 si no cabe). */
+static int cp_guardar(const cp_pieza *p) {
+    for (uint32_t i = 0; i < CP.npiezas; i++) {
+        const cp_pieza *q = &CP.p[i];
+        if (q->nodo == p->nodo && q->cat == p->cat && q->nverts == p->nverts && !q->d == !p->d &&
+            !memcmp(q->v, p->v, (size_t)p->nverts * sizeof *p->v) &&
+            (!p->d || !memcmp(q->d, p->d, (size_t)CP_NFORMAS * p->nverts * 3 * sizeof *p->d)))
+            return (int)i;
+    }
+    if (CP.npiezas == CP_MAX) return -1;
+    CP.p[CP.npiezas] = *p;
+    return (int)CP.npiezas++;
+}
+
+/* Guante deformable seguido del puno del cuerpo (que no se deforma) en una sola pieza. */
+static int cp_juntar(const cp_pieza *g, const cp_pieza *puno) {
+    cp_pieza p = *g;
+    p.nverts = g->nverts + puno->nverts;
+    p.v = malloc((size_t)p.nverts * sizeof *p.v);
+    p.d = calloc((size_t)CP_NFORMAS * p.nverts * 3, sizeof *p.d);
+    if (!p.v || !p.d) return -1;
+    memcpy(p.v, g->v, (size_t)g->nverts * sizeof *p.v);
+    memcpy(p.v + g->nverts, puno->v, (size_t)puno->nverts * sizeof *p.v);
+    for (int k = 0; k < CP_NFORMAS; k++)
+        memcpy(p.d + (size_t)k * p.nverts * 3, g->d + (size_t)k * g->nverts * 3, (size_t)g->nverts * 3 * sizeof *p.d);
+    return cp_guardar(&p);
+}
+
+static int cp_por_numero(const void *a, const void *b) { return (int)*(const uint32_t *)a - (int)*(const uint32_t *)b; }
+
+/* dir (assets/body): ID.p11m por cuerpo, manos_deformables.p11m y guantes_portero_deformables.p11m.
+ * Los .p11m sin bloque PSPM (p. ej. cuerpos sin preparar) se saltan. */
+static int cp_cargar(const char *dir) {
+    static cp_fichero manos, guantes, cuerpo;
+    static struct { uint64_t h; uint32_t rep; } clave[CP_MAX];
+    uint32_t numero[CP_MODELOS], usados = 0;
+    DIR *d = opendir(dir);
+    if (!d) goto mal;
+    for (const struct dirent *e; (e = readdir(d));) {
+        uint32_t n;
+        char cola[8];
+        if (sscanf(e->d_name, "%u.%7s", &n, cola) == 2 && !strcmp(cola, "p11m") && CP.nmodelos < CP_MODELOS)
+        {
+            static cp_fichero prueba;
+            char nombre[24];
+            snprintf(nombre, sizeof nombre, "%u.p11m", n);
+            if (cp_tiene_pspm(dir, nombre, &prueba)) numero[CP.nmodelos++] = n;
+        }
+    }
+    closedir(d);
+    qsort(numero, CP.nmodelos, sizeof numero[0], cp_por_numero);
+    if (!CP.nmodelos || !cp_abrir(&manos, dir, "manos_deformables.p11m") ||
+        !cp_abrir(&guantes, dir, "guantes_portero_deformables.p11m") ||
+        !guantes.npiezas || !guantes.piezas[0].d) goto mal;
     CP.tabla_n = 1u << 16;
     CP.tabla = calloc(CP.tabla_n, sizeof *CP.tabla);
-    CP.t = calloc(CP.ntrozos, sizeof *CP.t);
-    if (!CP.tabla || !CP.t) goto mal;
-    uint32_t usados = 0;
-    for (uint32_t k = 0; k < CP.ntrozos; k++) {
-        cp_trozo *t = &CP.t[k];
-        uint32_t h[7];
-        if (!cp_leer(f, h, sizeof h)) goto mal;
-        t->nodo = h[0]; t->cat = h[1]; t->vtype = h[2]; t->vsize = h[3]; t->nverts = h[4];
-        t->nslots = h[5]; t->mano = h[6];
-        if (t->nslots > 8 || !t->vsize || t->vsize > 64 || t->nverts > 4096) goto mal;
-        for (uint32_t s = 0; s < t->nslots; s++)
-            if (!cp_leer(f, &t->slot[s], sizeof t->slot[s]) || t->slot[s].hueso >= 19) goto mal;
-        for (uint32_t i = 0; i < t->nverts; i++) {
-            uint8_t raw[64];
-            if (!cp_leer(f, raw, t->vsize)) goto mal;
-            const uint64_t hv = cp_fnv(raw, t->vsize);
-            cp_hash *e = cp_slot(hv);
-            if (!e->h) { e->h = hv; if (++usados > CP.tabla_n / 2) goto mal; }
-            e->mask[k >> 6] |= 1ull << (k & 63);
-            /* posicion (int16 x3, al final del vertice): los dorsales y escudos la copian */
-            const uint64_t hp = cp_fnv(raw + t->vsize - 6, 6);
-            e = cp_slot(hp);
-            if (!e->h) { e->h = hp; if (++usados > CP.tabla_n / 2) goto mal; }
-        }
-    }
-    const size_t tabla_m = (size_t)CP.nmodelos * CP.ntrozos * sizeof *CP.mapa;
+    CP.t = calloc(CP_MAX, sizeof *CP.t);
+    CP.p = calloc(CP_MAX, sizeof *CP.p);
+    const size_t tabla_m = (size_t)CP.nmodelos * CP_MAX * sizeof *CP.mapa;
     CP.orden = malloc(tabla_m);
     CP.mapa = malloc(tabla_m);
-    if (!CP.orden || !CP.mapa || !cp_leer(f, CP.orden, tabla_m) || !cp_leer(f, CP.mapa, tabla_m)) goto mal;
-    if (!cp_leer(f, &CP.npiezas, 4) || CP.npiezas > CP_MAX) goto mal;
-    CP.p = calloc(CP.npiezas, sizeof *CP.p);
-    if (!CP.p) goto mal;
-    for (uint32_t i = 0; i < CP.npiezas; i++) {
-        cp_pieza *p = &CP.p[i];
-        uint32_t h[5];
-        if (!cp_leer(f, h, sizeof h) || h[2] >= CP_CLASES || h[3] > 30000 || h[3] % 3 ||
-            (h[4] && h[4] != CP_NFORMAS)) goto mal;
-        p->nodo = h[0]; p->cat = h[1]; p->clase = h[2]; p->nverts = h[3];
-        p->v = malloc((size_t)p->nverts * sizeof *p->v);
-        if (!p->v || !cp_leer(f, p->v, (size_t)p->nverts * sizeof *p->v)) goto mal;
-        for (uint32_t k = 0; k < p->nverts; k++)
-            for (int j = 0; j < 4; j++) if (p->v[k].j[j] >= 19) goto mal;
-        if (h[4]) {
-            const size_t n = (size_t)h[4] * p->nverts * 3 * sizeof *p->d;
-            p->d = malloc(n);
-            if (!p->d || !cp_leer(f, p->d, n)) goto mal;
+    if (!CP.tabla || !CP.t || !CP.p || !CP.orden || !CP.mapa) goto mal;
+    memset(CP.orden, 0xFF, tabla_m);
+    memset(CP.mapa, 0xFF, tabla_m);
+    for (uint32_t m = 0; m < CP.nmodelos; m++) {
+        char nombre[24];
+        snprintf(nombre, sizeof nombre, "%u.p11m", numero[m]);
+        if (!cp_abrir(&cuerpo, dir, nombre) || cuerpo.pspm.n < 4) goto mal;
+        const uint8_t *r = cuerpo.pspm.p, *fin = r + cuerpo.pspm.n;
+        const uint32_t nr = cp_u32(r);
+        r += 4;
+        if (nr > CP_MAX) goto mal;
+        static uint32_t visto[CP_MAX][3];
+        for (uint32_t pos = 0; pos < nr; pos++) {
+            if (fin - r < 36) goto mal;
+            const uint32_t lib = cp_u32(r);
+            const int32_t sec = (int32_t)cp_u32(r + 4);
+            const uint8_t *reg = r + 8;
+            const uint32_t nodo = cp_u32(reg), cat = cp_u32(reg + 4), vsz = cp_u32(reg + 12);
+            const uint32_t nv = cp_u32(reg + 16), nslots = cp_u32(reg + 20);
+            if (nslots > 8 || !vsz || vsz > 64 || nv > 4096) goto mal;
+            const uint32_t largo = 28 + nslots * 52 + nv * vsz, paso = 8 + largo + (-(nv * vsz) & 3);
+            if ((size_t)(fin - r) < paso) goto mal;
+            visto[pos][0] = nodo; visto[pos][1] = cat; visto[pos][2] = 0;
+            for (uint32_t q = 0; q < pos; q++)
+                if (visto[q][0] == nodo && visto[q][1] == cat) visto[pos][2]++;
+            /* el mismo trozo (bytes y repeticion dentro del cuerpo) vale para varios cuerpos */
+            const uint64_t h = cp_fnv(reg, largo);
+            uint32_t k = 0;
+            while (k < CP.ntrozos && !(clave[k].h == h && clave[k].rep == visto[pos][2])) k++;
+            if (k == CP.ntrozos) {
+                if (k == CP_MAX) goto mal;
+                cp_trozo *t = &CP.t[k];
+                clave[k].h = h; clave[k].rep = visto[pos][2];
+                t->nodo = nodo; t->cat = cat; t->vtype = cp_u32(reg + 8); t->vsize = vsz; t->nverts = nv;
+                t->nslots = nslots; t->mano = cp_u32(reg + 24);
+                for (uint32_t s = 0; s < nslots; s++) {
+                    memcpy(&t->slot[s], reg + 28 + s * 52, sizeof t->slot[s]);
+                    if (t->slot[s].hueso >= 19) goto mal;
+                }
+                for (uint32_t i = 0; i < nv; i++) {
+                    const uint8_t *raw = reg + 28 + nslots * 52 + (size_t)i * vsz;
+                    cp_hash *e = cp_slot(cp_fnv(raw, vsz));
+                    if (!e->h) { e->h = cp_fnv(raw, vsz); if (++usados > CP.tabla_n / 2) goto mal; }
+                    e->mask[k >> 6] |= 1ull << (k & 63);
+                    /* posicion (int16 x3, al final del vertice): los dorsales y escudos la copian */
+                    const uint64_t hp = cp_fnv(raw + vsz - 6, 6);
+                    e = cp_slot(hp);
+                    if (!e->h) { e->h = hp; if (++usados > CP.tabla_n / 2) goto mal; }
+                }
+                CP.ntrozos++;
+            }
+            int pieza = -1;
+            if (lib == 1) {
+                if (sec < 0 || sec >= manos.npiezas) goto mal;
+                pieza = cp_guardar(&manos.piezas[sec]);
+            } else if (lib == 2) {
+                if (sec >= cuerpo.npiezas) goto mal;
+                pieza = sec < 0 ? cp_guardar(&guantes.piezas[0]) : cp_juntar(&guantes.piezas[0], &cuerpo.piezas[sec]);
+            } else if (sec >= 0) {
+                if (sec >= cuerpo.npiezas) goto mal;
+                pieza = cp_guardar(&cuerpo.piezas[sec]);
+            }
+            CP.orden[(size_t)m * CP_MAX + k] = (int16_t)pos;
+            CP.mapa[(size_t)m * CP_MAX + k] = (int16_t)pieza;
+            r += paso;
         }
+        free(cuerpo.raw);
     }
-    for (uint32_t i = 0; i < CP.nmodelos * CP.ntrozos; i++)
-        if (CP.mapa[i] >= (int)CP.npiezas) goto mal;
-    fclose(f);
-    fprintf(stderr, "[cuerpo] %s: %u modelos, %u trozos PSP, %u piezas PS2\n", path, CP.nmodelos,
+    /* de filas de CP_MAX a filas de ntrozos */
+    for (uint32_t m = 1; m < CP.nmodelos; m++) {
+        memmove(CP.orden + (size_t)m * CP.ntrozos, CP.orden + (size_t)m * CP_MAX, CP.ntrozos * sizeof *CP.orden);
+        memmove(CP.mapa + (size_t)m * CP.ntrozos, CP.mapa + (size_t)m * CP_MAX, CP.ntrozos * sizeof *CP.mapa);
+    }
+    free(manos.raw);
+    free(guantes.raw);
+    fprintf(stderr, "[cuerpo] %s: %u cuerpos, %u trozos PSP, %u piezas PS2\n", dir, CP.nmodelos,
             CP.ntrozos, CP.npiezas);
     return 1;
 mal:
-    if (f) fclose(f);
-    fprintf(stderr, "[cuerpo] paquete no valido o ilegible: %s (se deja el cuerpo PSP)\n", path);
+    fprintf(stderr, "[cuerpo] modelos no validos o ilegibles: %s (se deja el cuerpo PSP)\n", dir);
     return 0;
 }
 

@@ -48,6 +48,7 @@ bloque.
 | 8 | `BOUNDS` | Caja envolvente y esfera por LOD (para culling y selección de LOD) |
 | 9 | `META` | Nombre, origen (ID de PES 2011 PSP, o fuente PS2/PC/PES 2021), autor, hash del origen, notas |
 | 10 | `SHADER` | Permutación/parámetros del shader propio y hashes de compatibilidad de pipeline |
+| 11 | `PSPM` | Cuerpos PS2: trozos PSP que sustituye el modelo, en su orden de dibujo: `u32 n` + registros `u32 archivo` (0 este, 1 `manos_deformables.p11m`, 2 `guantes_portero_deformables.p11m` + puño de este), `i32 sección` (-1 ninguna), `7I` (nodo, categoría, vtype, tamaño de vértice, nº vértices, slots, hueso de mano), slots `u32 hueso` + inversa de bind `12f`, bytes de vértice PSP, relleno a 4 |
 
 Reglas de `GEOM`/`SKEL`: los índices de hueso y los pesos se validan en el conversor
 (pesos normalizados, máximo de influencias por vértice 4 si se usa skinning). Los LODs se

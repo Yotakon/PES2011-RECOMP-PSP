@@ -35,6 +35,9 @@ Sustituir el motor por uno propio en este orden: **1) GPU**, con motor gráfico 
 3. **Antes de compilar**, reescribe `NOTAS.md` (no acumules versiones anteriores): `apk.yml` lo publica como notas de la release.
 4. **Un commit por entrega:** une los commits locales sin subir en uno, con el mismo criterio.
 5. No presentes como comprobado lo que no se haya probado.
+## Formato de modelos
+- Todo modelo que se añada (caras, cabellos, cuerpos, estadios) va en `.p11m` (`docs/p11m-formato.md`; bloques nuevos si hace falta). No se crean formatos propios aparte.
+
 ## Datos en Android
 - Todo dato que la app lea o escriba (ajustes, opciones, caché, partidas, paquetes) va en la carpeta `PES2011Recomp`; en ninguna otra.
 
