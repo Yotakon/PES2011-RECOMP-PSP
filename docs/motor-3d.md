@@ -351,3 +351,11 @@ montaje, piezas, caja y proporciones): `docs/modelo-jugador-proceso.md`.
   de `ge_vk.c` (variante `PROG_P11VK3D`). Misma matemática que los del GE, por paridad de píxel.
 - El GE sigue interpretando las listas, gestionando texturas y estado y haciendo los borrados.
 - `PES11_P11VK_3D=0` devuelve el 3D al GE.
+
+### Fase 2: emparejamiento de caras y pelos PSP y PS2 (2026-12-28)
+
+La entrada N de `0TEXT.cpk` (PSP) es la entrada N-33 de `0_text.afs` (PS2): caras PSP 1534-3100
+(1567/1567) y pelos PSP 3601-5200 (1600/1600) contienen todas las posiciones del modelo PS2.
+Comprobación: `tools/verificar_mapa_caras.py`. Pendiente: reconocer cada dibujo en el juego,
+sustituirlo por el modelo PS2 con su misma matriz de cabeza y decidir cómo llegan los modelos al
+dispositivo (no están en el APK).
