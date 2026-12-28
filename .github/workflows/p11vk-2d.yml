@@ -38,7 +38,7 @@ jobs:
       - name: GE contra P11VK
         run: |
           set -eu
-          export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          if [ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi
           mkdir -p build/run build/2d/tex
           (cd build && PES11_DISC_ISO="$RUNNER_TEMP/ULUS10553.iso" PES11_GPU=1 PES11_GE_SCALE=1 \
             PES2011_BENCH_VBLANK=3100 PES2011_SHOTS=3000 PES11_GE_DUMP=2d/d.ged PES11_GE_DUMP_AT=3000 \
