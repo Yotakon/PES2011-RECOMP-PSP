@@ -628,8 +628,8 @@ static void frame_pacing(void) {
         const int ms = (int)(wall / 1000000ull);
         if (ms > g_worst_ms) g_worst_ms = ms;
         if (ms > 50) g_hitches++;
-        if (ms >= g_slow_ms) {
-            pes11_audio_boost(ms > 50 ? 3 : 2);
+        if (ms >= g_slow_ms) pes11_audio_boost(ms > 50 ? 3 : 2);
+        if (ms >= 25 || ms >= g_slow_ms) {      /* el desglose incluye un cuadro perdido a 60 Hz */
             if (g_slow_shown < 12) {
                 g_slow_shown++;
                 fprintf(stderr, "[slow] %.1f ms: juego %.1f, espera GE %.1f, GE %.1f (escena %u); "
