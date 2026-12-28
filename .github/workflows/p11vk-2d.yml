@@ -40,7 +40,7 @@ jobs:
           set -eu
           if [ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi
           mkdir -p build/run build/2d/tex
-          (cd build && PES11_DISC_ISO="$RUNNER_TEMP/ULUS10553.iso" PES11_GPU=1 PES11_GE_SCALE=1 \
+          (cd build && PES11_P11VK_2D=0 PES11_DISC_ISO="$RUNNER_TEMP/ULUS10553.iso" PES11_GPU=1 PES11_GE_SCALE=1 \
             PES2011_BENCH_VBLANK=3100 PES11_SHOT_FLIP_AT=3001 PES11_SHOT_FLIP_PATH=2d/ge.ppm PES11_GE_DUMP=2d/d.ged PES11_GE_DUMP_AT=3000 \
             PES11_GE_DUMP_N=1 PES11_GE_DUMP_TEX=2d/tex timeout 600 run/pes2011_vk \
             datos/ULUS10553_EBOOT.BIN 60 > 2d/juego.log 2>&1) || { tail -n 40 build/2d/juego.log; exit 1; }
@@ -59,6 +59,28 @@ jobs:
           print("diferencia maxima:", max(max(p) for p in px))
           h = Image.new("RGB", (480 * 3, 272)); h.paste(a, (0, 0)); h.paste(b, (480, 0)); h.paste(d.point(lambda v: min(255, v * 16)), (960, 0))
           h.resize((2880, 544), Image.NEAREST).save("build/2d/comparacion.png")
+          PY
+      - name: 2D en vivo (GE contra P11VK)
+        run: |
+          set -eu
+          if [ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]; then export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json; fi
+          pad="1500:0x4000,2400:0x4000,3600:0x8"
+          for k in 0 1 2 3 4 5; do pad="$pad,$((6000 + k * 1800)):0x4000"; done
+          for v in 0 1; do
+            mkdir -p build/live$v/run
+            (cd build/live$v && PES11_P11VK_2D=$v PES11_DISC_ISO="$RUNNER_TEMP/ULUS10553.iso" PES11_GPU=1 PES11_GE_SCALE=1 \
+              PES2011_BENCH_VBLANK=18000 PES2011_SHOTS=600 PES2011_PAD="$pad" timeout 900 ../run/pes2011_vk \
+              ../datos/ULUS10553_EBOOT.BIN 800 > juego.log 2>&1) || { tail -n 40 build/live$v/juego.log; exit 1; }
+          done
+          grep "p11vk 2D" build/live1/juego.log
+          python3 - <<'PY'
+          import glob, os, sys
+          from PIL import Image, ImageChops
+          fs = sorted(os.path.basename(p) for p in glob.glob("build/live0/run/shot-*.ppm"))
+          bad = [f for f in fs if ImageChops.difference(Image.open("build/live0/run/" + f).convert("RGB"),
+                                                        Image.open("build/live1/run/" + f).convert("RGB")).getbbox()]
+          print(f"{len(fs) - len(bad)}/{len(fs)} capturas identicas; distintas: {bad}")
+          sys.exit(1 if bad or not fs else 0)
           PY
       - uses: actions/upload-artifact@v4
         if: always()

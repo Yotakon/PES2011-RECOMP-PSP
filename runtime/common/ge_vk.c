@@ -412,7 +412,8 @@ typedef struct {
 
 enum { PROG_ATEST = 1, PROG_FAST = 2, PROG_COUNT = 4,
        PROG_CULL_BACK = 4, PROG_CULL_FRONT = 8,
-       PROG_PULL = 16, PROG_STRIP = 32, PROG_FAN = 64 };  /* pipeline state, in vk_key.variant: the saved key lists keep their size */
+       PROG_PULL = 16, PROG_STRIP = 32, PROG_FAN = 64,
+       PROG_P11VK = 128 };              /* shaders 2D de P11VK (runtime/render/shaders/ui2d.*) */  /* pipeline state, in vk_key.variant: the saved key lists keep their size */
 
 typedef struct {
     VkCommandPool pool;
@@ -466,6 +467,7 @@ static struct {
     VkPipelineLayout pl;
     VkDescriptorPool dpool;
     VkShaderModule vs, fs, vs_pull;
+    VkShaderModule ui_vs, ui_vs_pull, ui_fs;     /* P11VK 2D */
     VkShaderModule tex_cs;           /* GPU texture decode (ge_tex.comp) */
     VkDescriptorSetLayout tex_dsl;
     VkPipelineLayout tex_pl;
@@ -1302,10 +1304,12 @@ void pes11_vk_set_cache(const char *path) {
     free(g_pc_preload); g_pc_preload = NULL; g_pc_preload_len = 0;
     if (!path || !*path) { g_pc_path[0] = 0; return; }
     uint32_t h = 2166136261u;
-    const uint32_t *w[6] = { ge_vert_spv, ge_frag_spv, ov_vert_spv, ov_frag_spv, ge_pull_vert_spv, ge_tex_comp_spv };
-    const size_t n[6] = { sizeof ge_vert_spv, sizeof ge_frag_spv, sizeof ov_vert_spv, sizeof ov_frag_spv,
-                          sizeof ge_pull_vert_spv, sizeof ge_tex_comp_spv };
-    for (int k = 0; k < 6; k++) {
+    const uint32_t *w[9] = { ge_vert_spv, ge_frag_spv, ov_vert_spv, ov_frag_spv, ge_pull_vert_spv, ge_tex_comp_spv,
+                             ui2d_vert_spv, ui2d_frag_spv, ui2d_pull_vert_spv };
+    const size_t n[9] = { sizeof ge_vert_spv, sizeof ge_frag_spv, sizeof ov_vert_spv, sizeof ov_frag_spv,
+                          sizeof ge_pull_vert_spv, sizeof ge_tex_comp_spv,
+                          sizeof ui2d_vert_spv, sizeof ui2d_frag_spv, sizeof ui2d_pull_vert_spv };
+    for (int k = 0; k < 9; k++) {
         const uint8_t *b = (const uint8_t *)w[k];
         for (size_t i = 0; i < n[k]; i++) { h ^= b[i]; h *= 16777619u; }
     }
@@ -1388,8 +1392,8 @@ static VkPipeline vk_pipeline_make(const vk_key *k) {
     VkSpecializationInfo sp = { 2, me, sizeof spec, spec };
     const int pull = (k->variant & PROG_PULL) != 0;
     VkPipelineShaderStageCreateInfo st[2] = { { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO }, { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO } };
-    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT; st[0].module = pull ? G.vs_pull : G.vs; st[0].pName = "main";
-    st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; st[1].module = G.fs; st[1].pName = "main"; st[1].pSpecializationInfo = &sp;
+    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT; st[0].module = (k->variant & PROG_P11VK) ? (pull ? G.ui_vs_pull : G.ui_vs) : pull ? G.vs_pull : G.vs; st[0].pName = "main";
+    st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; st[1].module = (k->variant & PROG_P11VK) ? G.ui_fs : G.fs; st[1].pName = "main"; st[1].pSpecializationInfo = &sp;
     VkVertexInputBindingDescription bd = { 0, sizeof(gl_vert), VK_VERTEX_INPUT_RATE_VERTEX };
     VkVertexInputAttributeDescription ad[7] = {
         { 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0 },
@@ -1904,6 +1908,12 @@ int pes11_ge_gl_enable(int scale) {
     VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.tex_cs));
     mi.codeSize = sizeof ge_frag_spv; mi.pCode = ge_frag_spv;
     VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.fs));
+    mi.codeSize = sizeof ui2d_vert_spv; mi.pCode = ui2d_vert_spv;
+    VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.ui_vs));
+    mi.codeSize = sizeof ui2d_pull_vert_spv; mi.pCode = ui2d_pull_vert_spv;
+    VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.ui_vs_pull));
+    mi.codeSize = sizeof ui2d_frag_spv; mi.pCode = ui2d_frag_spv;
+    VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.ui_fs));
     mi.codeSize = sizeof ov_vert_spv; mi.pCode = ov_vert_spv;
     VKOK(vkCreateShaderModule(G.dev, &mi, NULL, &G.ov_vs));
     mi.codeSize = sizeof ov_frag_spv; mi.pCode = ov_frag_spv;
@@ -2043,7 +2053,32 @@ typedef struct {
     int pull;                        /* 1: indexed draw of raw vertices decoded by ge_pull.vert */
     int pull_through;                /* pull in through mode: screen coords and raw uv */
     int topo;                        /* pull topology: 0 triangle list, 1 strip, 2 fan */
+    int p11vk;                       /* 1: capa 2D rasterizada por P11VK */
 } gl_state;
+
+/* Capa 2D en vivo por P11VK (PES11_P11VK_2D=0 la devuelve al GE). Las primitivas through cuyo
+ * estado no esta cubierto siguen por el GE y se cuentan por motivo; no se aproximan. */
+enum { UI_P11VK, UI_CLEAR, UI_TEXFUNC, UI_MIP, UI_BLEND, UI_ATEST, UI_N };
+static uint64_t g_ui_count[UI_N];
+static int p11vk_2d_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("PES11_P11VK_2D"); on = !(e && *e == '0'); }
+    return on;
+}
+static int p11vk_2d_why(const gl_state *st) {
+    if (st->clear) return UI_CLEAR;
+    if (st->tex && st->tex_func != 0) return UI_TEXFUNC;
+    if (st->tex && st->mip) return UI_MIP;
+    if (st->blend && !(st->blend_a == 2 && st->blend_b == 3 && st->blend_eq == 0)) return UI_BLEND;
+    if (st->atest && st->atest_func != 6) return UI_ATEST;
+    return UI_P11VK;
+}
+static void p11vk_2d_mark(gl_state *st, int through) {
+    st->p11vk = through && p11vk_2d_on() && p11vk_2d_why(st) == UI_P11VK;
+}
+static void p11vk_2d_tally(const gl_state *st, int through) {
+    if (through && p11vk_2d_on()) g_ui_count[p11vk_2d_why(st)]++;
+}
 /* PES11_GL_TIMING=1: wall time spent in each stage of gl_flush, printed every
  * 300 presents. The way to find which GL call a mobile driver stalls on. */
 #include <time.h>
@@ -2350,7 +2385,7 @@ static void gl_run(VkCommandBuffer cb, vk_rs *rs, const gl_cmd *cmd) {
     memset(&k, 0, sizeof k);
     k.variant = (st->atest || !(g_glx & GLX_OPAQUE) ? PROG_ATEST : 0) | (fast ? PROG_FAST : 0) |
                 (st->cull == 1 ? PROG_CULL_BACK : st->cull == 2 ? PROG_CULL_FRONT : 0) |
-                (st->pull ? PROG_PULL : 0) |
+                (st->pull ? PROG_PULL : 0) | (st->p11vk ? PROG_P11VK : 0) |
                 (st->pull && st->topo == 1 ? PROG_STRIP : st->pull && st->topo == 2 ? PROG_FAN : 0);
     vk_pc pc;
     memset(&pc, 0, sizeof pc);
@@ -3097,6 +3132,7 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
 
     if (!from_cache) {
         gl_settle_opaque(&st, NULL, 0, vopaque);
+        p11vk_2d_mark(&st, st.pull_through);
         g_pullc.settled[vopaque] = st;
         g_pullc.settled_ok[vopaque] = 1;
         pst = &st;
@@ -3104,6 +3140,7 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
         if (!g_pullc.settled_ok[vopaque]) {
             g_pullc.settled[vopaque] = *bst;
             gl_settle_opaque(&g_pullc.settled[vopaque], NULL, 0, vopaque);
+            p11vk_2d_mark(&g_pullc.settled[vopaque], g_pullc.settled[vopaque].pull_through);
             g_pullc.settled_ok[vopaque] = 1;
         }
         pst = &g_pullc.settled[vopaque];
@@ -3191,6 +3228,7 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
     if (idx16) g_nidx16 = idx_start + need_idx; else g_nidx32 = idx_start + need_idx;
     if (merge) g_cmds[g_ncmds - 1].count += need_idx;      /* already compared above */
     else       gl_cmd_push(pst, idx_start, need_idx, cmd_base, vsz, idx16, 0);
+    p11vk_2d_tally(pst, pst->pull_through);
     g_pullc.last_ncmds = (int)g_ncmds;
     g_pullc.last_vopaque = vopaque;
     G.pull_prims++; G.pull_idx += need_idx; G.pull_raw += raw_bytes;
@@ -3268,6 +3306,8 @@ GE_STAGE static void gl_draw(const draw_ctx *c, uint32_t type, uint32_t n) {
 #undef PUT
     if (count) {
         gl_settle_opaque(&st, out, count, 0);
+        p11vk_2d_mark(&st, through);
+        p11vk_2d_tally(&st, through);
         gl_cmd_push(&st, g_nverts, count, 0, 0, 0, 1);
         g_nverts += count;
     }
@@ -3751,6 +3791,11 @@ static void gl_report(FILE *f) {
                 (unsigned long long)G.prims, (unsigned long long)G.draws, (unsigned long long)G.tex_uploads,
                 (unsigned long long)G.target_switches, (unsigned long long)G.tick,
                 G.wide_max * G.scale, 272 * G.scale, G.wide, G.wide_max, G.npipes);
+        fprintf(f, "p11vk 2D (%s): %llu primitivas; por el GE: borrado %llu, funcion de textura %llu, mipmap %llu, "
+                "mezcla %llu, alpha test %llu\n", p11vk_2d_on() ? "activo" : "apagado",
+                (unsigned long long)g_ui_count[UI_P11VK], (unsigned long long)g_ui_count[UI_CLEAR],
+                (unsigned long long)g_ui_count[UI_TEXFUNC], (unsigned long long)g_ui_count[UI_MIP],
+                (unsigned long long)g_ui_count[UI_BLEND], (unsigned long long)g_ui_count[UI_ATEST]);
         fprintf(f, "ge gpu targets:");
         for (int i = 0; i < GL_MAX_TARGETS; i++)
             if (G.target[i].valid) fprintf(f, " 0x%06X", G.target[i].addr);
