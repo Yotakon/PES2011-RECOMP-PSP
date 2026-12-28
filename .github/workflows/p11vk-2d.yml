@@ -1,0 +1,71 @@
+name: P11VK 2D
+# Paridad de la capa 2D: GE (Vulkan/lavapipe) contra P11VK en la pantalla de idioma.
+on:
+  workflow_dispatch:
+  push:
+    branches: [p11vk-2d]
+jobs:
+  paridad:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Yotakon/PES-PSP
+          ref: PES2011PSP
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: build/datos
+          sparse-checkout: |
+            ULUS10553_EBOOT.BIN
+            OVER.cpk
+          sparse-checkout-cone-mode: false
+      - name: Herramientas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build clang zlib1g-dev python3-pil glslang-tools libvulkan-dev mesa-vulkan-drivers
+      - name: ISO
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: gh release download 2011 --pattern ULUS10553.iso --dir "$RUNNER_TEMP" -R Yotakon/PES-PSP
+      - name: Compilar
+        run: |
+          set -eu
+          tools/gen.sh build/datos/ULUS10553_EBOOT.BIN build/datos/OVER.cpk > /tmp/build.log 2>&1 || { tail -n 40 /tmp/build.log; exit 1; }
+          tools/build_vk_headless.sh --jobs "$(nproc)" --no-pin > /tmp/build.log 2>&1 || { tail -n 40 /tmp/build.log; exit 1; }
+          { cmake -S runtime/render -B build/render -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C build/render; } > /tmp/build.log 2>&1 || { tail -n 40 /tmp/build.log; exit 1; }
+      - name: GE contra P11VK
+        run: |
+          set -eu
+          export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          mkdir -p build/run build/2d/tex
+          (cd build && PES11_DISC_ISO="$RUNNER_TEMP/ULUS10553.iso" PES11_GPU=1 PES11_GE_SCALE=1 \
+            PES2011_BENCH_VBLANK=3100 PES2011_SHOTS=3000 PES11_GE_DUMP=2d/d.ged PES11_GE_DUMP_AT=3000 \
+            PES11_GE_DUMP_N=1 PES11_GE_DUMP_TEX=2d/tex timeout 600 run/pes2011_vk \
+            datos/ULUS10553_EBOOT.BIN 60 > 2d/juego.log 2>&1) || { tail -n 40 build/2d/juego.log; exit 1; }
+          python3 tools/ui_ge_a_p11m.py build/2d/d.ged build/2d/ui.p11m --tex-dir build/2d/tex --mvp build/2d/ui.mvp | tee build/2d/conv.txt
+          D=$(sed -n 's/^dither=//p' build/2d/conv.txt)
+          build/render/render_test build/2d/ui.p11m build/2d/p11vk.ppm --width 480 --height 272 \
+            --mvp-file build/2d/ui.mvp --light 0 --no-cloth --fondo 0,0,0,1 --ge-dither "$D"
+          cp build/run/shot-03000.ppm build/2d/ge.ppm
+          python3 - <<'PY'
+          from PIL import Image, ImageChops
+          a = Image.open("build/2d/ge.ppm").convert("RGB"); b = Image.open("build/2d/p11vk.ppm").convert("RGB")
+          assert a.size == b.size == (480, 272), (a.size, b.size)
+          d = ImageChops.difference(a, b)
+          px = list(d.getdata())
+          for u in (0, 8, 16):
+              print(f"pixeles con diferencia maxima <= {u}: {sum(max(p) <= u for p in px)}/{len(px)}")
+          print("diferencia maxima:", max(max(p) for p in px))
+          h = Image.new("RGB", (480 * 3, 272)); h.paste(a, (0, 0)); h.paste(b, (480, 0)); h.paste(d.point(lambda v: min(255, v * 16)), (960, 0))
+          h.resize((2880, 544), Image.NEAREST).save("build/2d/comparacion.png")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p11vk-2d
+          retention-days: 3
+          path: |
+            build/2d/comparacion.png
+            build/2d/conv.txt

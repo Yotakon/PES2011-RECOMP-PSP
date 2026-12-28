@@ -139,7 +139,7 @@ def layout(d):
     return lay
 
 
-def f32(b, o):
+def rd_f32(b, o):
     return struct.unpack_from("<f", b, o)[0]
 
 
@@ -158,14 +158,14 @@ def dec_vert(d, lay, raw):
         else:
             v["p"] = [struct.unpack_from("<h", raw, lay["pos"] + 2 * k)[0] / 32768.0 for k in range(3)]
     elif pos == 3:
-        v["p"] = [f32(raw, lay["pos"] + 4 * k) for k in range(3)]
+        v["p"] = [rd_f32(raw, lay["pos"] + 4 * k) for k in range(3)]
     if tc == 1:
         v["uv"] = [raw[lay["tc"]] / (1.0 if thr else 128.0), raw[lay["tc"] + 1] / (1.0 if thr else 128.0)]
     elif tc == 2:
         u, w = struct.unpack_from("<HH", raw, lay["tc"])
         v["uv"] = [u / (1.0 if thr else 32768.0), w / (1.0 if thr else 32768.0)]
     elif tc == 3:
-        v["uv"] = [f32(raw, lay["tc"]), f32(raw, lay["tc"] + 4)]
+        v["uv"] = [rd_f32(raw, lay["tc"]), rd_f32(raw, lay["tc"] + 4)]
     if col == 4:
         c = struct.unpack_from("<H", raw, lay["col"])[0]
         v["col"] = ((c & 31) * 255 // 31, ((c >> 5) & 63) * 255 // 63, ((c >> 11) & 31) * 255 // 31, 255)
@@ -187,14 +187,14 @@ def dec_vert(d, lay, raw):
             elif wt == 2:
                 ws.append(struct.unpack_from("<H", raw, lay["wt"] + 2 * k)[0] / 32768.0)
             else:
-                ws.append(f32(raw, lay["wt"] + 4 * k))
+                ws.append(rd_f32(raw, lay["wt"] + 4 * k))
         v["w"] = ws
     if nrm == 1:
         v["n"] = [struct.unpack_from("<b", raw, lay["nrm"] + k)[0] / 127.0 for k in range(3)]
     elif nrm == 2:
         v["n"] = [struct.unpack_from("<h", raw, lay["nrm"] + 2 * k)[0] / 32767.0 for k in range(3)]
     elif nrm == 3:
-        v["n"] = [f32(raw, lay["nrm"] + 4 * k) for k in range(3)]
+        v["n"] = [rd_f32(raw, lay["nrm"] + 4 * k) for k in range(3)]
     return v
 
 
