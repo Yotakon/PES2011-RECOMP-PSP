@@ -38,6 +38,7 @@ static struct {
     /* por [modelo de cuerpo][trozo]: posicion en su orden de dibujo (-1 = no lo lleva) y pieza PS2 */
     int16_t *orden, *mapa;
     cp_trozo *t;
+    uint32_t vtipos[CP_MAX], nvtipos;   /* formatos de vertice distintos de los trozos */
     cp_pieza *p;
     cp_hash *tabla;
     uint32_t tabla_n;                  /* potencia de 2 */
@@ -198,7 +199,7 @@ static int cp_guardar(const cp_pieza *p) {
     return (int)CP.npiezas++;
 }
 
-/* Guante deformable seguido del puno del cuerpo (que no se deforma) en una sola pieza. */
+/* Guante o mano deformable seguidos del puno o banda del cuerpo (que no se deforma) en una sola pieza. */
 static int cp_juntar(const cp_pieza *g, const cp_pieza *puno) {
     cp_pieza p = *g;
     p.nverts = g->nverts + puno->nverts;
@@ -294,12 +295,19 @@ static int cp_cargar(const char *dir) {
                     e = cp_slot(hp);
                     if (!e->h) { e->h = hp; if (++usados > CP.tabla_n / 2) goto mal; }
                 }
+                uint32_t x = 0;
+                while (x < CP.nvtipos && CP.vtipos[x] != t->vtype) x++;
+                if (x == CP.nvtipos) CP.vtipos[CP.nvtipos++] = t->vtype;
                 CP.ntrozos++;
             }
             int pieza = -1;
             if (lib == 1) {
                 if (sec < 0 || sec >= manos.npiezas) goto mal;
                 pieza = cp_guardar(&manos.piezas[sec]);
+            } else if ((lib & 0xFF) == 3) {          /* mano (indice en lib>>8) y banda de muneca */
+                if ((int)(lib >> 8) >= manos.npiezas || !manos.piezas[lib >> 8].d ||
+                    sec < 0 || sec >= cuerpo.npiezas) goto mal;
+                pieza = cp_juntar(&manos.piezas[lib >> 8], &cuerpo.piezas[sec]);
             } else if (lib == 2) {
                 if (sec >= cuerpo.npiezas) goto mal;
                 pieza = sec < 0 ? cp_guardar(&guantes.piezas[0]) : cp_juntar(&guantes.piezas[0], &cuerpo.piezas[sec]);
@@ -389,10 +397,186 @@ static void cp_adelantar(void) {
     for (int i = 0; i < 12; i++) S.view[i] *= k;
 }
 
+static void cp_compartido(vshared *sh, const draw_ctx *c) {
+    sh->su = sh->sv = 1.0f; sh->ou = sh->ov = 0.0f;
+    sh->tw = (float)c->tex.w; sh->th = (float)c->tex.h;
+    sh->ambient = (S.cmd[C_MATAMBIENT] & 0xFFFFFFu) | ((S.cmd[C_MATALPHA] & 0xFFu) << 24);
+    sh->screen = 0;
+    sh->fog = c->fog;
+    sh->lit = (int)(S.cmd[C_LIGHTING] & 1) && !c->clear;
+    if (sh->lit) vshared_lights(sh);
+    else {
+        sh->nlights = 0; sh->mat_update = 0; sh->alpha = 0.0f; sh->nsign = 1.0f;
+        for (int k = 0; k < 3; k++)
+            sh->emissive[k] = sh->ambient_g[k] = sh->mat_amb[k] = sh->mat_dif[k] = 0.0f;
+    }
+    if (c->fog) {
+        for (int k = 0; k < 4; k++)
+            sh->fog_z[k] = S.view[2] * S.world[k * 3] + S.view[5] * S.world[k * 3 + 1] +
+                          S.view[8] * S.world[k * 3 + 2] + (k == 3 ? S.view[11] : 0.0f);
+        sh->fog_end = f24(S.cmd[C_FOGEND]);
+        sh->fog_scale = f24(S.cmd[C_FOGSCALE]);
+    }
+    vshared_matrix(sh);
+}
+
+/* Vertice para el vertex pull: formato del GE con 8 pesos, uv, normal y posicion en float; el
+ * shader mezcla los huesos, ilumina y aplica la niebla. Una primitiva admite 8 huesos: la pieza
+ * se parte en lotes, indexados. */
+typedef struct { float w[8], uv[2], n[3], p[3]; } cp_gv;
+#define CP_GVT (3u | 3u << 5 | 3u << 7 | 3u << 9 | 7u << 14 | 2u << 11)
+typedef struct { uint32_t vert, nverts, idx, nidx; uint8_t nh, h[8]; } cp_lote;
+typedef struct {
+    int hecho, nl;
+    cp_lote *l;
+    cp_gv *v;
+    uint32_t *origen;            /* vertice de la pieza del que sale cada uno (formas) */
+    uint16_t *ix;
+} cp_malla;
+static cp_malla cp_mallas[CP_MAX][2];          /* [1]: sin los triangulos de piel bajo el puno */
+
+static const cp_malla *cp_malla_de(uint32_t i) {
+    const cp_pieza *p = &CP.p[i];
+    const int bajo_puno = CP.puno > 0.0f && p->clase == 0;
+    cp_malla *m = &cp_mallas[i][bajo_puno];
+    if (m->hecho) return m;
+    m->v = malloc((size_t)p->nverts * sizeof *m->v);
+    m->origen = malloc((size_t)p->nverts * sizeof *m->origen);
+    m->ix = malloc((size_t)p->nverts * sizeof *m->ix);
+    m->l = malloc((size_t)(p->nverts / 3 + 1) * sizeof *m->l);
+    if (!m->v || !m->origen || !m->ix || !m->l) return NULL;
+    uint32_t nv = 0, ni = 0;
+    cp_lote *l = NULL;
+    for (uint32_t k = 0; k + 2 < p->nverts; k += 3) {
+        const cp_vert *t = &p->v[k];
+        if (bajo_puno && fabsf(t[0].p[0]) >= CP.puno && fabsf(t[1].p[0]) >= CP.puno &&
+            fabsf(t[2].p[0]) >= CP.puno)
+            continue;
+        uint8_t nuevos[12];
+        int nn = 0;
+        for (int a = 0; a < 3; a++)
+            for (int j = 0; j < 4; j++) {
+                if (t[a].w[j] == 0.0f) continue;
+                int ya = 0;
+                for (int h = 0; l && h < l->nh; h++) ya |= l->h[h] == t[a].j[j];
+                for (int h = 0; h < nn; h++) ya |= nuevos[h] == t[a].j[j];
+                if (!ya) nuevos[nn++] = t[a].j[j];
+            }
+        if (l && !l->nidx && l->nh + nn > 8) return NULL;    /* un triangulo con mas de 8 huesos */
+        if (!l || l->nh + nn > 8) {                  /* lote nuevo: se recuentan sus huesos */
+            l = &m->l[m->nl++];
+            l->vert = nv; l->idx = ni; l->nverts = l->nidx = 0; l->nh = 0;
+            k -= 3;
+            continue;
+        }
+        for (int h = 0; h < nn; h++) l->h[l->nh++] = nuevos[h];
+        for (int a = 0; a < 3; a++) {
+            const cp_vert *s = &t[a];
+            cp_gv g;
+            memset(&g, 0, sizeof g);
+            for (int j = 0; j < 4; j++) {
+                if (s->w[j] == 0.0f) continue;
+                for (int h = 0; h < l->nh; h++)
+                    if (l->h[h] == s->j[j]) g.w[h] += s->w[j];
+            }
+            memcpy(g.uv, s->uv, sizeof g.uv);
+            memcpy(g.n, s->n, sizeof g.n);
+            memcpy(g.p, s->p, sizeof g.p);
+            uint32_t q = 0;
+            for (; q < l->nverts; q++) {             /* mismo vertice y mismas formas */
+                if (memcmp(&m->v[l->vert + q], &g, sizeof g)) continue;
+                const uint32_t o = m->origen[l->vert + q];
+                int igual = 1;
+                for (int f = 0; p->d && f < CP_NFORMAS; f++)
+                    igual &= !memcmp(p->d + 3 * ((size_t)f * p->nverts + o),
+                                     p->d + 3 * ((size_t)f * p->nverts + k + a), 3 * sizeof *p->d);
+                if (igual) break;
+            }
+            if (q == l->nverts) {
+                m->v[nv] = g;
+                m->origen[nv++] = k + (uint32_t)a;
+                l->nverts++;
+            }
+            m->ix[ni++] = (uint16_t)q;
+            l->nidx++;
+        }
+    }
+    m->hecho = 1;
+    return m;
+}
+
+/* El estado ya esta puesto (identidad como mundo). 0 si no se pudo por GPU. */
+static int cp_dibujar_gpu(uint32_t i) {
+    if (!G.on || !pull_wanted() || xf_wanted() < 2) return 0;
+    static cp_gv formas[30000];
+    const cp_pieza *p = &CP.p[i];
+    const cp_malla *m = cp_malla_de(i);
+    if (!m) return 0;
+    S.cmd[C_VTYPE] = CP_GVT;
+    vformat f;
+    vformat_decode(S.cmd[C_VTYPE], &f);
+    if (f.size != (int)sizeof(cp_gv)) return 0;
+    for (int n = 0; n < m->nl; n++) {
+        const cp_lote *l = &m->l[n];
+        if (!l->nidx) continue;
+        memset(S.bone, 0, sizeof S.bone);
+        for (int h = 0; h < l->nh; h++) {
+            if (!(CP.hay_hueso >> l->h[h] & 1)) continue;
+            for (int r = 0; r < 3; r++)              /* 3x4 por filas a columnas del GE */
+                for (int c = 0; c < 4; c++) S.bone[h * 12 + c * 3 + r] = CP.hueso[l->h[h]][r * 4 + c];
+        }
+        g_state_ver++;
+        draw_ctx c;
+        if (!draw_setup(&c)) return 1;
+        vshared sh;
+        cp_compartido(&sh, &c);
+        pvw_matrix(g_xf_m);
+        const cp_gv *v = m->v + l->vert;
+        if (p->d) {                                  /* como el juego: base + suma de peso x forma */
+            memcpy(formas, v, (size_t)l->nverts * sizeof *v);
+            for (uint32_t q = 0; q < l->nverts; q++) {
+                const uint32_t o = m->origen[l->vert + q];
+                const cp_vert *s = &p->v[o];
+                int lado = 0;                        /* los dos guantes van en una pieza: manda el hueso */
+                for (int j = 0; j < 4; j++) if (s->w[j] > 0.0f && s->j[j] == 18) lado = 1;
+                const float *w = CP.pesos + lado * CP_NFORMAS;
+                for (int fo = 0; fo < CP_NFORMAS; fo++) {
+                    if (w[fo] == 0.0f) continue;
+                    const float *d = p->d + 3 * ((size_t)fo * p->nverts + o);
+                    for (int e = 0; e < 3; e++) formas[q].p[e] += w[fo] * d[e];
+                }
+            }
+            v = formas;
+        }
+        g_pull_host = (const uint8_t *)v;
+        g_pull_pesos_float = 1;
+        g_xf_prim = 0;
+        g_xf_bone = -1;
+        const int ok = gl_draw_pull(&c, 3, l->nidx, &f, &sh, 2, (const uint8_t *)(m->ix + l->idx));
+        g_pull_host = NULL;
+        g_pull_pesos_float = 0;
+        pull_cache_drop();
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
+static void cp_estado(uint32_t i) {
+    const cp_pieza *p = &CP.p[i];
+    S = CP.hay_propio[i] ? CP.propio[i] : CP.estado[p->clase];
+    g_clut_gen++; g_state_ver++;
+    static const float ident[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 };
+    memcpy(S.world, ident, sizeof S.world);
+    S.cmd[C_TEXSCALEU] = S.cmd[C_TEXSCALEV] = cp_reg_f(1.0f);
+    S.cmd[C_TEXOFFSETU] = S.cmd[C_TEXOFFSETV] = 0;
+}
+
 static void cp_pieza_dibujar(uint32_t i) {
     static uint8_t buf[30000 * 32];
     const cp_pieza *p = &CP.p[i];
     if (!CP.hay_propio[i] && !CP.hay_clase[p->clase]) return;
+    cp_estado(i);
+    if (cp_dibujar_gpu(i)) return;
     uint32_t n = 0;
     for (uint32_t k = 0; k < p->nverts; k++) {
         const cp_vert *v = &p->v[k];
@@ -427,38 +611,14 @@ static void cp_pieza_dibujar(uint32_t i) {
         memcpy(buf + n++ * 32, out, 32);
     }
     /* Estado del GE de la primitiva PSP de la pieza (o de su clase), con vertices en float ya en mundo. */
-    S = CP.hay_propio[i] ? CP.propio[i] : CP.estado[p->clase];
-    g_clut_gen++; g_state_ver++;
-    static const float ident[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 };
-    memcpy(S.world, ident, sizeof S.world);
+    cp_estado(i);
     S.cmd[C_VTYPE] = 3u | 3u << 5 | 3u << 7;     /* uv, normal y posicion float */
-    S.cmd[C_TEXSCALEU] = S.cmd[C_TEXSCALEV] = cp_reg_f(1.0f);
-    S.cmd[C_TEXOFFSETU] = S.cmd[C_TEXOFFSETV] = 0;
     vformat f;
     vformat_decode(S.cmd[C_VTYPE], &f);
     draw_ctx c;
     if (f.size != 32 || !draw_setup(&c)) return;
     vshared sh;
-    sh.su = sh.sv = 1.0f; sh.ou = sh.ov = 0.0f;
-    sh.tw = (float)c.tex.w; sh.th = (float)c.tex.h;
-    sh.ambient = (S.cmd[C_MATAMBIENT] & 0xFFFFFFu) | ((S.cmd[C_MATALPHA] & 0xFFu) << 24);
-    sh.screen = 0;
-    sh.fog = c.fog;
-    sh.lit = (int)(S.cmd[C_LIGHTING] & 1) && !c.clear;
-    if (sh.lit) vshared_lights(&sh);
-    else {
-        sh.nlights = 0; sh.mat_update = 0; sh.alpha = 0.0f; sh.nsign = 1.0f;
-        for (int k = 0; k < 3; k++)
-            sh.emissive[k] = sh.ambient_g[k] = sh.mat_amb[k] = sh.mat_dif[k] = 0.0f;
-    }
-    if (c.fog) {
-        for (int k = 0; k < 4; k++)
-            sh.fog_z[k] = S.view[2] * S.world[k * 3] + S.view[5] * S.world[k * 3 + 1] +
-                          S.view[8] * S.world[k * 3 + 2] + (k == 3 ? S.view[11] : 0.0f);
-        sh.fog_end = f24(S.cmd[C_FOGEND]);
-        sh.fog_scale = f24(S.cmd[C_FOGSCALE]);
-    }
-    vshared_matrix(&sh);
+    cp_compartido(&sh, &c);
     g_xf_prim = 0;
     g_xf_bone = -1;
     for (uint32_t k = 0; k < n; k++) vertex_transform(&f, buf + k * 32, &sh, c.textured, &g_verts[k]);
@@ -528,6 +688,10 @@ static int cp_prim(uint32_t type, uint32_t count) {
     const uint8_t *ip = f.idx ? ge_host_ptr(S.iaddr, count * (f.idx == 1 ? 1u : f.idx == 2 ? 2u : 4u)) : NULL;
     int es = count >= 3 && count <= 4096 && f.morph == 1 && f.size <= 64 && (type == 3 || type == 4) &&
              (!f.idx || ip);
+    /* Solo los formatos de los trozos PSP pueden casar: el resto de la escena no se resume. */
+    uint32_t x = 0;
+    while (x < CP.nvtipos && CP.vtipos[x] != vt) x++;
+    es = es && x < CP.nvtipos;
     for (uint32_t i = 0; es && i < count; i++) {
         uint32_t idx = i;
         if (f.idx == 1) idx = ip[i];

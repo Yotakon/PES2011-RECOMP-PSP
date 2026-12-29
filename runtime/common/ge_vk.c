@@ -5,7 +5,7 @@
  * The front half -- gl_draw: vertices, state, command merging, gl_settle_opaque --
  * stays in ge.c; the back half is Vulkan:
  *
- *   targets     a VkImage (RGBA8) + a D16 depth image + a framebuffer per guest framebuffer address; one
+ *   targets     a VkImage (RGBA8) + a D16 (D32 with the PS2 body) depth image + a framebuffer per guest framebuffer address; one
  *               render pass (LOAD/STORE) for all of them; a pass per run of commands on one target
  *   pipelines   made on demand, keyed by blend / depth / mask / shader variant; viewport, scissor and the
  *               blend constant are dynamic. ATEST and FAST_MOD are specialization constants.
@@ -638,7 +638,10 @@ static int vk_ensure(VkBuffer *b, VkDeviceMemory *m, void **map, VkDeviceSize *h
 }
 
 #define COLOR_FMT VK_FORMAT_R8G8B8A8_UNORM
-#define DEPTH_FMT VK_FORMAT_D16_UNORM
+/* D16 como la PSP (dorsales y escudos empatan en profundidad con la camiseta). Con el cuerpo PS2,
+ * 32 bits: a distancia D16 no separa su piel de la ropa que la cubre. */
+static int cp_on(void);                                /* ge_cuerpo.c */
+#define DEPTH_FMT (cp_on() ? VK_FORMAT_D32_SFLOAT : VK_FORMAT_D16_UNORM)
 
 static int gl_make_target(gl_target *t, int w, int h) {
     memset(t, 0, sizeof *t);
@@ -3052,7 +3055,8 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
     if (span > 0xFFFFFFFFull || raw_bytes64 > GL_MAX_RAW) return 0;
     const uint32_t raw_bytes = (uint32_t)raw_bytes64;
     const uint32_t vaddr = S.vaddr + vmin * (uint32_t)ostride;
-    const uint8_t *vp = ge_host_ptr(vaddr, (uint32_t)span);
+    /* g_pull_host: vertices que no estan en la RAM del juego (cuerpo PS2, ge_cuerpo.c). */
+    const uint8_t *vp = g_pull_host ? g_pull_host + vmin * (size_t)ostride : ge_host_ptr(vaddr, (uint32_t)span);
     if (!vp) return 0;
 
     gl_state st;

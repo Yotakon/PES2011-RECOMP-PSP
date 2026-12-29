@@ -1106,6 +1106,8 @@ static int g_xf_last1 = -1, g_xf_last1_mode;   /* the last block, to share it wh
 static int g_xf_backend;
 static int g_xf_env = -1;
 static int g_pull_env = -1;
+static const uint8_t *g_pull_host;
+static uint32_t g_pull_pesos_float;   /* cuerpo PS2: el shader no cuantiza sus pesos */   /* vertices del host para el vertex pull */
 static float g_xf_m[16];
 
 /* PES11_GPU_PULL=0: decode the raw PSP vertices on the CPU as before (PES11_GPU_PULL on by default). */
@@ -1215,7 +1217,7 @@ GE_STAGE static int xf_block_new(const vshared *sh, int has_col, int mode, const
                       ((uint32_t)(vf->wt & 15) << 16));
     xf_put_u(b, 263, textured ? 1u : 0u);
     xf_put_u(b, 264, vstride); xf_put_u(b, 265, ambient);
-    xf_put_u(b, 266, 0); xf_put_u(b, 267, 0);
+    xf_put_u(b, 266, g_pull_pesos_float); xf_put_u(b, 267, 0);
     b[268] = sh->su; b[269] = sh->ou; b[270] = sh->sv; b[271] = sh->ov;
     b[272] = sh->tw; b[273] = sh->th; b[274] = 0.0f; b[275] = 0.0f;
     /* The same state as the primitive before (same model, same player, same lights) shares the block:

@@ -33,7 +33,7 @@ layout(set = 1, binding = 0) uniform DrawData {
     vec4 mode;
     uvec4 vfmt0;        // pos, tc, col, nrm offsets
     uvec4 vfmt1;        // wt offset, weight count, packed types, textured
-    uvec4 vfmt2;        // compact stride, ambient colour bits, 0, 0
+    uvec4 vfmt2;        // compact stride, ambient colour bits, float weights, 0
     vec4 uvx;           // texture scale/offset u, v
     vec4 uvt;           // texture size w, h
 } dd;
@@ -131,17 +131,32 @@ void main() {
             else if (wtype == 2u) wf = float(u16at(wo + uint(i) * 2u)) / 32768.0;
             else if (wtype == 3u) wf = f32at(wo + uint(i) * 4u);
             int q = wf <= 0.0 ? 0 : wf >= 1.992 ? 255 : int(wf * 128.0 + 0.5);
-            w[i] = float(q) / 255.0;
+            w[i] = dd.vfmt2.z != 0u ? wf : float(q) / 255.0;
         }
-        const float KW = 255.0 / 128.0;
+        const float KW = dd.vfmt2.z != 0u ? 1.0 : 255.0 / 128.0;
         vec3 qn = sn;
-        sp = vec3(0.0); sn = vec3(0.0);
-        for (int i = 0; i < 8; i++) {
-            float wi = w[i] * KW;
-            if (wi == 0.0) continue;
-            vec4 c0 = dd.bone[i * 4 + 0], c1 = dd.bone[i * 4 + 1], c2 = dd.bone[i * 4 + 2], c3 = dd.bone[i * 4 + 3];
-            sp += wi * (x * c0.xyz + y * c1.xyz + z * c2.xyz + c3.xyz);
-            sn += wi * (qn.x * c0.xyz + qn.y * c1.xyz + qn.z * c2.xyz);
+        if (dd.vfmt2.z != 0u) {
+            // Cuerpo PS2: pesos y normal float, en el mismo orden que el camino por CPU de ge_cuerpo.c
+            // (primero se mezclan las matrices y despues se aplican).
+            vec3 m0 = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0), m3 = vec3(0.0);
+            for (int i = 0; i < 8; i++) {
+                if (w[i] == 0.0) continue;
+                m0 += w[i] * dd.bone[i * 4 + 0].xyz; m1 += w[i] * dd.bone[i * 4 + 1].xyz;
+                m2 += w[i] * dd.bone[i * 4 + 2].xyz; m3 += w[i] * dd.bone[i * 4 + 3].xyz;
+            }
+            sp = x * m0 + y * m1 + z * m2 + m3;
+            sn = nx * m0 + ny * m1 + nz * m2;
+            float ls = length(sn);
+            if (ls > 0.0) sn /= ls;
+        } else {
+            sp = vec3(0.0); sn = vec3(0.0);
+            for (int i = 0; i < 8; i++) {
+                float wi = w[i] * KW;
+                if (wi == 0.0) continue;
+                vec4 c0 = dd.bone[i * 4 + 0], c1 = dd.bone[i * 4 + 1], c2 = dd.bone[i * 4 + 2], c3 = dd.bone[i * 4 + 3];
+                sp += wi * (x * c0.xyz + y * c1.xyz + z * c2.xyz + c3.xyz);
+                sn += wi * (qn.x * c0.xyz + qn.y * c1.xyz + qn.z * c2.xyz);
+            }
         }
     }
     vec4 p = through ? vec4(x, y, z, 1.0) : mat4(dd.xm[0], dd.xm[1], dd.xm[2], dd.xm[3]) * vec4(sp, 1.0);
