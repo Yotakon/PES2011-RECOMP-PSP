@@ -1024,3 +1024,42 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - **Manos y guantes por posicion (2026-12-28, regla del usuario):** portero = solo el guante deformable (6246 bloques 2/3), sin manos ni guantes de frio; jugador de campo = mano deformable (6246 bloques 0/1) y, si su ajuste lo pide, guantes de frio (paleta de piel +6). No se cargan las manos fijas del cuerpo (`0x65 c2/c32`) ni el guante estatico `0x7b c01/c31`.
 - **Cuerpo PS2 en partido (2026-12-28, PC, opcional):** con `PES11_CUERPO_PS2=assets/body` (un `.p11m` por cuerpo mas `manos_deformables.p11m` y `guantes_portero_deformables.p11m`; `tools/cuerpo_ps2_pack.py`, datos del juego, no se versiona) `runtime/common/ge_cuerpo.c` dibuja las piezas PS2 en lugar de las PSP que pide el juego, con sus texturas. Se empaquetan 68 modelos (PSP 1218-1290, PS2 N-33; fuera 1221, 1222, 1225, 1226 y 1227, sin pareja PS2 verificada): el modelo de cada jugador sale de los trozos que dibuja el juego, con el orden de dibujo de cada modelo. Portero: la pieza PSP `0x7b c01` (guante con puno) se cambia por el guante deformable PS2 (6246 bloques 2/3, misma textura) mas el puno `0x7b c31` del cuerpo PS2 (la union coincide en posicion y pesos). En el portero no se dibuja la piel que queda entera de la entrada del puno hacia la mano (solo guante y puno). Dorsales y escudos copian vertices PSP: se dibujan tras camiseta/pantalon, adelantados 24 u y sin escribir profundidad. Probado en PC hasta la formacion (Manchester United - Austria), incluido el portero. Guantes de invierno: salen solos en la mano PS2 porque toma la textura que pone el juego (probado forzando el ajuste en el codigo generado, despues restaurado). Mano deformable: el juego mezcla 9 formas por mano (base + suma de peso x diferencia); un enganche de `tools/hooks.txt` en el dibujo de cada jugador (0x08824480), que deja en la lista un NOP con sus 18 pesos, y el motor aplica la misma suma a la mano PS2 (6246), con sus posiciones intermedias. Visto en PC en la salida al campo (gesto cambiando) y en el himno (mano plana fija). El guante deformable del portero (6246 bloques 2/3) se mezcla igual, cada mano con sus 9 pesos; los pesos llegan en partido, pero en las tomas probadas los guantes quedan casi ocultos y la deformacion se reviso dibujando sus 9 formas fuera del juego. Los trozos sin pieza PS2 (bandera, brazalete) se mezclan con lo que tienen debajo: se dibujan al cerrar el jugador, despues de las piezas PS2 y adelantados (antes salian antes que la camiseta y dejaban un borde oscuro); la bandera queda igual que en PSP. Linea del borde de las mangas: comparada con PSP, sale igual (viene de la textura del kit). Cuello: probado sin cuello (Austria) y con cuello (Manchester United); el PS2 coincide con el de PSP en los dos. Android: el enganche ya va en el generado y la app activa el cuerpo PS2 si encuentra sus `.p11m` en `PES2011Recomp/assets/body`; sin probar en telefono.
 - **Cuerpo PS2 en GPU (2026-12-29):** se dibuja por el camino pull (`p3d_pull.vert` en P11VK 3D, `ge_pull.vert` en el GE); con la marca `vfmt2.z` usa pesos y normales float y mezcla las matrices en el mismo orden que la CPU. Profundidad D32 solo con el cuerpo PS2 activo (con D16 la piel atravesaba la ropa de lejos). Comparado con el dibujo por CPU en el cuadro 62000: 0 pixeles con diferencia >24 a 1440x816; sin cuerpo PS2, capturas identicas. Rendimiento sin medir en telefono.
+
+## 2026-12-29: un solo archivo de configuración
+
+`PES2011Recomp/ajustes.txt` sustituye a `mando.txt`, `graficos.txt`, `controles.txt`, `iso.txt`, `sonido.txt` y
+`lan_nombre.txt`. `env.txt` (líneas `PES11_*=valor`) sigue aparte; `log.txt` es el registro.
+
+## 2026-12-29: tela en partido (rama `p11vk-2d`)
+
+- `PES11_TELA=1` (junto a `PES11_CUERPO_PS2`): `runtime/common/ge_tela.c` usa `runtime/render/cloth.c` sobre las
+  piezas PS2 que dibuja cada jugador (camiseta y pantaloneta, colisión con la piel). Apagada por defecto.
+- PC hasta el cuadro 55000 (túnel, salida e himno): 23 instancias, 0 accesos erróneos, dorsales y escudos sin
+  cortes en las capturas revisadas. CPU del hilo GE en la corrida: 20,7 s sin tela, 113,1 s con tela.
+- Falta: bajar el coste (tela en GPU), revisar juego y repeticiones, probar en teléfono.
+- Las animaciones de PS2 no se incluyen (decisión del usuario, 2026-12-29).
+
+## 2026-12-29: tela en la GPU (`ge_tela_vk.h`, `shaders/tela.comp`)
+- `PES11_TELA=1` simula en compute; `PES11_TELA_CPU=1` en CPU; `PES11_TELA_CHECK=2` compara cada paso partiendo del mismo estado, `=1` acumulado.
+- PC (lavapipe, hasta vb 41000): paso a paso, peor diferencia 0,10 unidades (0,24 mm), 0 por encima de 0,5. CPU del GE: 7,8 s sin tela, 37,8 s con tela en CPU, 9,0 s en GPU.
+- Acumulado, GPU y CPU se separan en algunos nodos (hasta 27,7 unidades): la colision es discontinua; CPU contra CPU con q movido 1e-4 se separa mas (37,5).
+- Tras un corte, los 60 pasos de asentado tambien van en GPU (660 despachos en ese cuadro).
+- Los valores de la fisica vienen de PES 6 y no estan contrastados con PES 2011. Sin probar en telefono.
+
+## 2026-12-29: coste de la tela (`PES11_TELA_COSTE=1`)
+- PC x86, hasta vb 62000 (GPU emulada por lavapipe: sus ms no valen para el telefono).
+- CPU por cuadro, planos cercanos (~14 jugadores): cuerpo PS2 sin tela 0,4-0,9 ms; con tela en GPU 1,7-2,9 ms; simulando en CPU 43-60 ms antes y 16-23 ms con la rejilla de 8.
+- Por subpaso y jugador (CPU, celda 32): normales 8 us, muelle 14, aristas 42, colision 286. Celda 32 -> 8: de ~266 a ~25 triangulos por nodo.
+- Rejilla de 8 contra fuerza bruta: 885 de 20 M nodos distintos (>0,05 u). GPU contra CPU: 1 paso de 6000 por encima de 0,5 u (14 u).
+- Asentado tras corte: 60 subpasos en el mismo cuadro (hasta 105 jugadores en 600 vblanks): posible tiron. Sin resolver.
+- Penetracion (829 muestras): la piel sola ya cruza 15,3 aristas-piel y 11,5 aristas-tela por muestra; con simulacion 11,8 y 13,0; la simulacion lleva 2,0 nodos a traves de piel y 1,7 a traves de tela. Sin corregir.
+
+## 2026-12-29: PES 2011 PSP no tiene simulacion de tela
+- En 20 000 dibujos de jugador (hasta vb 62000) la camiseta y la pantaloneta de PSP usan siempre los mismos 374 indices con vertices identicos a los del disco: solo las mueven los huesos.
+- Por tanto no hay amortiguacion ni alcance de PSP que extraer; los de `cloth.c` son de PES 6. La tela sigue apagada por defecto (`PES11_TELA=1`).
+- No comprobado: que ningun hueso reciba un ajuste por codigo ademas de la animacion.
+
+## 2026-12-29: ajuste alternativo de tela (`PES11_TELA_FX=1`)
+
+- Valores por defecto de Cloth FX 1.3.1 (mod de PES 2021 de Kris1982, sobre cloth-render de Alex10); detalle y conversiones en `runtime/render/cloth.c`. No son datos de Konami; la interpretacion de unidades es nuestra.
+- PC: en nativa apenas se distingue del ajuste anterior; GPU/CPU en 34000 pasos, 1 por encima de 0.5 unidades (14.7). Sin probar en dispositivo.

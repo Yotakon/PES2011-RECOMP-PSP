@@ -155,7 +155,8 @@ static void on_vblank(void) {
     }
     if (next && v >= next) { psp_ctrl_set((uint32_t)held, 128, 128); until = v + 8; next = 0; }
     else if (until && v >= until) { psp_ctrl_set(0, 128, 128); until = 0; }
-    if (every > 0 && v % every == 0) {
+    const char *desde = getenv("PES2011_SHOTS_FROM");     /* para videos: no guardar lo anterior */
+    if (every > 0 && v % every == 0 && (!desde || v >= strtoull(desde, NULL, 0))) {
         char path[64];
         snprintf(path, sizeof path, "run/shot-%05llu.ppm", v);
         pes11_ge_capture(path, psp_display_framebuffer(), psp_display_stride(), psp_display_format());

@@ -16,7 +16,7 @@ y pares explícitos para pruebas en localhost).
   (`sceNetAdhocPdp*`), Matching (`sceNetAdhocMatching*`) y stubs de Inet/Apctl/PTP (no usados por
   Ad hoc). Protocolo de cable propio sobre UDP con magic **`P11N2`**; instancias ajenas no lo
   interpretan. El saludo incluye el **nombre del dispositivo** (16 caracteres ASCII, elegido en el
-  lanzador; `PES11_NET_NAME`/`lan_nombre.txt` en escritorio).
+  lanzador; `PES11_NET_NAME`/`ajustes.txt` (`lan_nombre`) en escritorio).
 - Transporte en LAN: socket UDP (por defecto puerto **27620**, `PES11_NET_PORT` para cambiarlo),
   saludos `P11N2` de adhocctl cada 500 ms a difusión/difusión dirigida y a `PES11_NET_PEERS`
   (`ip[:puerto],...` para pruebas en localhost), y paquetes propios para PDP (tipo 2), Matching
@@ -39,7 +39,7 @@ y pares explícitos para pruebas en localhost).
 - **Panel Configuración LAN** en el lanzador (`LauncherActivity.java`): la casilla del menú es
   **Online** con icono de globo terráqueo (reescrita en `launcher_ui.png`; antes decía «Mods» con un puzle), y
   abre «CONFIGURACIÓN LAN» con el nombre del dispositivo editable arriba a la derecha (diálogo con
-  teclado; se guarda en `lan_nombre.txt`), los pasos (Partido → Ad hoc o Leyendas → Ad hoc, Crear
+  teclado; se guarda en `ajustes.txt` (`lan_nombre`)), los pasos (Partido → Ad hoc o Leyendas → Ad hoc, Crear
   sala/Buscar salón) y los botones **Iniciar juego** y **Volver** alineados en dos casillas de
   420 px centradas igual que **Actualizar**/**Volver** del panel de actualización.
 - **Leyendas**: el menú «Leyendas» está verificado (entrada y submenús); sus modos («Partido con

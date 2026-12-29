@@ -1,2 +1,3 @@
-- Gráficos: la imagen del juego (2D y 3D) la dibuja en vivo el motor propio P11VK; desactivable con `PES11_P11VK_2D=0` y `PES11_P11VK_3D=0`; modelo de cuerpo de jugador de PS2 opcional, con manos y guantes deformables (en Android se activa al poner sus `.p11m` en `PES2011Recomp/assets/body`).
-- Datos: ajustes, opciones y caché de la app quedan en la carpeta `PES2011Recomp`.
+- Gráficos: simulación de tela opcional en camiseta y pantaloneta del cuerpo de PS2, calculada en GPU (desactivada por defecto; `PES11_TELA=1` en `env.txt`), con ajuste alternativo tomado de Cloth FX 1.3.1 de Kris1982, basado en cloth-render de Alex10 (`PES11_TELA_FX=1`). Probada en PC; sin probar en dispositivo y puede atravesar el cuerpo.
+- Datos: la configuración del menú en un solo archivo, `ajustes.txt` (`env.txt` aparte).
+- Diagnóstico: medición del coste del cuerpo y la tela (`PES11_TELA_COSTE=1`).

@@ -1,0 +1,220 @@
+#version 450
+// La tela de runtime/render/cloth.c en la GPU: substep(), unskin() y collide_project(), en el mismo
+// orden de operaciones. Todos los jugadores de un envio van en un despacho por pasada (Y = trabajo).
+// La pasada 7 suma el desplazamiento de cada nodo a los vertices ya copiados para dibujar.
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) buffer Arena { uint a[]; };
+layout(std430, set = 0, binding = 1) buffer Raw { uint r[]; };
+layout(push_constant) uniform PC {
+    uint pasada;    // 0 cargar, 1 normales y longitudes, 2 muelle, 3 aristas, 4 aplicar aristas, 5 cuerpo y velocidad, 6 a reposo, 7 vertices
+    uint k;         // subpaso 1..pasos
+    uint tabla;     // palabra de la tabla de trabajos; en la 7: base en r
+    uint b, c, n;   // pasada 7: nodos de cada vertice, desplazamientos, vertices
+} pc;
+
+const uint PALABRAS = 64u;
+const float HZ = 1.7, ZETA = 0.11, RANGE_M = 0.14, INERTIA = 0.55, PI = 3.14159265358979;
+const float CELDA = 8.0, MARGEN = 0.75;
+const float FX_CORTE_Y = 439.5;   // PES11_TELA_FX: valores de Cloth FX 1.3.1 (ver cloth.c, parametros)
+
+uint jb;
+uint U(uint o) { return a[jb + o]; }
+float F(uint o) { return uintBitsToFloat(a[jb + o]); }
+float f1(uint at) { return uintBitsToFloat(a[at]); }
+vec3 v3(uint at) { return vec3(f1(at), f1(at + 1u), f1(at + 2u)); }
+void set3(uint at, vec3 v) { a[at] = floatBitsToUint(v.x); a[at + 1u] = floatBitsToUint(v.y); a[at + 2u] = floatBitsToUint(v.z); }
+
+// estado del jugador
+uint Q(uint i)   { return U(10u) + i * 3u; }
+uint QV(uint i)  { return U(10u) + U(0u) * 3u + i * 3u; }
+uint OLD(uint i) { return U(10u) + U(0u) * 6u + i * 3u; }
+uint NR(uint i)  { return U(10u) + U(0u) * 9u + i * 3u; }
+uint OFF(uint i) { return U(10u) + U(0u) * 12u + i * 3u; }
+uint TN(uint t)  { return U(10u) + U(0u) * 15u + t * 3u; }
+uint LEN(uint j) { return U(10u) + U(0u) * 15u + U(2u) * 3u + j; }
+uint D(uint j)   { return U(10u) + U(0u) * 15u + U(2u) * 3u + U(1u) + j * 3u; }
+// entradas del cuadro: desde, hasta, acc, lin(9), q, qv
+uint DESDE(uint i) { return U(11u) + i * 3u; }
+uint HASTA(uint i) { return U(11u) + U(0u) * 3u + i * 3u; }
+uint ACC(uint i)   { return U(11u) + U(0u) * 6u + i * 3u; }
+uint LIN(uint i)   { return U(11u) + U(0u) * 9u + i * 9u; }
+uint Q0(uint i)    { return U(11u) + U(0u) * 18u + i * 3u; }
+uint QV0(uint i)   { return U(11u) + U(0u) * 21u + i * 3u; }
+
+vec3 x0(uint i) {
+    float f = U(3u) == 0u ? 1.0 : float(pc.k) / float(U(3u));
+    vec3 from = v3(DESDE(i)), to = v3(HASTA(i));
+    return from + (to - from) * f;
+}
+float peso(uint i) { return f1(U(12u) + i * 4u + 3u); }
+
+void normal_y_longitud(uint i) {
+    if (i < U(2u)) {
+        uint tri = U(13u) + i * 3u;
+        uint i0 = a[tri], i1 = a[tri + 1u], i2 = a[tri + 2u];
+        vec3 p = x0(i0), u = x0(i1) - p, v = x0(i2) - p;
+        set3(TN(i), cross(u, v));
+    }
+    if (i < U(1u)) {
+        uint e = U(15u) + i * 2u;
+        vec3 d = x0(a[e]) - x0(a[e + 1u]);
+        a[LEN(i)] = floatBitsToUint(sqrt(dot(d, d)));
+    }
+}
+
+void muelle(uint i) {
+    uint nn = U(0u), adj = U(14u);
+    vec3 n = vec3(0.0);
+    uint first = a[adj + i], last = a[adj + i + 1u], lista = adj + nn + 1u;
+    float winding = F(7u);
+    for (uint k = first; k < last; k++) n += winding * v3(TN(a[lista + k]));
+    float l = sqrt(dot(n, n));
+    n /= l > 1e-9 ? l : 1e-9;
+    set3(NR(i), n);
+    vec3 q = v3(Q(i)), qv = v3(QV(i));
+    set3(OLD(i), q);
+    float wt = peso(i);
+    if (wt <= 0.02) return;
+    vec3 p0 = v3(U(12u) + i * 4u);
+    vec3 air = vec3(F(9u), F(17u), F(18u));
+    vec3 up = vec3(0.0, 1.0, 0.0);
+    float h = F(5u), S = F(6u), speed = F(8u);
+    bool fx = U(63u) != 0u, arriba = p0.y > FX_CORTE_Y;
+    float hz = fx ? (arriba ? 2.5 : 1.0) : HZ, zeta = fx ? (arriba ? 0.3790 : 0.5031) : ZETA;
+    float inercia = fx ? 1.0 : INERTIA, grav = fx && arriba ? 0.7 : 1.0;
+    float om = 2.0 * PI * hz;
+    float run = speed / (4.0 * S) < 1.0 ? speed / (4.0 * S) : 1.0;
+    float na = dot(n, air);
+    bool asentar = U(26u) != 0u;
+    float fase_aire = asentar ? 0.0 : F(31u + pc.k), fase_aleteo = asentar ? 0.0 : F(47u + pc.k);
+    float buzz = 0.25 * abs(na) * sin(fase_aire + p0.x * 0.06 + p0.z * 0.09);
+    float flap = sin(fase_aleteo + p0.y * 0.045 + p0.x * 0.05) * run;
+    vec3 press = na * n * 3.0 + up * (buzz + flap * 1.6 * S - 9.81 * S * grav) + n * (flap > 0.0 ? flap : 0.0) * 2.2 * S;
+    qv += h * (-v3(ACC(i)) * inercia * wt + press * wt - om * om * q - 2.0 * zeta * om * qv);
+    q += h * qv;
+    set3(QV(i), qv);
+    set3(Q(i), q);
+}
+
+void arista(uint j) {
+    uint e = U(15u) + j * 2u;
+    uint i0 = a[e], i1 = a[e + 1u];
+    vec3 d = x0(i1) + v3(Q(i1)) - x0(i0) - v3(Q(i0));
+    float l = sqrt(dot(d, d));
+    float f = (l - f1(LEN(j))) / (l > 1e-9 ? l : 1e-9) * 0.5 * 0.45;
+    set3(D(j), d * f);
+}
+
+void aplicar(uint i) {
+    uint nn = U(0u), adj = U(16u);
+    uint first = a[adj + i], last = a[adj + i + 1u], lista = adj + nn + 1u;
+    vec3 push = vec3(0.0);
+    for (uint k = first; k < last; k++) {
+        int e = int(a[lista + k]);              // +-(arista + 1), en orden de arista
+        vec3 d = v3(D(uint(abs(e) - 1)));
+        if (e > 0) push += d; else push -= d;
+    }
+    float cnt = float(last - first), wt = peso(i);
+    vec3 q = v3(Q(i)), n = v3(NR(i));
+    if (wt > 0.02) q += 1.5 * push / (cnt > 1.0 ? cnt : 1.0);
+    float inward = dot(q, n);
+    if (inward < 0.0) q -= inward * n;
+    float l = sqrt(dot(q, q)), lim = (U(63u) != 0u ? 0.08 : RANGE_M) * F(6u) * wt;
+    if (l > lim) q *= lim / (l > 1e-9 ? l : 1e-9);
+    set3(Q(i), q);
+}
+
+// collide_project: rejilla de triangulos de piel (U(19u): vertices en mundo; U(20u): 14 palabras por
+// triangulo: normal, d, lo, hi, signo, tres vertices; U(21u) cabezas; U(22u) triangulo; U(23u) siguiente)
+vec3 proyectar(vec3 p) {
+    if (U(4u) == 0u) return p;                  // sin rejilla
+    float inv = 1.0 / CELDA;
+    ivec3 c = ivec3(int(floor(p.x * inv)), int(floor(p.y * inv)), int(floor(p.z * inv)));
+    uint h = ((uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u) ^ (uint(c.z) * 83492791u)) & (U(24u) - 1u);
+    for (int e = int(a[U(21u) + h]); e >= 0; e = int(a[U(23u) + uint(e)])) {
+        uint t = U(20u) + a[U(22u) + uint(e)] * 14u;
+        vec3 lo = v3(t + 4u), hi = v3(t + 7u);
+        if (p.x < lo.x - MARGEN || p.x > hi.x + MARGEN || p.y < lo.y - MARGEN || p.y > hi.y + MARGEN ||
+            p.z < lo.z - MARGEN || p.z > hi.z + MARGEN) continue;
+        vec3 n = v3(t);
+        float sd = p.x * n.x + p.y * n.y + p.z * n.z + f1(t + 3u);
+        if (sd >= MARGEN) continue;
+        vec3 va = v3(U(19u) + a[t + 11u] * 3u), vb = v3(U(19u) + a[t + 12u] * 3u), vd = v3(U(19u) + a[t + 13u] * 3u);
+        vec3 pr = p - n * sd;
+        vec3 ca = cross(vb - va, pr - va), cb = cross(vd - vb, pr - vb), cc = cross(va - vd, pr - vd);
+        float sgn = f1(t + 10u);
+        if (sgn * dot(ca, n) >= 0.0 && sgn * dot(cb, n) >= 0.0 && sgn * dot(cc, n) >= 0.0) {
+            float push = MARGEN - sd;
+            p += n * push;
+            continue;
+        }
+        vec3 vs[3] = vec3[3](va, vb, vd);
+        vec3 best = vec3(0.0);
+        float bd2 = 1.0 / 0.0;
+        for (int k = 0; k < 3; k++) {
+            vec3 v0 = vs[k], v1 = vs[(k + 1) % 3];
+            vec3 ed = v1 - v0;
+            float ll = dot(ed, ed), u = 0.0;
+            if (ll > 1e-12) u = clamp(dot(p - v0, ed) / ll, 0.0, 1.0);
+            vec3 cp = v0 + ed * u;
+            vec3 dp = p - cp;
+            float d2 = dot(dp, dp);
+            if (d2 < bd2) { bd2 = d2; best = cp; }
+        }
+        if (bd2 < MARGEN * MARGEN) {
+            float dist = sqrt(bd2);
+            if (dist > 1e-6) p += (p - best) * ((MARGEN - dist) / dist);
+            else p = best + n * MARGEN;
+        }
+    }
+    return p;
+}
+
+void cuerpo_y_velocidad(uint i) {
+    if (peso(i) <= 0.02) return;
+    vec3 q = v3(Q(i)), base = x0(i);
+    q = proyectar(base + q) - base;
+    set3(Q(i), q);
+    set3(QV(i), (q - v3(OLD(i))) / F(5u) * (U(26u) != 0u ? 0.85 : 1.0));
+}
+
+void a_reposo(uint i) {
+    vec3 off = vec3(0.0);
+    if (peso(i) > 0.02) {
+        uint l = LIN(i);
+        float m[9];
+        for (uint k = 0u; k < 9u; k++) m[k] = f1(l + k);
+        vec3 c0 = vec3(m[4] * m[8] - m[5] * m[7], m[5] * m[6] - m[3] * m[8], m[3] * m[7] - m[4] * m[6]);
+        vec3 c1 = vec3(m[7] * m[2] - m[8] * m[1], m[8] * m[0] - m[6] * m[2], m[6] * m[1] - m[7] * m[0]);
+        vec3 c2 = vec3(m[1] * m[5] - m[2] * m[4], m[2] * m[3] - m[0] * m[5], m[0] * m[4] - m[1] * m[3]);
+        float det = m[0] * c0.x + m[1] * c0.y + m[2] * c0.z;
+        vec3 d = v3(Q(i));
+        if (abs(det) >= 1e-12) off = vec3(dot(c0, d), dot(c1, d), dot(c2, d)) / det;
+    }
+    set3(OFF(i), off);
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (pc.pasada == 7u) {                      // vertice del cuerpo PS2: 16 floats, posicion al final
+        if (i >= pc.n) return;
+        uint nodo = a[pc.b + i];
+        if (nodo == 0xFFFFFFFFu) return;
+        uint p = pc.tabla + i * 16u + 13u;
+        for (uint e = 0u; e < 3u; e++)
+            r[p + e] = floatBitsToUint(uintBitsToFloat(r[p + e]) + f1(pc.c + nodo * 3u + e));
+        return;
+    }
+    jb = pc.tabla + gl_WorkGroupID.y * PALABRAS;
+    uint nn = U(0u);
+    if (U(3u) == 0u || pc.k > U(3u)) return;
+    switch (pc.pasada) {
+    case 0u: if (i < nn && U(25u) != 0u) { set3(Q(i), v3(Q0(i))); set3(QV(i), v3(QV0(i))); } break;
+    case 1u: normal_y_longitud(i); break;
+    case 2u: if (i < nn) muelle(i); break;
+    case 3u: if (i < U(1u)) arista(i); break;
+    case 4u: if (i < nn) aplicar(i); break;
+    case 5u: if (i < nn) cuerpo_y_velocidad(i); break;
+    case 6u: if (i < nn) a_reposo(i); break;
+    }
+}

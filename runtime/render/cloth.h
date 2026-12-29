@@ -26,6 +26,32 @@ void p11m_cloth_free(p11m_cloth *c);
  * paso (pose/tiempo nuevos), 0 si no habia que simular. */
 int p11m_cloth_step(p11m_cloth *c, const float *pose, uint64_t vblank);
 
+/* El mismo paso en dos partes, para ejecutarlo en la GPU (ge_tela_vk.h). */
+#define P11M_CLOTH_PASOS 16
+typedef struct {
+    int cargar;                       /* q y qv salen de la CPU (primer paso o corte) */
+    int pasos;                        /* subpasos */
+    int asentar;                      /* tras un corte: SETTLE_STEPS subpasos amortiguados */
+    float h, unit, winding, speed, air[3];
+    float fase_aire[P11M_CLOTH_PASOS], fase_aleteo[P11M_CLOTH_PASOS];
+} p11m_cloth_plan;
+typedef struct {
+    uint32_t nn, ne, nt, ncv, nct, gn, ngrid;
+    const float *pos;                 /* reposo del modelo */
+    const uint32_t *vert;             /* vertice de cada nodo */
+    const float *wt, *nlin;           /* nodos; nlin: nn * 9 */
+    const uint32_t *tri, *edge;       /* nt * 3, ne * 2 */
+    const float *desde, *hasta, *acc; /* nn * 3 */
+    const float *q, *qv;              /* nn * 3 */
+    const float *cp, *tn, *td, *tlo, *thi;
+    const uint32_t *ct;               /* nct * 3 */
+    const int8_t *ct_sign, *cws;
+    const int32_t *ghead, *gtri, *gnext;
+} p11m_cloth_vista;
+int p11m_cloth_preparar(p11m_cloth *c, const float *pose, uint64_t vblank, p11m_cloth_plan *plan);
+void p11m_cloth_ejecutar(p11m_cloth *c, const p11m_cloth_plan *plan);   /* en CPU */
+void p11m_cloth_ver(const p11m_cloth *c, p11m_cloth_vista *v);
+
 /* Acceso para actualizar el buffer de vertices de P11VK. */
 uint32_t p11m_cloth_nv(const p11m_cloth *c);               /* vertices del modelo (subdividido) */
 uint32_t p11m_cloth_nodes(const p11m_cloth *c);

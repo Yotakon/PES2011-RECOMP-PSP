@@ -29,13 +29,28 @@
 #define RANGE_M     0.14f
 #define INERTIA     0.55f
 #define SUB_HZ      120.0f
+
+/* PES11_TELA_FX=1: ajustes por defecto de Cloth FX 1.3.1 (mod de PES 2021 de Kris1982, sobre
+ * cloth-render de Alex10), como referencia; no son datos de Konami. Alcance en m; "return speed"
+ * se toma como Hz; amortiguacion = fraccion de velocidad perdida cada 1/60 s, pasada a zeta:
+ * -ln(1-d)*60/(4*pi*Hz). Camiseta: 0.18, 2.5, gravedad 0.7; pantaloneta: 0.1, 1.0, gravedad 1;
+ * inercia 1 en ambas. */
+#define FX_CORTE_Y  439.5f            /* entre pantaloneta (<=434) y camiseta (>=445) */
+typedef struct { float hz, zeta, range, inertia, grav; } tela_pr;
+static tela_pr parametros(float y) {
+    static int fx = -1;
+    if (fx < 0) { const char *v = getenv("PES11_TELA_FX"); fx = v && *v == '1'; }
+    if (!fx) return (tela_pr){ HZ, ZETA, RANGE_M, INERTIA, 1.0f };
+    return y > FX_CORTE_Y ? (tela_pr){ 2.5f, 0.3790f, 0.08f, 1.0f, 0.7f }
+                          : (tela_pr){ 1.0f, 0.5031f, 0.08f, 1.0f, 1.0f };
+}
 #define SETTLE_STEPS 60
 #define TELEPORT_M  1.0f
 #define STILL_M     0.001f            /* 1 mm */
 #define MAX_CATCHUP 6u                /* vblanks; mas es un corte: se reinicia */
 #define PI          3.14159265358979f
 /* Colision de la tela con la piel del cuerpo por triangulos (nodo 0x65): rejilla espacial. */
-#define COL_CELL    32.0f
+#define COL_CELL 8.0f          /* con 32 cada nodo revisaba ~266 triangulos; con 8, ~25 */
 #define COL_GRID    4096u
 #define COL_MARGIN  0.75f
 
@@ -75,7 +90,7 @@ struct p11m_cloth {
     uint32_t gn, gcap;
 };
 
-typedef struct { float h, t, unit, speed, winding, up[3], air[3]; } cloth_env;
+typedef struct { float h, unit, speed, winding, up[3], air[3], fase_aire, fase_aleteo; } cloth_env;
 
 static int same_pos(const float *a, const float *b) {
     return fabsf(a[0] - b[0]) + fabsf(a[1] - b[1]) + fabsf(a[2] - b[2]) < 0.01f;
@@ -642,21 +657,23 @@ static void substep(p11m_cloth *c, const float (*x0)[3], const float (*acc)[3], 
         for (int k = 0; k < 3; k++) d += (x0[a][k] - x0[b][k]) * (x0[a][k] - x0[b][k]);
         c->len[j] = sqrtf(d);
     }
-    const float h = e->h, om = 2 * PI * HZ, S = e->unit, t = e->t;
+    const float h = e->h, S = e->unit;
     const float run = e->speed / (4 * S) < 1 ? e->speed / (4 * S) : 1;
     for (uint32_t i = 0; i < c->nn; i++) {
         memcpy(c->old[i], c->q[i], sizeof c->old[i]);
         const float wt = c->wt[i];
         if (wt <= 0.02f) continue;
         const float *p0 = c->pos + 3u * (size_t)c->vert[i], *n = c->n[i];
+        const tela_pr pr = parametros(p0[1]);
+        const float om = 2 * PI * pr.hz;
         const float na = n[0] * e->air[0] + n[1] * e->air[1] + n[2] * e->air[2];
-        const float buzz = 0.25f * fabsf(na) * sinf(17 * t + p0[0] * 0.06f + p0[2] * 0.09f);
-        const float flap = sinf(2 * PI * 3.2f * t + p0[1] * 0.045f + p0[0] * 0.05f) * run;
+        const float buzz = 0.25f * fabsf(na) * sinf(e->fase_aire + p0[0] * 0.06f + p0[2] * 0.09f);
+        const float flap = sinf(e->fase_aleteo + p0[1] * 0.045f + p0[0] * 0.05f) * run;
         for (int k = 0; k < 3; k++) {
-            const float press = na * n[k] * 3.0f + e->up[k] * (buzz + flap * 1.6f * S - 9.81f * S) +
+            const float press = na * n[k] * 3.0f + e->up[k] * (buzz + flap * 1.6f * S - 9.81f * S * pr.grav) +
                                 n[k] * (flap > 0 ? flap : 0) * 2.2f * S;
-            c->qv[i][k] += h * (-acc[i][k] * INERTIA * wt + press * wt - om * om * c->q[i][k] -
-                                2 * ZETA * om * c->qv[i][k]);
+            c->qv[i][k] += h * (-acc[i][k] * pr.inertia * wt + press * wt - om * om * c->q[i][k] -
+                                2 * pr.zeta * om * c->qv[i][k]);
             c->q[i][k] += h * c->qv[i][k];
         }
     }
@@ -679,7 +696,7 @@ static void substep(p11m_cloth *c, const float (*x0)[3], const float (*acc)[3], 
                 for (int k = 0; k < 3; k++) q[k] += 1.5f * c->push[i][k] / (c->cnt[i] > 1 ? c->cnt[i] : 1);
             const float in = q[0] * n[0] + q[1] * n[1] + q[2] * n[2];
             if (in < 0) for (int k = 0; k < 3; k++) q[k] -= in * n[k];
-            const float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]), lim = RANGE_M * S * c->wt[i];
+            const float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]), lim = parametros(c->pos[3u * (size_t)c->vert[i] + 1u]).range * S * c->wt[i];
             if (l > lim) for (int k = 0; k < 3; k++) q[k] *= lim / (l > 1e-9f ? l : 1e-9f);
         }
     }
@@ -813,9 +830,11 @@ static void collide_update(p11m_cloth *c, const float *pose) {
  * y lo ajusta a las aristas y al cuerpo sin velocidad (mismo calculo que PES 6; gravedad
  * hacia -Y porque el mundo de P11VK es Y arriba). */
 static void settle(p11m_cloth *c, float unit, float winding) {
-    const float om = 2 * PI * HZ;
-    for (uint32_t i = 0; i < c->nn; i++)
-        if (c->wt[i] > 0.02f) c->q[i][1] = -9.81f * unit * c->wt[i] / (om * om);
+    for (uint32_t i = 0; i < c->nn; i++) {
+        const tela_pr pr = parametros(c->pos[3u * (size_t)c->vert[i] + 1u]);
+        const float om = 2 * PI * pr.hz;
+        if (c->wt[i] > 0.02f) c->q[i][1] = -9.81f * pr.grav * unit * c->wt[i] / (om * om);
+    }
     const cloth_env e = { .h = 1.0f / SUB_HZ, .unit = unit, .winding = winding, .up = { 0, 1, 0 } };
     memset(c->acc, 0, c->nn * sizeof *c->acc);
     for (int j = 0; j < SETTLE_STEPS; j++) {
@@ -850,7 +869,8 @@ static double cl_ms(void) {
     return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
 }
 
-int p11m_cloth_step(p11m_cloth *c, const float *pose, uint64_t vblank) {
+int p11m_cloth_preparar(p11m_cloth *c, const float *pose, uint64_t vblank, p11m_cloth_plan *plan) {
+    memset(plan, 0, sizeof *plan);
     if (!c || !pose || !c->nn) return 0;
     if (c->live && vblank == c->seen) return 0;
     const int cl_time = getenv("PES11_CLOTH_TIME") != NULL;
@@ -891,6 +911,7 @@ int p11m_cloth_step(p11m_cloth *c, const float *pose, uint64_t vblank) {
     c->seen = vblank;
     c->unit = unit; c->winding = winding;
     if (!reset && !moved) { free(heap_pose); return 0; }
+    plan->cargar = c->primed || reset;
     c->primed = 0;
     if (passed > MAX_CATCHUP) { passed = 2; c->moving = 0; }
     c->vblank = vblank;
@@ -906,7 +927,12 @@ int p11m_cloth_step(p11m_cloth *c, const float *pose, uint64_t vblank) {
         c->time = (double)vblank / 60.0;
         memset(c->q, 0, c->nn * sizeof *c->q);
         memset(c->qv, 0, c->nn * sizeof *c->qv);
-        settle(c, unit, winding);
+        for (uint32_t i = 0; i < c->nn; i++) {          /* partida de settle() */
+            const tela_pr pr = parametros(c->pos[3u * (size_t)c->vert[i] + 1u]);
+            const float om = 2 * PI * pr.hz;
+            if (c->wt[i] > 0.02f) c->q[i][1] = -9.81f * pr.grav * unit * c->wt[i] / (om * om);
+        }
+        plan->asentar = 1; plan->pasos = SETTLE_STEPS; plan->h = 1.0f / SUB_HZ;
     } else {
         const float dt = (float)passed / 60.0f;
         float mean[3] = {0, 0, 0};
@@ -920,40 +946,64 @@ int p11m_cloth_step(p11m_cloth *c, const float *pose, uint64_t vblank) {
         c->moving = 1;
         int steps = (int)(dt * SUB_HZ + 0.5f);
         if (steps < 1) steps = 1;
+        if (steps > P11M_CLOTH_PASOS) steps = P11M_CLOTH_PASOS;
         const float h = dt / (float)steps;
-        const float speed = sqrtf(mean[0] * mean[0] + mean[2] * mean[2]);
-        float air[3] = { -mean[0], -mean[1], -mean[2] };
+        plan->pasos = steps; plan->h = h;
+        plan->speed = sqrtf(mean[0] * mean[0] + mean[2] * mean[2]);
+        for (int k = 0; k < 3; k++) plan->air[k] = -mean[k];
         memcpy(c->from, c->t, c->nn * sizeof *c->from);
         memcpy(c->t, c->x, c->nn * sizeof *c->t);
-        float (*at)[3] = malloc(c->nn * sizeof *at);
-        if (at) {
-            double time = c->time;
-            for (int j = 1; j <= steps; j++) {
-                const float f = (float)j / (float)steps;
-                for (uint32_t i = 0; i < c->nn; i++)
-                    for (int k = 0; k < 3; k++)
-                        at[i][k] = c->from[i][k] + (c->t[i][k] - c->from[i][k]) * f;
-                time += h;
-                const cloth_env e = { .h = h, .t = (float)fmod(time, 3600.0), .unit = unit,
-                                      .speed = speed, .winding = winding,
-                                      .up = { 0, 1, 0 },
-                                      .air = { air[0], air[1], air[2] } };
-                substep(c, (const float (*)[3])at, (const float (*)[3])c->acc, &e);
-            }
-            c->time = time;
-            free(at);
+        for (int j = 0; j < steps; j++) {      /* fases ya reducidas: el seno de la GPU pierde precision lejos */
+            c->time += h;
+            const float t = (float)fmod(c->time, 3600.0);
+            plan->fase_aire[j] = fmodf(17 * t, 2 * PI);
+            plan->fase_aleteo[j] = fmodf(2 * PI * 3.2f * t, 2 * PI);
         }
     }
-    const double t3 = cl_time ? cl_ms() : 0.0;
+    plan->unit = unit; plan->winding = winding;
+    if (cl_time) fprintf(stderr, "[cloth_t] prep=%.3f coll=%.3f ms\n", t1 - t0, t2 - t1);
+    free(heap_pose);
+    return 1;
+}
+
+void p11m_cloth_ejecutar(p11m_cloth *c, const p11m_cloth_plan *p) {
+    float (*at)[3] = p->pasos && !p->asentar ? malloc(c->nn * sizeof *at) : NULL;
+    if (p->asentar) settle(c, p->unit, p->winding);
+    for (int j = 1; at && j <= p->pasos; j++) {
+        const float f = (float)j / (float)p->pasos;
+        for (uint32_t i = 0; i < c->nn; i++)
+            for (int k = 0; k < 3; k++) at[i][k] = c->from[i][k] + (c->t[i][k] - c->from[i][k]) * f;
+        const cloth_env e = { .h = p->h, .unit = p->unit, .speed = p->speed, .winding = p->winding,
+                              .up = { 0, 1, 0 }, .air = { p->air[0], p->air[1], p->air[2] },
+                              .fase_aire = p->fase_aire[j - 1], .fase_aleteo = p->fase_aleteo[j - 1] };
+        substep(c, (const float (*)[3])at, (const float (*)[3])c->acc, &e);
+    }
+    free(at);
     for (uint32_t i = 0; i < c->nn; i++) {
         if (c->wt[i] <= 0.02f) { memset(c->off[i], 0, sizeof c->off[i]); continue; }
         if (!unskin(c->nlin + 9u * i, c->q[i], c->off[i])) memset(c->off[i], 0, sizeof c->off[i]);
     }
-    if (cl_time) {
-        const double t4 = cl_ms();
-        fprintf(stderr, "[cloth_t] prep=%.3f coll=%.3f sub=%.3f unskin=%.3f total=%.3f ms\n",
-                t1 - t0, t2 - t1, t3 - t2, t4 - t3, t4 - t0);
-    }
-    free(heap_pose);
+}
+
+int p11m_cloth_step(p11m_cloth *c, const float *pose, uint64_t vblank) {
+    p11m_cloth_plan plan;
+    if (!p11m_cloth_preparar(c, pose, vblank, &plan)) return 0;
+    p11m_cloth_ejecutar(c, &plan);
     return 1;
+}
+
+void p11m_cloth_ver(const p11m_cloth *c, p11m_cloth_vista *v) {
+    memset(v, 0, sizeof *v);
+    v->nn = c->nn; v->ne = c->ne; v->nt = c->nt; v->ncv = c->ncv; v->nct = c->nct;
+    v->gn = c->gn; v->ngrid = COL_GRID;
+    v->pos = c->pos; v->vert = c->vert; v->wt = c->wt; v->nlin = c->nlin;
+    v->tri = &c->tri[0][0]; v->edge = &c->edge[0][0];
+    v->desde = &c->from[0][0]; v->hasta = &c->t[0][0]; v->acc = &c->acc[0][0];
+    v->q = &c->q[0][0]; v->qv = &c->qv[0][0];
+    v->cp = c->cp ? &c->cp[0][0] : NULL;
+    v->tn = c->tn ? &c->tn[0][0] : NULL; v->td = c->td;
+    v->tlo = c->tlo ? &c->tlo[0][0] : NULL; v->thi = c->thi ? &c->thi[0][0] : NULL;
+    v->ct = c->ct ? &c->ct[0][0] : NULL;
+    v->ct_sign = c->ct_sign; v->cws = c->cws;
+    v->ghead = c->ghead; v->gtri = c->gtri; v->gnext = c->gnext;
 }

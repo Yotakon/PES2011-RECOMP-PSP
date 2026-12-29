@@ -47,6 +47,7 @@ add_custom_command(OUTPUT "${SPV}/ge_vk_spv.h"
     COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${SH}/ov.frag" -o "${SPV}/ov.frag.spv"
     COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${SH}/ge_pull.vert" -o "${SPV}/ge_pull.vert.spv"
     COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${SH}/ge_tex.comp" -o "${SPV}/ge_tex.comp.spv"
+    COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${SH}/tela.comp" -o "${SPV}/tela.comp.spv"
     COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${ROOT}/runtime/render/shaders/ui2d.vert" -o "${SPV}/ui2d.vert.spv"
     COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${ROOT}/runtime/render/shaders/ui2d.frag" -o "${SPV}/ui2d.frag.spv"
     COMMAND ${GLSLC} --target-env=vulkan1.1 -O "${ROOT}/runtime/render/shaders/ui2d_pull.vert" -o "${SPV}/ui2d_pull.vert.spv"
@@ -56,8 +57,8 @@ add_custom_command(OUTPUT "${SPV}/ge_vk_spv.h"
     COMMAND python3 "${ROOT}/tools/spv2c.py" "${SPV}/ge.vert.spv" "${SPV}/ge.frag.spv"
             "${SPV}/ov.vert.spv" "${SPV}/ov.frag.spv" "${SPV}/ge_pull.vert.spv" "${SPV}/ge_tex.comp.spv"
             "${SPV}/ui2d.vert.spv" "${SPV}/ui2d.frag.spv" "${SPV}/ui2d_pull.vert.spv"
-            "${SPV}/p3d.vert.spv" "${SPV}/p3d.frag.spv" "${SPV}/p3d_pull.vert.spv" "${SPV}/ge_vk_spv.h"
-    DEPENDS "${ROOT}/runtime/render/shaders/p3d.vert" "${ROOT}/runtime/render/shaders/p3d.frag" "${ROOT}/runtime/render/shaders/p3d_pull.vert" "${ROOT}/runtime/render/shaders/ui2d.vert" "${ROOT}/runtime/render/shaders/ui2d.frag" "${ROOT}/runtime/render/shaders/ui2d_pull.vert" "${SH}/ge.vert" "${SH}/ge.frag" "${SH}/ov.vert" "${SH}/ov.frag" "${SH}/ge_pull.vert" "${SH}/ge_tex.comp" "${ROOT}/tools/spv2c.py")
+            "${SPV}/p3d.vert.spv" "${SPV}/p3d.frag.spv" "${SPV}/p3d_pull.vert.spv" "${SPV}/tela.comp.spv" "${SPV}/ge_vk_spv.h"
+    DEPENDS "${ROOT}/runtime/render/shaders/p3d.vert" "${ROOT}/runtime/render/shaders/p3d.frag" "${ROOT}/runtime/render/shaders/p3d_pull.vert" "${ROOT}/runtime/render/shaders/ui2d.vert" "${ROOT}/runtime/render/shaders/ui2d.frag" "${ROOT}/runtime/render/shaders/ui2d_pull.vert" "${SH}/ge.vert" "${SH}/ge.frag" "${SH}/ov.vert" "${SH}/ov.frag" "${SH}/ge_pull.vert" "${SH}/ge_tex.comp" "${SH}/tela.comp" "${ROOT}/tools/spv2c.py")
 add_custom_target(ge_shaders DEPENDS "${SPV}/ge_vk_spv.h")
 add_dependencies(pes2011 ge_shaders)
 target_include_directories(pes2011 PRIVATE "${SPV}")

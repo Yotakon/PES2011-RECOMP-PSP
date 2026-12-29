@@ -4,6 +4,7 @@
  * descubrimiento por difusión/difusión dirigida y pares explícitos, PDP para
  * los mensajes del juego y Matching para el lobby. No hay servidor externo ni
  * compatibilidad con PSP/PPSSPP: solo se entienden instancias de este Recomp. */
+#include "ajustes.h"
 #include "net.h"
 
 #include <psprecomp/cpu.h>
@@ -154,7 +155,7 @@ static void clean_name(char *dst, const char *src, size_t cap) {
 }
 
 /* El nombre del dispositivo lo elige el jugador en Configuracion LAN (launcher) y Viaja en el
- * saludo P11N2 para identificar la instancia en la LAN; PES11_NET_NAME o lan_nombre.txt en
+ * saludo P11N2 para identificar la instancia en la LAN; PES11_NET_NAME o ajustes.txt en
  * pruebas de escritorio. */
 static void net_name_init(void) {
     if (N.name[0]) return;
@@ -162,10 +163,7 @@ static void net_name_init(void) {
     const char *e = getenv("PES11_NET_NAME");
     if (e && *e) snprintf(src, sizeof src, "%s", e);
     else {
-        char path[1024];
-        snprintf(path, sizeof path, "%s/lan_nombre.txt", psp_io_root() ? psp_io_root() : ".");
-        FILE *f = fopen(path, "r");
-        if (f) { if (!fgets(src, sizeof src, f)) src[0] = 0; fclose(f); }
+        pes11_ajuste(psp_io_root() ? psp_io_root() : ".", "lan_nombre", src, sizeof src);
     }
     clean_name(N.name, src, sizeof N.name);
     if (!N.name[0]) snprintf(N.name, sizeof N.name, "PES2011");

@@ -11,10 +11,10 @@ def arr(name, path):
     return "static const uint32_t %s[%d] = {%s};\n" % (name, len(w), body)
 names = ["ge_vert_spv", "ge_frag_spv", "ov_vert_spv", "ov_frag_spv",
          "ge_pull_vert_spv", "ge_tex_comp_spv", "ui2d_vert_spv", "ui2d_frag_spv",
-         "ui2d_pull_vert_spv", "p3d_vert_spv", "p3d_frag_spv", "p3d_pull_vert_spv"]
+         "ui2d_pull_vert_spv", "p3d_vert_spv", "p3d_frag_spv", "p3d_pull_vert_spv", "tela_comp_spv"]
 paths = sys.argv[1:-1]
 out = sys.argv[-1]
-if len(paths) not in (4, 5, 6, 9, 12):
+if len(paths) not in (4, 5, 6, 9, 12, 13):
     sys.exit("uso: spv2c.py ge.vert.spv ge.frag.spv ov.vert.spv ov.frag.spv [ge_pull.vert.spv] "
              "[ge_tex.comp.spv] out.h")
 names = names[:len(paths)]
