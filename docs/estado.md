@@ -1027,5 +1027,5 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 
 ## 2026-12-29: un solo archivo de configuración
 
-`PES2011Recomp/ajustes.txt` sustituye a `mando.txt`, `graficos.txt`, `controles.txt`, `iso.txt`, `sonido.txt`,
-`lan_nombre.txt` y `env.txt` (líneas `PES11_*=valor` dentro de ajustes.txt). `log.txt` es el registro, no configuración.
+`PES2011Recomp/ajustes.txt` sustituye a `mando.txt`, `graficos.txt`, `controles.txt`, `iso.txt`, `sonido.txt` y
+`lan_nombre.txt`. `env.txt` (líneas `PES11_*=valor`) sigue aparte; `log.txt` es el registro.

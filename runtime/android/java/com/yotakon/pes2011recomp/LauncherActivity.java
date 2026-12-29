@@ -14,6 +14,7 @@ import java.io.FileOutputStream;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
 import java.io.StringWriter;
+import java.nio.file.Files;
 import java.util.Properties;
 import java.util.Map;
 import android.content.pm.PackageInstaller;
@@ -383,7 +384,7 @@ public final class LauncherActivity extends Activity {
     }
 
     private static final String[] OLD_FILES = { "mando.txt", "graficos.txt", "controles.txt", "iso.txt",
-                                                "sonido.txt", "lan_nombre.txt", "env.txt" };
+                                                "sonido.txt", "lan_nombre.txt" };
 
     private static void load(Properties p, File f) {
         if (!f.isFile()) return;
@@ -392,12 +393,20 @@ public final class LauncherActivity extends Activity {
         } catch (java.io.IOException ignored) { }
     }
 
+    /* env.txt (aparte de ajustes.txt) de versiones anteriores: a la carpeta del Recomp. */
+    private boolean moveEnv(File old) {
+        if (!old.isFile()) return false;
+        try {
+            Files.copy(old.toPath(), new File(DATA_DIR, "env.txt").toPath());
+            return true;
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
     private void saveChoices() {
-        /* ajustes.txt es el único archivo: se conservan las claves que añada el usuario (PES11_*)
-         * y se recogen las de env.txt de versiones anteriores. */
+        /* ajustes.txt reúne toda la configuración; se conservan las claves que no escribe el menú. */
         final Properties all = new Properties();
-        load(all, new File(getFilesDir(), "env.txt"));
-        load(all, new File(DATA_DIR, "env.txt"));
         load(all, new File(DATA_DIR, "ajustes.txt"));
         all.setProperty("escala", "" + scaleChoice);
         all.setProperty("completa", "" + fullChoice);
@@ -417,6 +426,8 @@ public final class LauncherActivity extends Activity {
                 new File(getFilesDir(), n).delete();
                 new File(DATA_DIR, n).delete();
             }
+            final File env = new File(getFilesDir(), "env.txt");
+            if (new File(DATA_DIR, "env.txt").isFile() || moveEnv(env)) env.delete();
         }
         view.invalidate();
     }

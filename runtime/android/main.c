@@ -1252,16 +1252,34 @@ static void update_hidden(struct android_app *app) {
     atomic_store(&g_hide, g_controls_mode == 2 || (g_controls_mode == 0 && gamepad_connected(app)));
 }
 
-/* Líneas PES11_*=VALOR de ajustes.txt: se aplican al entorno antes de que el runtime lea sus
- * interruptores (PES11_SLOW_MS, PES11_AUDIO_MMAP, PES11_VFPU_LOG, ...). */
-static void ajuste_entorno(const char *clave, const char *valor, void *ctx) {
-    (void)ctx;
-    if (strncmp(clave, "PES11_", 6) && strncmp(clave, "PES2011_", 8)) return;
-    setenv(clave, valor, 1);
-    fprintf(stderr, "env: %s=%s\n", clave, valor);
+/* Optional PES2011Recomp/env.txt: KEY=VALUE lines applied to the environment before the runtime reads
+ * its switches (PES11_SLOW_MS, PES11_AUDIO_MMAP, PES11_VFPU_LOG, ...), as in PES 6. */
+static void load_env(void) {
+    const char *path = ROOT "/env.txt";
+    char line[2096];
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        f = fopen(path, "w");
+        if (f) {
+            fputs("# PES11Recomp: una CLAVE=VALOR por línea; quita # para activarla.\n"
+                  "#PES11_SLOW_MS=40\n#PES11_VFPU_LOG=1\n#PES11_AUDIO_MMAP=0\n"
+                  "#PES11_AUDIO_BURSTS=4\n#PES11_HINT=0\n"
+                  "#PES11_SPIN=1\n#PES11_GL_TIMING=1\n#PES11_SLOW_LOG=1\n", f);
+            fclose(f);
+        }
+        return;
+    }
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0] == '#' || !line[0]) continue;
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        setenv(line, eq + 1, 1);
+        fprintf(stderr, "env: %s\n", line);
+    }
+    fclose(f);
 }
-
-static void load_env(void) { ajustes_recorrer(ROOT, ajuste_entorno, NULL); }
 
 static void start(struct android_app *app) {
     if (g_running || !g_want) return;

@@ -1,5 +1,5 @@
-/* PES2011Recomp/ajustes.txt: el único archivo de configuración. Líneas clave=valor como las escribe
- * java.util.Properties (LauncherActivity); las claves PES11_* se aplican además al entorno. */
+/* PES2011Recomp/ajustes.txt: la configuración del menú, en líneas clave=valor como las escribe
+ * java.util.Properties (LauncherActivity). env.txt (interruptores PES11_*) va aparte. */
 #ifndef PES11_AJUSTES_H
 #define PES11_AJUSTES_H
 #include <stdio.h>
