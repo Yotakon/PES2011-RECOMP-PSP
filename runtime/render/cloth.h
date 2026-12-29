@@ -48,6 +48,10 @@ typedef struct {
     const int8_t *ct_sign, *cws;
     const int32_t *ghead, *gtri, *gnext;
 } p11m_cloth_vista;
+/* Antes de preparar: 1 si el jugador se dibujo en el cuadro del juego anterior. */
+void p11m_cloth_seguido(p11m_cloth *c, int seguido);
+/* Antes de preparar: 0 si en este cuadro ya no queda turno para asentar (se aplaza). */
+void p11m_cloth_puede_asentar(p11m_cloth *c, int puede);
 int p11m_cloth_preparar(p11m_cloth *c, const float *pose, uint64_t vblank, p11m_cloth_plan *plan);
 void p11m_cloth_ejecutar(p11m_cloth *c, const p11m_cloth_plan *plan);   /* en CPU */
 void p11m_cloth_ver(const p11m_cloth *c, p11m_cloth_vista *v);

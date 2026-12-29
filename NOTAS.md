@@ -1,3 +1,4 @@
-- Gráficos: simulación de tela opcional en camiseta y pantaloneta del cuerpo de PS2, calculada en GPU (desactivada por defecto; `PES11_TELA=1` en `env.txt`), con ajuste alternativo tomado de Cloth FX 1.3.1 de Kris1982, basado en cloth-render de Alex10 (`PES11_TELA_FX=1`). Probada en PC; sin probar en dispositivo y puede atravesar el cuerpo.
-- Datos: la configuración del menú en un solo archivo, `ajustes.txt` (`env.txt` aparte).
-- Diagnóstico: medición del coste del cuerpo y la tela (`PES11_TELA_COSTE=1`).
+- Rendimiento: corregida la caída de fluidez con la simulación de tela activada (`PES11_TELA=1`).
+- Rendimiento: el reajuste de la tela tras un corte de cámara se reparte entre cuadros para reducir el tirón.
+
+Probado en PC; sin medir en dispositivo.

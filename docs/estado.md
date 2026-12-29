@@ -1063,3 +1063,9 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 
 - Valores por defecto de Cloth FX 1.3.1 (mod de PES 2021 de Kris1982, sobre cloth-render de Alex10); detalle y conversiones en `runtime/render/cloth.c`. No son datos de Konami; la interpretacion de unidades es nuestra.
 - PC: en nativa apenas se distingue del ajuste anterior; GPU/CPU en 34000 pasos, 1 por encima de 0.5 unidades (14.7). Sin probar en dispositivo.
+
+## 2026-12-29: reinicios de la tela en dispositivo (Adreno 650)
+
+- Logs del teléfono (con y sin FX): 8-9 fps, 603-776 reinicios por ventana de 600 vblanks, 96-115 ms de GPU por envío. Causa: un cuadro de más de 6 vblanks reiniciaba la tela y el reinicio alargaba el siguiente.
+- Ahora un cuadro lento no reinicia si el jugador se dibujó en el anterior. PC, forzando el límite a 2 vblanks: 3978 asentados antes, 26 después.
+- Tras un corte se asienta un jugador por cuadro (los pendientes conservan su forma). Los 60 subpasos se mantienen: con 30 la tela queda hasta 9 mm distinta.

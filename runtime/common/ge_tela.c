@@ -19,7 +19,7 @@ typedef struct {
 static struct {
     int on, npl;
     tl_plantilla *pl;
-    struct { uint32_t nodo; int pl; uint64_t uso; p11m_cloth *c; } in[TL_INSTANCIAS];
+    struct { uint32_t nodo; int pl; uint64_t uso, flip; p11m_cloth *c; } in[TL_INSTANCIAS];
     /* jugador que se esta dibujando */
     const tl_plantilla *actual;
     const p11m_cloth *c;
@@ -143,6 +143,10 @@ static void tl_jugador(uint32_t nodo) {
         fprintf(stderr, "[tela] jugador %08x plantilla %d: %u nodos\n", nodo, k, p11m_cloth_nodes(TL.in[x].c));
     }
     TL.in[x].uso = vb;
+    /* cuadros del juego (cambios de imagen), no vblanks; margen 2: el GE va en otro hilo */
+    const uint64_t flip = psp_display_flips();
+    const int seguido = !nueva && flip - TL.in[x].flip <= 2u;
+    TL.in[x].flip = flip;
     float pose[19 * 16];
     memset(pose, 0, sizeof pose);
     for (int b = 0; b < 19; b++) {
@@ -159,7 +163,12 @@ static void tl_jugador(uint32_t nodo) {
                 (unsigned long long)vb, nodo, CP.hay_hueso, CP.hueso[16][7], CP.hueso[0][3], CP.hueso[0][7], CP.hueso[0][11]);
     p11m_cloth_plan plan;
     const uint64_t c0 = tlc_on() ? gl_now() : 0;
+    p11m_cloth_seguido(TL.in[x].c, seguido);
+    /* un asentado (60 subpasos) por cuadro del juego: tras un corte no se juntan todos */
+    static uint64_t asentado_en = ~0ull;
+    p11m_cloth_puede_asentar(TL.in[x].c, flip != asentado_en);
     if (!p11m_cloth_preparar(TL.in[x].c, pose, vb, &plan)) plan.pasos = 0;
+    if (plan.asentar) asentado_en = flip;
     const uint64_t c1 = tlc_on() ? gl_now() : 0;
     g_pull_tela_inst = x;
     cp_tela_gpu = tgv_paso(x, nueva, TL.in[x].c, &plan);

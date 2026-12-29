@@ -78,6 +78,8 @@ struct p11m_cloth {
     float (*off)[3];                  /* desplazamiento en reposo, por nodo */
     float (*from)[3];                 /* posiciones del paso anterior */
     uint64_t vblank, seen;
+    int seguido;            /* dibujado en el cuadro del juego anterior (p11m_cloth_seguido) */
+    int aplaza, pendiente;  /* sin turno para asentar en esta llamada; reinicio pendiente */
     double time;
     int live, moving, primed;
     float unit, winding;
@@ -869,6 +871,9 @@ static double cl_ms(void) {
     return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
 }
 
+void p11m_cloth_seguido(p11m_cloth *c, int seguido) { c->seguido = seguido; }
+void p11m_cloth_puede_asentar(p11m_cloth *c, int puede) { c->aplaza = !puede; }
+
 int p11m_cloth_preparar(p11m_cloth *c, const float *pose, uint64_t vblank, p11m_cloth_plan *plan) {
     memset(plan, 0, sizeof *plan);
     if (!c || !pose || !c->nn) return 0;
@@ -887,8 +892,11 @@ int p11m_cloth_preparar(p11m_cloth *c, const float *pose, uint64_t vblank, p11m_
         memcpy(heap_pose, pose, (size_t)c->nbones * 16u * sizeof(float));
         pm = heap_pose;
     }
-    /* corte = el jugador dejo de dibujarse; una pausa (pose igual) no lo es */
-    int reset = !c->live || vblank - c->seen > MAX_CATCHUP, moved = 0;
+    /* corte = el jugador dejo de dibujarse; una pausa (pose igual) no lo es. Un cuadro lento no es
+     * un corte: si se dibujo en el cuadro anterior no se reinicia, pasen los vblanks que pasen
+     * (reiniciar asienta 60 subpasos, alarga el cuadro y volvia a reiniciar el siguiente). */
+    int reset = !c->live || c->pendiente || (!c->seguido && vblank - c->seen > MAX_CATCHUP), moved = 0;
+    c->seguido = 0;
     uint64_t passed = c->live ? vblank - c->vblank : 0;
     if (c->primed) { reset = 0; passed = 1; moved = 1; }   /* ya asentada al cargar */
     float unit = 0, winding = 1;
@@ -910,6 +918,12 @@ int p11m_cloth_preparar(p11m_cloth *c, const float *pose, uint64_t vblank, p11m_
     }
     c->seen = vblank;
     c->unit = unit; c->winding = winding;
+    /* sin turno: conserva la forma que tenia (va en coordenadas de reposo y sigue al cuerpo) y
+     * asienta en un cuadro posterior, con el mismo calculo */
+    const int aplazado = reset && c->live && c->aplaza;
+    c->aplaza = 0;
+    c->pendiente = aplazado;
+    if (aplazado) { free(heap_pose); return 0; }
     if (!reset && !moved) { free(heap_pose); return 0; }
     plan->cargar = c->primed || reset;
     c->primed = 0;
