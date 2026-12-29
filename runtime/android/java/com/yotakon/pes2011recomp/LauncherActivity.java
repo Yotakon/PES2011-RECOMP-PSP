@@ -14,7 +14,6 @@ import java.io.FileOutputStream;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
 import java.io.StringWriter;
-import java.nio.file.Files;
 import java.util.Properties;
 import java.util.Map;
 import android.content.pm.PackageInstaller;
@@ -364,7 +363,7 @@ public final class LauncherActivity extends Activity {
         for (int i = 0; i < pad.length; i++) pad[i] = number(pref, "mando" + i, PAD_DEFAULT[i]);
     }
 
-    /* El juego lee estos archivos al arrancar. */
+    /* El juego lee ajustes.txt al arrancar. */
     private boolean write(String name, String text) {
         new File(DATA_DIR).mkdirs();
         try (FileOutputStream out = new FileOutputStream(new File(DATA_DIR, name))) {
@@ -383,19 +382,23 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    /* env.txt de versiones anteriores: a la carpeta del Recomp. */
-    private boolean moveEnv(File old) {
-        if (!old.isFile()) return false;
-        try {
-            Files.copy(old.toPath(), new File(DATA_DIR, "env.txt").toPath());
-            return true;
-        } catch (java.io.IOException e) {
-            return false;
-        }
+    private static final String[] OLD_FILES = { "mando.txt", "graficos.txt", "controles.txt", "iso.txt",
+                                                "sonido.txt", "lan_nombre.txt", "env.txt" };
+
+    private static void load(Properties p, File f) {
+        if (!f.isFile()) return;
+        try (InputStreamReader in = new InputStreamReader(new FileInputStream(f), "UTF-8")) {
+            p.load(in);
+        } catch (java.io.IOException ignored) { }
     }
 
     private void saveChoices() {
+        /* ajustes.txt es el único archivo: se conservan las claves que añada el usuario (PES11_*)
+         * y se recogen las de env.txt de versiones anteriores. */
         final Properties all = new Properties();
+        load(all, new File(getFilesDir(), "env.txt"));
+        load(all, new File(DATA_DIR, "env.txt"));
+        load(all, new File(DATA_DIR, "ajustes.txt"));
         all.setProperty("escala", "" + scaleChoice);
         all.setProperty("completa", "" + fullChoice);
         all.setProperty("tactiles", "" + controlsChoice);
@@ -403,27 +406,16 @@ public final class LauncherActivity extends Activity {
         all.setProperty("volumen", "" + volume);
         all.setProperty("mono", "" + mono);
         all.setProperty("lan_nombre", lanName);
-        final StringBuilder keys = new StringBuilder();
-        for (int i = 0; i < pad.length; i++) {
-            all.setProperty("mando" + i, "" + pad[i]);
-            keys.append(pad[i]).append(' ');
-        }
-        write("mando.txt", keys.toString().trim() + "\n");
-        write("graficos.txt", "escala=" + scaleChoice + " completa=" + fullChoice + "\n");
-        write("controles.txt", "tactiles=" + controlsChoice + "\n");
-        write("iso.txt", iso + "\n");
-        write("sonido.txt", "volumen=" + volume + " mono=" + mono + "\n");
-        write("lan_nombre.txt", lanName + "\n");
+        for (int i = 0; i < pad.length; i++) all.setProperty("mando" + i, "" + pad[i]);
         final StringWriter text = new StringWriter();
         try {
             all.store(text, null);
         } catch (java.io.IOException ignored) { }
-        if (write("ajustes.txt", text.toString())) {   /* ya a salvo: fuera las copias internas */
+        if (write("ajustes.txt", text.toString())) {   /* ya a salvo: fuera los archivos sueltos */
             deleteSharedPreferences("graficos");
-            for (String n : new String[] { "mando.txt", "graficos.txt", "controles.txt", "iso.txt",
-                                           "sonido.txt", "lan_nombre.txt", "env.txt" }) {
-                final File old = new File(getFilesDir(), n);
-                if (!n.equals("env.txt") || new File(DATA_DIR, n).isFile() || moveEnv(old)) old.delete();
+            for (String n : OLD_FILES) {
+                new File(getFilesDir(), n).delete();
+                new File(DATA_DIR, n).delete();
             }
         }
         view.invalidate();

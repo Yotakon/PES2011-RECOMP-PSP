@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "ajustes.h"
 #include "audio.h"
 #include "boot.h"
 #include "camera.h"
@@ -206,16 +207,15 @@ static void update_wide(void) {
     pes11_ge_gl_set_wide(w);
 }
 
+static int ajuste_numero(const char *clave, int def) {
+    char v[32];
+    return pes11_ajuste(ROOT, clave, v, sizeof v) ? atoi(v) : def;
+}
+
 static void graphics_prefs(int *scale, int *full, int *auto_sel) {
     *full = (int64_t)g_w * 9 > (int64_t)g_h * 16;
-    int s = 0, c = -1;
-    char path[512];
-    snprintf(path, sizeof path, ROOT "/graficos.txt");
-    FILE *f = fopen(path, "r");
-    if (f) {
-        if (fscanf(f, "escala=%d completa=%d", &s, &c) >= 2 && (c == 0 || c == 1)) *full = c;
-        fclose(f);
-    }
+    const int s = ajuste_numero("escala", 0), c = ajuste_numero("completa", -1);
+    if (c == 0 || c == 1) *full = c;
     *auto_sel = !(s >= 1 && s <= 4);
     *scale = *auto_sel ? auto_scale(*full) : s;
 }
@@ -1193,8 +1193,8 @@ static void show_message(const unsigned char *bits) {   /* la interfaz es quien 
     pthread_mutex_unlock(&g_lock);
 }
 
-/* "Controles > Mapear botones": la tecla de Android de cada botón de PS2 (mando.txt, en este orden).
- * Los 12 primeros mantienen el orden de antes para leer los mando.txt ya guardados. */
+/* "Controles > Mapear botones": la tecla de Android de cada botón de PS2 (mando0..mando15 de ajustes.txt,
+ * en este orden). */
 #define NMAP 16
 static const uint32_t MAP_BIT[NMAP] = { PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_CROSS, PAD_CIRCLE,
                                         PAD_SQUARE, PAD_TRIANGLE, PAD_L1, PAD_R1, PAD_START, PAD_SELECT,
@@ -1204,32 +1204,16 @@ static int g_map[NMAP] = { AKEYCODE_DPAD_UP, AKEYCODE_DPAD_DOWN, AKEYCODE_DPAD_L
                            AKEYCODE_BUTTON_L1, AKEYCODE_BUTTON_R1, AKEYCODE_BUTTON_START, AKEYCODE_BUTTON_SELECT,
                            AKEYCODE_BUTTON_L2, AKEYCODE_BUTTON_R2, AKEYCODE_BUTTON_THUMBL, AKEYCODE_BUTTON_THUMBR };
 
-/* Una línea de un archivo que deja el menú (LauncherActivity) en la carpeta del Recomp. */
-static int menu_file(const char *name, char *line, size_t size) {
-    char path[512];
-    snprintf(path, sizeof path, ROOT "/%s", name);
-    FILE *f = fopen(path, "r");
-    if (!f) return 0;
-    const int ok = fgets(line, (int)size, f) != NULL;
-    fclose(f);
-    if (ok) line[strcspn(line, "\r\n")] = 0;
-    return ok && line[0];
-}
-
 static void menu_choices(void) {
-    char line[1024];
-    snprintf(g_iso, sizeof g_iso, "%s", menu_file("iso.txt", line, sizeof line) ? line : ISO);
-    g_controls_mode = 0;
-    if (menu_file("controles.txt", line, sizeof line)) sscanf(line, "tactiles=%d", &g_controls_mode);
-    if (menu_file("mando.txt", line, sizeof line)) {
-        int m[NMAP], n = 0, used = 0;
-        const char *q = line;
-        while (n < NMAP && sscanf(q, "%d%n", &m[n], &used) == 1) { q += used; n++; }
-        if (n >= 12) for (int i = 0; i < n; i++) g_map[i] = m[i];
+    char line[1024], key[16];
+    snprintf(g_iso, sizeof g_iso, "%s", pes11_ajuste(ROOT, "iso", line, sizeof line) ? line : ISO);
+    g_controls_mode = ajuste_numero("tactiles", 0);
+    for (int i = 0; i < NMAP; i++) {
+        snprintf(key, sizeof key, "mando%d", i);
+        g_map[i] = ajuste_numero(key, g_map[i]);
     }
-    int volume = 100, mono = 0;
-    if (menu_file("sonido.txt", line, sizeof line)) sscanf(line, "volumen=%d mono=%d", &volume, &mono);
-    if (menu_file("lan_nombre.txt", line, sizeof line)) setenv("PES11_NET_NAME", line, 1);
+    const int volume = ajuste_numero("volumen", 100), mono = ajuste_numero("mono", 0);
+    if (pes11_ajuste(ROOT, "lan_nombre", line, sizeof line)) setenv("PES11_NET_NAME", line, 1);
     atomic_store(&g_volume, volume < 0 ? 0 : volume > 100 ? 100 : volume);
     atomic_store(&g_mono, mono == 1);
 }
@@ -1268,34 +1252,16 @@ static void update_hidden(struct android_app *app) {
     atomic_store(&g_hide, g_controls_mode == 2 || (g_controls_mode == 0 && gamepad_connected(app)));
 }
 
-/* Optional PES2011Recomp/env.txt: KEY=VALUE lines applied to the environment before the runtime reads
- * its switches (PES11_SLOW_MS, PES11_AUDIO_MMAP, PES11_VFPU_LOG, ...), as in PES 6. */
-static void load_env(void) {
-    const char *path = ROOT "/env.txt";
-    char line[2096];
-    FILE *f = fopen(path, "r");
-    if (!f) {
-        f = fopen(path, "w");
-        if (f) {
-            fputs("# PES11Recomp: una CLAVE=VALOR por línea; quita # para activarla.\n"
-                  "#PES11_SLOW_MS=40\n#PES11_VFPU_LOG=1\n#PES11_AUDIO_MMAP=0\n"
-                  "#PES11_AUDIO_BURSTS=4\n#PES11_HINT=0\n"
-                  "#PES11_SPIN=1\n#PES11_GL_TIMING=1\n#PES11_SLOW_LOG=1\n", f);
-            fclose(f);
-        }
-        return;
-    }
-    while (fgets(line, sizeof line, f)) {
-        line[strcspn(line, "\r\n")] = 0;
-        if (line[0] == '#' || !line[0]) continue;
-        char *eq = strchr(line, '=');
-        if (!eq) continue;
-        *eq = 0;
-        setenv(line, eq + 1, 1);
-        fprintf(stderr, "env: %s\n", line);
-    }
-    fclose(f);
+/* Líneas PES11_*=VALOR de ajustes.txt: se aplican al entorno antes de que el runtime lea sus
+ * interruptores (PES11_SLOW_MS, PES11_AUDIO_MMAP, PES11_VFPU_LOG, ...). */
+static void ajuste_entorno(const char *clave, const char *valor, void *ctx) {
+    (void)ctx;
+    if (strncmp(clave, "PES11_", 6) && strncmp(clave, "PES2011_", 8)) return;
+    setenv(clave, valor, 1);
+    fprintf(stderr, "env: %s=%s\n", clave, valor);
 }
+
+static void load_env(void) { ajustes_recorrer(ROOT, ajuste_entorno, NULL); }
 
 static void start(struct android_app *app) {
     if (g_running || !g_want) return;

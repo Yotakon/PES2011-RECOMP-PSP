@@ -1,2 +1,2 @@
 - Gráficos: la imagen del juego (2D y 3D) la dibuja en vivo el motor propio P11VK; desactivable con `PES11_P11VK_2D=0` y `PES11_P11VK_3D=0`; modelo de cuerpo de jugador de PS2 opcional, con manos y guantes deformables (en Android se activa al poner sus `.p11m` en `PES2011Recomp/assets/body`).
-- Datos: ajustes, opciones y caché de la app quedan en la carpeta `PES2011Recomp`.
+- Datos: toda la configuración en un solo archivo, `ajustes.txt`; ajustes, opciones y caché de la app quedan en la carpeta `PES2011Recomp`.
