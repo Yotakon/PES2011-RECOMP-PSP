@@ -45,6 +45,7 @@ static tela_pr parametros(float y) {
                           : (tela_pr){ 1.0f, 0.5031f, 0.08f, 1.0f, 1.0f };
 }
 #define SETTLE_STEPS 60
+#define PERNERA_Y   391.5f            /* por debajo solo hay pantaloneta (el faldon empieza en 392) */
 #define TELEPORT_M  1.0f
 #define STILL_M     0.001f            /* 1 mm */
 #define MAX_CATCHUP 6u                /* vblanks; mas es un corte: se reinicia */
@@ -103,7 +104,8 @@ static float clip01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
  * cuerpo 1193) categoria 0; se descartan piezas por debajo de la cintura (y <= 150,
  * p. ej. el trozo de pie que 1193 guarda tambien en nodo 0x0 cat 0). */
 static int cloth_section(const p11m_model *m, const p11m_section *s) {
-    if (!(s->slot == 0x68u || s->slot == 0x0u) || s->chunk != 0u) return 0;
+    /* 0x68 cat 8 es el faldon de la camiseta por fuera (y 392..439, por encima del pantalon) */
+    if (!(((s->slot == 0x68u || s->slot == 0x0u) && s->chunk == 0u) || (s->slot == 0x68u && s->chunk == 8u))) return 0;
     if (s->first_vertex > m->nv || s->vertex_count > m->nv - s->first_vertex) return 0;
     float ymax = -INFINITY;
     for (uint32_t i = 0; i < s->vertex_count; i++) {
@@ -257,7 +259,8 @@ static int build_colliders(p11m_cloth *c, const p11m_model *m) {
     for (uint32_t si = 0; si < m->nsec && ok; si++) {
         const p11m_section *sec = &m->sec[si];
         /* Solo piel del cuerpo (nodo 0x65): tronco/piernas/brazos/mini-inner. */
-        if (sec->slot != 0x65u) continue;
+        /* y la polaina (0x71 cat 11), que cubre la misma altura que la piel de la rodilla */
+        if (sec->slot != 0x65u && !(sec->slot == 0x71u && sec->chunk == 11u)) continue;
         if ((uint64_t)sec->first_index + sec->index_count > (uint64_t)m->nt * 3u) continue;
         for (uint32_t k = 0; k + 2 < sec->index_count; k += 3) {
             const uint32_t in[3] = { m->idx[sec->first_index + k], m->idx[sec->first_index + k + 1],
@@ -405,10 +408,10 @@ p11m_cloth *p11m_cloth_build(const p11m_model *m) {
         for (uint32_t i = 0; i < n; i++) {
             const uint32_t r = root(par, all[i][0]);
             const float y = sumy[r] / (float)num[r];
-            const int group = y > 430 ? 0 : y > 150 ? 1 : -1;
+            const int group = cat[i] == 8u ? 0 : y > 430 ? 0 : y > 150 ? 1 : -1;
             if (group != pass) continue;
             memcpy(c->tri[c->nt++], all[i], sizeof all[i]);
-            for (int k = 0; k < 3; k++) mark[all[i][k]] |= (uint8_t)(1 << pass);
+            for (int k = 0; k < 3; k++) mark[all[i][k]] |= (uint8_t)(cat[i] == 8u ? 4 : 1 << pass);
         }
         if (!pass) c->nshirt = c->nt;
     }
@@ -420,9 +423,19 @@ p11m_cloth *p11m_cloth_build(const p11m_model *m) {
             if (y > top) top = y;
             if (y < bot) bot = y;
         }
+    float ftop = -INFINITY, fbot = INFINITY;            /* faldon */
+    for (uint32_t w = 0; w < nw; w++)
+        if (mark[w] & 4) {
+            const float y = m->pos[3u * (size_t)rep[w] + 1u];
+            if (y > ftop) ftop = y;
+            if (y < fbot) fbot = y;
+        }
     for (uint32_t w = 0; w < nw; w++) {
         const float y = m->pos[3u * (size_t)rep[w] + 1u];
-        if (mark[w] & 1) {
+        if (mark[w] & 4) {
+            /* faldon suelto: sujeto en su borde alto y libre en el bajo, como la pantaloneta */
+            wt[w] = ftop > fbot ? clip01((ftop - y) / (ftop - fbot)) : 0;
+        } else if (mark[w] & 1) {
             /* camiseta recogida (como loose=0 de PES 6) */
             const float body = clip01((600.0f - y) / 130.0f) * clip01((y - 445.0f) / 45.0f);
             wt[w] = body * clip01((545.0f - y) / 50.0f);
@@ -437,7 +450,7 @@ p11m_cloth *p11m_cloth_build(const p11m_model *m) {
     if (!c->vert || !c->wt || !c->edge || !c->of_vertex) goto done;
     for (uint32_t w = 0; w < nw; w++) {
         node[w] = UINT32_MAX;
-        if (!(mark[w] & 3)) continue;
+        if (!(mark[w] & 7)) continue;
         node[w] = c->nn;
         c->vert[c->nn] = rep[w];
         c->wt[c->nn++] = wt[w];
@@ -668,13 +681,15 @@ static void substep(p11m_cloth *c, const float (*x0)[3], const float (*acc)[3], 
         const float *p0 = c->pos + 3u * (size_t)c->vert[i], *n = c->n[i];
         const tela_pr pr = parametros(p0[1]);
         const float om = 2 * PI * pr.hz;
+        /* sin inercia en las perneras: las metia a traves de la pierna */
+        const float inercia = p0[1] < PERNERA_Y ? 0.0f : pr.inertia;
         const float na = n[0] * e->air[0] + n[1] * e->air[1] + n[2] * e->air[2];
         const float buzz = 0.25f * fabsf(na) * sinf(e->fase_aire + p0[0] * 0.06f + p0[2] * 0.09f);
         const float flap = sinf(e->fase_aleteo + p0[1] * 0.045f + p0[0] * 0.05f) * run;
         for (int k = 0; k < 3; k++) {
             const float press = na * n[k] * 3.0f + e->up[k] * (buzz + flap * 1.6f * S - 9.81f * S * pr.grav) +
                                 n[k] * (flap > 0 ? flap : 0) * 2.2f * S;
-            c->qv[i][k] += h * (-acc[i][k] * pr.inertia * wt + press * wt - om * om * c->q[i][k] -
+            c->qv[i][k] += h * (-acc[i][k] * inercia * wt + press * wt - om * om * c->q[i][k] -
                                 2 * pr.zeta * om * c->qv[i][k]);
             c->q[i][k] += h * c->qv[i][k];
         }

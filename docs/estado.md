@@ -1079,3 +1079,23 @@ El perfilador separa además el hilo de dibujo por etapas (`ge_fases.h`, tiempo 
 estado, texturas, vértices, índices, cuerpo PS2, tela, copia, grabar, envío, presentar y las esperas de GPU/pantalla,
 más la CPU del hilo del juego (leída al publicar trabajo al GE) y el coste estimado del propio perfilador.
 En PC: ~0,7 ms/cuadro de coste estimado; "presentar" y la espera de pantalla solo se miden en el dispositivo.
+
+## 2026-12-29: faldón (camiseta por fuera) en la tela
+
+La camiseta por fuera es la pieza `0x68 cat 8` (y 392..439, 23 triángulos); la tela solo tomaba `cat 0`. Ahora entra en la
+simulación con peso lineal 0 (borde alto) a 1 (bajo): regla propia, igual en forma a la de la pantaloneta, no es dato de Konami.
+En PC: el faldón pasa de 0 a ~5 cm de desplazamiento al correr (prueba con `cloth.c`, pose que solo traslada).
+GPU/CPU (`PES11_TELA_CHECK=2`, 4000 pasos): 1 asentado difiere 4,5 cm en la zona de la cintura; sin colisión no difiere.
+El cuerpo PS2 no tiene piel `0x65` entre las alturas 354 y 565 (muslos): la pantaloneta no tiene contra qué colisionar ahí.
+
+## 2026-12-29: tacos en el cuerpo PS2 en partido
+
+`cuerpo_ps2_pack.py` descartaba `0x70 c37` (PSP no tiene esa pieza): ahora va en la sección de la bota. Reempaquetado
+`assets/body` (68 cuerpos, +32 triángulos, y mínima -16,7; nada más cambia). Android: hay que copiar los `.p11m` nuevos.
+
+## 2026-12-29: la tela atravesaba la pierna
+
+Con poses reales del partido (3 jugadores, 839 medidas): piel de rodilla/polaina por fuera de la pantaloneta en 15 puntos sin
+tela y 440 con tela. La causa era la inercia (sin ella 73); la colisión apenas influía. Las perneras (y<391,5) quedan sin
+inercia (CPU y GPU): 67 puntos; desplazamiento medio del bajo 31,6 -> 26,7 mm. Es un cambio propio sobre los valores de PES 6.
+Quedan casos (máx. 46 mm). Sin ver en pantalla ni en dispositivo.

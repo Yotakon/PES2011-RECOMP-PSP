@@ -81,6 +81,8 @@ def main():
             if nodo not in CLASE or (es_mano and nodo != 0x65):
                 continue
             tris = np.array(g["indices"][s[1]:s[1] + s[2]]).reshape(-1, 3)
+            if nodo == 0x70 and cat == 37:
+                cat = 0  # tacos PS2: PSP no tiene esa pieza; van con la bota (misma textura)
             if es_mano:
                 cat = MANO + int(max(g["verts"][tris[0][0]][13:17], key=int))
             elif nodo == 0x65 and cat in (2, 32):

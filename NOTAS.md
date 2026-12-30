@@ -1,4 +1,4 @@
-- Rendimiento: ajuste del reloj de la simulación de tela (`PES11_TELA=1`); calcula solo los pasos que corresponden al tiempo de juego.
-- Diagnóstico: perfilador en el log (`PES11_PERF=1`) con tiempos de cuadro, etapas de CPU, hilo del juego, GPU y tela.
+- Tela (`PES11_TELA=1`): simula la camiseta por fuera, colisiona con la polaina y atraviesa mucho menos la pierna.
+- Modelos de cuerpo PS2: tacos en partido (requiere reempaquetar los `.p11m` de cuerpo).
 
-Probado en PC; sin medir en dispositivo.
+Probado en PC; sin ver en dispositivo.

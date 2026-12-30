@@ -81,7 +81,7 @@ void muelle(uint i) {
     float h = F(5u), S = F(6u), speed = F(8u);
     bool fx = U(63u) != 0u, arriba = p0.y > FX_CORTE_Y;
     float hz = fx ? (arriba ? 2.5 : 1.0) : HZ, zeta = fx ? (arriba ? 0.3790 : 0.5031) : ZETA;
-    float inercia = fx ? 1.0 : INERTIA, grav = fx && arriba ? 0.7 : 1.0;
+    float inercia = p0.y < 391.5 ? 0.0 : (fx ? 1.0 : INERTIA), grav = fx && arriba ? 0.7 : 1.0;
     float om = 2.0 * PI * hz;
     float run = speed / (4.0 * S) < 1.0 ? speed / (4.0 * S) : 1.0;
     float na = dot(n, air);

@@ -25,7 +25,7 @@ static struct {
     const p11m_cloth *c;
 } TL;
 
-static int tl_es_tela(const cp_pieza *p) { return (p->nodo == 0x68 || p->nodo == 0) && p->cat == 0 && !p->d; }
+static int tl_es_tela(const cp_pieza *p) { return (((p->nodo == 0x68 || p->nodo == 0) && p->cat == 0) || (p->nodo == 0x68 && p->cat == 8)) && !p->d; }
 
 static int tl_crear(tl_plantilla *t) {
     uint32_t total = 0;
@@ -113,7 +113,7 @@ static void tl_jugador(uint32_t nodo) {
     int piezas[TL_SECCIONES], n = 0, tela = 0;
     uint64_t clave = 1469598103934665603ull;
     for (uint32_t i = 0; i < CP.npiezas && n < TL_SECCIONES; i++) {
-        if (!CP.quiero[i] || !(CP.p[i].nodo == 0x65 || tl_es_tela(&CP.p[i]))) continue;
+        if (!CP.quiero[i] || !(CP.p[i].nodo == 0x65 || (CP.p[i].nodo == 0x71 && CP.p[i].cat == 11) || tl_es_tela(&CP.p[i]))) continue;
         piezas[n++] = (int)i;
         tela |= tl_es_tela(&CP.p[i]);
         clave = (clave ^ (i + 1)) * 1099511628211ull;
