@@ -104,10 +104,10 @@ static void gp_envio(uint32_t ordenes, uint32_t indices) {
         if (!reloj_ns) {
             const uint64_t a = gf_reloj();
             for (int i = 0; i < 2000; i++) (void)gf_reloj();
-            reloj_ns = (double)(gf_reloj() - a) / 2001.0;
+            reloj_ns = (double)(gf_reloj() - a) * gf_ns_por_marca() / 2001.0;
         }
         double s[GF_N], medido = 0;
-        for (int i = 0; i < GF_N; i++) s[i] = (double)gf_ns[i] / d;
+        for (int i = 0; i < GF_N; i++) s[i] = (double)gf_ns[i] * gf_ns_por_marca() / d;
         for (int i = GF_PRIM; i <= GF_PRESENTA; i++) if (i != GF_ESPERA_GPU) medido += s[i];
         fprintf(stderr, "[perf] hilo de dibujo ms/cuadro: primitivas %.2f, estado %.2f, texturas %.2f, vertices %.2f, indices %.2f, "
                 "cuerpo %.2f, copia %.2f, grabar %.2f, envio %.2f, presentar %.2f, sin etapa %.2f | esperas de GPU y pantalla %.2f\n",

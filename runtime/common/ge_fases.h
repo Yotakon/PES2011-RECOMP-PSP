@@ -14,10 +14,27 @@ static inline int gf_on(void) {
     if (gf_activo < 0) { const char *e = getenv("PES11_PERF"); gf_activo = e && *e == '1'; }
     return gf_activo;
 }
+/* En arm64 el contador del procesador: con clock_gettime el perfilador costaba 6-13 ms/cuadro en el
+ * dispositivo (decenas de miles de cambios de etapa). Los tiempos se guardan en marcas y se pasan a ns al informar. */
 static inline uint64_t gf_reloj(void) {
+#ifdef __aarch64__
+    uint64_t v;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v));
+    return v;
+#else
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+#endif
+}
+static inline double gf_ns_por_marca(void) {
+#ifdef __aarch64__
+    uint64_t f;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+    return 1e9 / (double)f;
+#else
+    return 1.0;
+#endif
 }
 /* Pasa a la etapa `nueva` y devuelve la anterior. */
 static inline int gf_pasa(int nueva) {

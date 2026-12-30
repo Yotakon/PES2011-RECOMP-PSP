@@ -1112,3 +1112,9 @@ anteriores sobre tela quedan como historia (el código está en git hasta `f08ca
 Decisión del usuario: primero el motor con los datos propios de PSP; lo demás se añade después. Los borrados pasan por los
 shaders de P11VK. PC hasta vb 52200 (formación): 13 capturas a 2x idénticas byte a byte a las de antes; 0 primitivas por
 los shaders del GE. Sin probar en partido ni en Android.
+
+## 2026-12-29: log del dispositivo (Adreno 650, 3x) y coste del perfilador
+
+Log v0.122 con `PES11_PERF=1`: en ventanas de partido lentas (<50 fps) GE 18,7 ms/cuadro, GPU 9,6, juego 5,5; texturas
+0,35 ms. El perfilador se estimaba a sí mismo en 6-13 ms/cuadro: el reparto y parte de las bajadas no son fiables. Ahora
+usa `cntvct_el0` en arm64. Falta repetir la medida en el dispositivo.
