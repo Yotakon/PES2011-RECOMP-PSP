@@ -1,4 +1,4 @@
-/* Menú principal antes del juego, en dos capas: la foto (launcher_bg, 2200x941) pegada a la derecha y la
+/* Menú principal antes del juego, en dos capas: la foto (launcher_bg, 3535x1512, dibujada como 2200x941) pegada a la derecha y la
  * interfaz (launcher_ui: logo y casillas) pegada a la izquierda; el botón de actualizar también va a la
  * derecha. Alto lógico 941; el ancho (dw) es el de la pantalla, mínimo 1672. */
 package com.yotakon.pes2011recomp;
