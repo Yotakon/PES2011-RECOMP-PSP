@@ -8,12 +8,12 @@
  *               [--quad] [--frames N] [--no-readback]
  *               [--cara PATH] [--pelo PATH] [--hueso N] [--escala F] [--offset x,y,z]
  *               [--centro x,y,z] [--radio R] [--anim-file P] [--anim-track N] [--anim-time S]
- *               [--anim-frames N] [--anim-dt S] [--cloth] [--no-cloth]
+ *               [--anim-frames N] [--anim-dt S]
  *               [--mvp-file F] [--fondo R,G,B[,A]]
  *               [--ge-dither R0,R1,R2,R3]
  *               (con --cara/--pelo carga el cuerpo y monta las piezas en el hueso, P11VK;
  *                --centro/--radio fijan el encuadre en vez del automatico; --anim-frames
- *                avanza animacion y fisica de tela N cuadros de --anim-dt segundos)
+ *                avanza animacion N cuadros de --anim-dt segundos)
  */
 #include "render.h"
 
@@ -86,10 +86,8 @@ static void usage(FILE *f) {
             "  --anim-file P   .p11m de animacion (ANIM v2) a aplicar a la malla\n"
             "  --anim-track N  clip/pista a aplicar (0)\n"
             "  --anim-time S   tiempo del clip en segundos (0)\n"
-            "  --anim-frames N cuadros de animacion/tela a simular (1)\n"
+            "  --anim-frames N cuadros de animacion a simular (1)\n"
             "  --anim-dt S     segundos entre cuadros de animacion (1/60)\n"
-            "  --cloth         fuerza la fisica de camiseta/pantaloneta en P11VK (encendida por defecto)\n"
-            "  --no-cloth      apaga la fisica de camiseta/pantaloneta\n"
             "  --quad          dibuja dos quads 2D encima (prueba de la capa 2D)\n"
             "  --frames N      repite el cuadro N veces y mide ms/cuadro (1)\n"
             "  --no-readback   no copia pixeles a CPU (prueba de rendimiento; no guarda PPM)\n"
@@ -118,7 +116,6 @@ int main(int argc, char **argv) {
     float anim_time = 0.0f;
     int anim_frames = 1;
     float anim_dt = 1.0f / 60.0f;
-    int use_cloth = 0, no_cloth = 0;
     const char *mvp_file = NULL;
     int has_bg = 0;
     float bg[4] = { 0.07f, 0.09f, 0.13f, 1.0f };
@@ -171,8 +168,6 @@ int main(int argc, char **argv) {
             }
             has_dither = 1;
         }
-        else if (!strcmp(argv[i], "--cloth")) use_cloth = 1;
-        else if (!strcmp(argv[i], "--no-cloth")) no_cloth = 1;
         else if (!strcmp(argv[i], "--quad")) add_quads = 1;
         else if (!strcmp(argv[i], "--no-readback")) no_readback = 1;
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
@@ -183,8 +178,6 @@ int main(int argc, char **argv) {
     if (frames < 1) frames = 1;
     if (anim_frames < 1) anim_frames = 1;
     if (anim_dt < 0.0f) anim_dt = 0.0f;
-    if (no_cloth) setenv("PES11_NO_CLOTH", "1", 1);
-    else if (use_cloth) { unsetenv("PES11_NO_CLOTH"); setenv("PES11_CLOTH", "1", 1); }
 
     char err[256] = "";
     render_engine *e = render_engine_create(width, height, err, sizeof err);
@@ -217,8 +210,6 @@ int main(int argc, char **argv) {
         fprintf(stderr, "render_test: anim %s pista %d (%s) t=%.3f (%d cuadros)\n", anim_file, anim_track,
                 render_mesh_anim_name(m, (uint32_t)anim_track), anim_time, anim_frames);
     }
-    if (render_mesh_has_cloth(m))
-        fprintf(stderr, "render_test: tela P11VK activa: %u nodos\n", render_mesh_cloth_nodes(m));
     float lo[3], hi[3], center[3];
     render_mesh_bounds(m, lo, hi);
     float rad = 0.0f;
@@ -292,8 +283,6 @@ int main(int argc, char **argv) {
                 return 1;
             }
         }
-        if (render_mesh_has_cloth(m))
-            render_mesh_cloth_step(m, (uint64_t)(af + 1));
         for (int fi = 0; fi < frames; fi++)
             if (render_frame_scene_quads(e, &inst, 1, mvp, light_dir, light, quads, nquads, err, sizeof err) != 0) {
                 fprintf(stderr, "render_test: %s\n", err);

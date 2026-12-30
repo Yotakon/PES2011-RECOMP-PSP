@@ -1099,3 +1099,10 @@ Con poses reales del partido (3 jugadores, 839 medidas): piel de rodilla/polaina
 tela y 440 con tela. La causa era la inercia (sin ella 73); la colisión apenas influía. Las perneras (y<391,5) quedan sin
 inercia (CPU y GPU): 67 puntos; desplazamiento medio del bajo 31,6 -> 26,7 mm. Es un cambio propio sobre los valores de PES 6.
 Quedan casos (máx. 46 mm). Sin ver en pantalla ni en dispositivo.
+
+## 2026-12-29: física de ropa retirada
+
+Decisión del usuario: se quitan la tela de camiseta y pantaloneta (motor, P11VK y `render_test`): `cloth.c`, `ge_tela*`,
+`tela.comp` y las variables `PES11_TELA*` / `PES11_CLOTH*`. La ropa sigue solo a los huesos, como en PSP. Las secciones
+anteriores sobre tela quedan como historia (el código está en git hasta `f08caa3`). Probado en PC hasta la formación
+(capturas revisadas) y 75 000 vblanks; `render_test` compila y dibuja el cuerpo 1232. Android sin compilar aquí.

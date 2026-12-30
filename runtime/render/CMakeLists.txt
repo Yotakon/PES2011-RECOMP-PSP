@@ -38,7 +38,6 @@ add_custom_target(render_shaders DEPENDS "${SPV_DIR}/render_spv.h")
 add_executable(render_test
     "${PES11_ROOT}/tools/render_test/main.c"
     render.c
-    cloth.c
     asset.c
 )
 add_dependencies(render_test render_shaders)

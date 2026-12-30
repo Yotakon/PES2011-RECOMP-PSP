@@ -32,7 +32,7 @@ Uso:
 Ejemplo (jugador #5 del vblanco 23999):
   jugador_ge_a_p11m.py dump.ged j5.p11m --tex-dir tex --desde 4550 --hasta 4739 --mvp j5.mvp
   render_test j5.p11m j5.ppm --width 480 --height 272 --mvp-file j5.mvp \\
-      --fondo 0,0,0,1 --no-cloth --ge-dither 0x1d0c,0xf3e2,0x0c1d,0xe2f3
+      --fondo 0,0,0,1 --ge-dither 0x1d0c,0xf3e2,0x0c1d,0xe2f3
 """
 import argparse
 import math

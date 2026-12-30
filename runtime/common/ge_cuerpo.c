@@ -10,7 +10,6 @@
  * retienen y se dibujan, en su orden, despues de las piezas PS2. */
 
 #include <dirent.h>
-#include "../render/cloth.h"
 
 enum { CP_NFORMAS = 9, CP_MARCAS = 256, CP_MARCA = 0xC50000, CP_CLASES = 4, CP_MANO = 0x100, CP_RETEN = 256, CP_MAX = 512, CP_PAL = CP_MAX / 64, CP_MODELOS = 128 };
 /* Los dorsales y escudos copian vertices de la superficie PSP; la camiseta PS2, con otra
@@ -508,10 +507,8 @@ static const cp_malla *cp_malla_de(uint32_t i) {
     return m;
 }
 
-static int cp_tela_gpu;       /* la tela del jugador en curso la simula la GPU (ge_tela.c) */
-
 /* El estado ya esta puesto (identidad como mundo). 0 si no se pudo por GPU. */
-static int cp_dibujar_gpu(uint32_t i, const uint32_t *mv, const p11m_cloth *tela) {
+static int cp_dibujar_gpu(uint32_t i) {
     if (!G.on || !pull_wanted() || xf_wanted() < 2) return 0;
     static cp_gv formas[30000];
     const cp_pieza *p = &CP.p[i];
@@ -537,19 +534,6 @@ static int cp_dibujar_gpu(uint32_t i, const uint32_t *mv, const p11m_cloth *tela
         cp_compartido(&sh, &c);
         pvw_matrix(g_xf_m);
         const cp_gv *v = m->v + l->vert;
-        if (mv) {                                    /* tela: desplazamiento en reposo del nodo */
-            const int32_t *de = p11m_cloth_node_of(tela);
-            static int32_t nodos[30000];
-            for (uint32_t q = 0; q < l->nverts; q++) nodos[q] = de[mv[m->origen[l->vert + q]]];
-            if (cp_tela_gpu) g_pull_tela = nodos;   /* la suma tela.comp */
-            else {
-                const float *off = p11m_cloth_offsets(tela);
-                memcpy(formas, v, (size_t)l->nverts * sizeof *v);
-                for (uint32_t q = 0; q < l->nverts; q++)
-                    if (nodos[q] >= 0) for (int e = 0; e < 3; e++) formas[q].p[e] += off[nodos[q] * 3 + e];
-                v = formas;
-            }
-        }
         if (p->d) {                                  /* como el juego: base + suma de peso x forma */
             memcpy(formas, v, (size_t)l->nverts * sizeof *v);
             for (uint32_t q = 0; q < l->nverts; q++) {
@@ -573,7 +557,6 @@ static int cp_dibujar_gpu(uint32_t i, const uint32_t *mv, const p11m_cloth *tela
         const int ok = gl_draw_pull(&c, 3, l->nidx, &f, &sh, 2, (const uint8_t *)(m->ix + l->idx));
         g_pull_host = NULL;
         g_pull_pesos_float = 0;
-        g_pull_tela = NULL;
         pull_cache_drop();
         if (!ok) return 0;
     }
@@ -590,21 +573,12 @@ static void cp_estado(uint32_t i) {
     S.cmd[C_TEXOFFSETU] = S.cmd[C_TEXOFFSETV] = 0;
 }
 
-#include "ge_tela.c"
-
 static void cp_pieza_dibujar(uint32_t i) {
     static uint8_t buf[30000 * 32];
     const cp_pieza *p = &CP.p[i];
     if (!CP.hay_propio[i] && !CP.hay_clase[p->clase]) return;
     cp_estado(i);
-    const uint32_t *mv;
-    const uint32_t j = tl_pieza(i, &mv);
-    if (mv) {
-        /* mismo estado que la original: la subdividida no tiene el suyo */
-        if (cp_dibujar_gpu(j, mv, TL.c)) return;
-        cp_estado(i);
-    }
-    if (cp_dibujar_gpu(i, NULL, NULL)) return;
+    if (cp_dibujar_gpu(i)) return;
     uint32_t n = 0;
     for (uint32_t k = 0; k < p->nverts; k++) {
         const cp_vert *v = &p->v[k];
@@ -665,28 +639,13 @@ static void cp_retenida(int i) {
 /* Dibuja las piezas pedidas del jugador en curso y lo cierra: camiseta y pantalon (0x68), sus
  * calcos, el resto de piezas y las demas primitivas retenidas. */
 static void cp_flush_(void);
-/* PES11_TELA_COSTE=1: tiempo de CPU de dibujar los cuerpos PS2 y resumen de la tela. */
 static void cp_flush(void) {
     GF_FASE(GF_CUERPO);
     if (!CP.activo) return;
-    if (!tlc_on()) { cp_flush_(); return; }
-    const uint64_t vb = psp_display_vblanks(), t0 = gl_now();
+    if (!gp_on()) { cp_flush_(); return; }
+    const uint64_t t0 = gl_now();
     cp_flush_();
-    const uint64_t t1 = gl_now();
-    TLC.cuerpo += t1 - t0;
-    GP.cuerpo_ns += t1 - t0;
-    if (vb != TLC.vbu) { TLC.vbu = vb; TLC.cuadros++; }
-    if (!TLC.vb0) TLC.vb0 = vb;
-    if (vb - TLC.vb0 < 600 || !TLC.cuadros) return;
-    const double n = 1e6 * TLC.cuadros;
-    fprintf(stderr, "[coste] vb %llu cuadros %u | CPU ms/cuadro: cuerpo %.2f (tela: preparar %.2f, encargar %.2f, simular %.2f) | "
-            "GPU ms/cuadro: simular %.2f, vertices %.2f | asentar: %u jugadores, %.2f ms GPU por envio (%u) | pasos %u\n",
-            (unsigned long long)vb, TLC.cuadros, TLC.cuerpo / n, TLC.prep / n, TLC.paso / n, TLC.cpu / n,
-            TLC.gpu_sim / n, TLC.gpu_vert / n, TLC.asentados,
-            TLC.envios_asentar ? TLC.gpu_asentar / 1e6 / TLC.envios_asentar : 0.0, TLC.envios_asentar, TLC.pasos);
-    const int on = TLC.on;
-    memset(&TLC, 0, sizeof TLC);
-    TLC.on = on; TLC.vbu = vb; TLC.vb0 = vb;
+    GP.cuerpo_ns += gl_now() - t0;
 }
 
 static void cp_flush_(void) {
@@ -714,8 +673,7 @@ static void cp_flush_(void) {
             if (CP.puno == 0.0f || x < CP.puno) CP.puno = x;
         }
     }
-    const uint32_t npiezas = CP.npiezas;          /* la tela anade sus subdivididas al final */
-    tl_jugador(CP.nodo);
+    const uint32_t npiezas = CP.npiezas;
     CP.nodo = 0;
     for (uint32_t i = 0; i < npiezas; i++)
         if (CP.quiero[i] && CP.p[i].nodo == 0x68) cp_pieza_dibujar(i);

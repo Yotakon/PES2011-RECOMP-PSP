@@ -257,63 +257,6 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
   cabeza). Pendiente de asignar a las secciones de piel de la cara (nodos
   `0x66/0x76/0x73/0x67`) la textura global de piel que usa el juego.
 
-## Fisica de camiseta y pantaloneta en P11VK (2026-12-27)
-
-Proceso completo y forma canonica del modelo de jugador (fuentes, conversion,
-montaje, piezas, caja y proporciones): `docs/modelo-jugador-proceso.md`.
-
-- **Port de PES 6:** `runtime/render/cloth.c|h` implementa en P11VK la misma fisica que
-  `PES6-RECOMP-PSP/runtime/common/p6mcloth.c` (docs/86): subdivision por punto medio
-  de camiseta/pantaloneta, muelle 1.7 Hz, amortiguacion 0.11, alcance 14 cm, inercia
-  0.55, subpasos 120 Hz, asentado 60 pasos, umbral de quietud 1 mm, corte tras 6
-  vblancos, teletransporte 1 m, aire solo de la velocidad del jugador, aleteo y
-  gravedad; colision por triangulos con la piel del cuerpo (rejilla 4096 celdas de 32 u,
-  margen 0.75 u, 4 iteraciones de aristas).
-- **Adaptacion a PES 2011 PS2 / P11VK:** se subdivide y simula el kit `0x68 cat 0`
-  (cuerpo 1193: nodo `0x0 cat 0`, `y max > 150` para descartar el trozo de pie); las
-  componentes conexas se separan por altura media como en PES 6 (camiseta > 430,
-  pantaloneta 150..430). La camiseta de PES 2011 es la recogida (perfil `loose=0` de
-  PES 6): `wt = clip((600-y)/130)*clip((y-445)/45)*clip((545-y)/50)`; pantaloneta
-  `wt = clip((top-25-y)/(top-25-bot))`. Mangas y cuello quedan rigidos a los huesos
-  (como las mangas `wt=0` de PES 6); el inner `0x65 c54/c55` sigue rigido a los brazos.
-  El mundo de P11VK es Y arriba (`up=(0,1,0)`, gravedad hacia -Y), al reves que el
-  espacio GE de PES 6. Normales p11m hacia fuera y con el mismo sentido que el winding
-  (medido en los 73 cuerpos: 692/692 triangulos `dot(cross,nsum)>0` y radial positivo),
-  por eso el signo de colision es `+1` cuando `dot>0`. Pesos `u16/4096` normalizados en
-  el punto medio y en `skin` como en PES 6.
-- **Integracion:** encendida por defecto (`PES11_NO_CLOTH=1` o `render_test --no-cloth`
-  la apaga; `PES11_CLOTH=0` tambien). `mesh_from_model` subdivide en memoria (nunca en
-  los assets) y construye la tela al cargar un cuerpo vfmt 1;
-  `render_mesh_cloth_step(m, vblank)` avanza la
-  simulacion con las matrices de piel actuales (las de `render_mesh_pose_animation`) y
-  escribe `pos = reposo + off` en el buffer de vertices mapeado antes del skinning del
-  shader (camino CPU, equivalente al de PES 6). API en `render.h`
-  (`render_mesh_has_cloth/cloth_step/cloth_nodes/cloth_q/cloth_wt/cloth_unit`);
-  `PES11_CLOTH_LOG=1` escribe por paso el maximo y el exceso sobre el tope blando.
-  `render_test` añade `--anim-frames N`, `--anim-dt S` y `--no-cloth` (por defecto la tela
-  va encendida; `--cloth` la fuerza).
-- **Rendimiento (2026-12-27):** la pose se copia una vez por paso desde la memoria
-  mapeada de Vulkan a memoria normal (antes se leia en cada `skin`: `prep` 1,85→0,09 ms,
-  `coll` 2,7→0,23 ms) y los pesos validos van compactados (`sb/sw/wsum/sn`, mismo orden y
-  sumas float; atajo exacto de un hueso con peso 4096). El asentado de 60 pasos se hace
-  al construir la malla en postura de reposo, no en el primer cuadro (el maximo del paso
-  baja de 45,9 a 2,17 ms). Total del paso 1,67 ms/cuadro (de ellos 1,3 ms en los 2
-  subpasos, 0,8–0,9 ms en las 4 iteraciones de aristas). `tools/bench_cuerpos_p11vk.py`
-  mide los 73 cuerpos (+ manos/guantes) en headless: 77/77, 2,308 ms/cuadro de media,
-  peor cuadro estable 3,774 ms con tela; sin tela 0,597 ms de media y 3,492 ms de peor.
-  `render_test` informa del `peor` (excluye el primer cuadro, que compila pipelines).
-  `PES11_CLOTH_TIME=1` imprime preparacion/colision/subpaso/unskin. `PES11_FRAME_LOG=1`
-  en el host sin ventana registra ms, CPU del proceso, `ge_cpu` y `ge_wait` por cuadro.
-- **Pruebas:** 73/73 cuerpos de `assets/body` cargan y simulan con tela. `1232` + anim
-  `124`: 458 nodos, 3472 v/2975 t tras subdividir y 1152 v/692 tri de colision; 120
-  cuadros: max 5,62 cm, 0 NaN, exceso max sobre `14 cm * peso` 3,33 cm. Sin pre-asentado
-  (misma matematica de `skin`), el PPM 320x240 anim 124 t=0,5 de 1 cuadro es identico byte
-  a byte al anterior (`sha256 4570f918…`); con pre-asentado en reposo, a 120 cuadros
-  difiere en 168/76 800 pixeles (max 19/255) respecto a asentar en la pose del primer
-  cuadro. Previa: `assets/reference/previa_tela_p11vk_1232.png` (tela a 1/30/60/90/120 y
-  sin tela 120). **Pendiente:** camino GPU (compute) como el `cloth.comp` de PES 6,
-  paralelizar/copiar mejor y integracion en el host con la pose viva del juego.
-
 ## Montaje en runtime de caras y pelo en P11VK (2026-12-27)
 
 - `runtime/render` (P11VK) añade `render_mesh_load_mounted` y `render_mount`: carga el cuerpo
@@ -340,7 +283,7 @@ montaje, piezas, caja y proporciones): `docs/modelo-jugador-proceso.md`.
 | 0 | Capa 2D del juego rasterizada en vivo por P11VK | hecha |
 | 1 | 3D del juego (misma geometría PSP) rasterizado en vivo por P11VK | hecha en PC; falta dispositivo |
 | 2 | Jugadores PS2 (cuerpo, cara, pelo) en vivo: pose, huesos y cámara del partido; quitar sus dibujos PSP | en curso: cuerpo, cuellos y guante de portero en PC (opcional) |
-| 3 | Animación y física de ropa en el partido | en curso: tela en partido en PC (`PES11_TELA=1`); animaciones de PS2 no se incluyen |
+| 3 | Animación y física de ropa en el partido | retirada: sin física de ropa (2026-12-29); las animaciones de PS2 no se incluyen |
 | 4 | Estadios PS2: cámara, transparencias y recorte, iluminación, texturas que faltan | pendiente |
 | 5 | Ambiente: sombras, lluvia, nieve y pasto | pendiente |
 | 6 | Retirar el GE: lectura de listas, texturas, estado fijo y borrados | pendiente |

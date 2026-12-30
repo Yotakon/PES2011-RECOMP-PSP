@@ -47,7 +47,7 @@ jobs:
           python3 tools/ui_ge_a_p11m.py build/2d/d.ged build/2d/ui.p11m --tex-dir build/2d/tex --mvp build/2d/ui.mvp | tee build/2d/conv.txt
           D=$(sed -n 's/^dither=//p' build/2d/conv.txt)
           build/render/render_test build/2d/ui.p11m build/2d/p11vk.ppm --width 480 --height 272 \
-            --mvp-file build/2d/ui.mvp --light 0 --no-cloth --fondo 0,0,0,1 --ge-dither "$D"
+            --mvp-file build/2d/ui.mvp --light 0 --fondo 0,0,0,1 --ge-dither "$D"
           python3 - <<'PY'
           from PIL import Image, ImageChops
           a = Image.open("build/2d/ge.ppm").convert("RGB"); b = Image.open("build/2d/p11vk.ppm").convert("RGB")

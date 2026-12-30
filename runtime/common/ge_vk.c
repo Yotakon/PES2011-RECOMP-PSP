@@ -1713,8 +1713,6 @@ static uint64_t g_gl_ns[6];
 static inline uint64_t gl_now(void);
 
 /* The slot's previous frame is over: its pool, vertex space and staging are ours again. */
-static void tgv_cuadro_nuevo(void);
-static void tgv_raw_cambiado(void);
 static void vk_frame_ready(void) {
     vk_frame *f = &G.fr[G.fidx];
     if (f->ready) return;
@@ -1730,7 +1728,6 @@ static void vk_frame_ready(void) {
     f->toff = 0;
     f->direct_started = 0;
     gp_leer();
-    tgv_cuadro_nuevo();
 
     f->ready = 1;
 }
@@ -2645,7 +2642,6 @@ static void pull_check(void) {
  * buffer. Submitted at once; the fence of the frame's last submission (the present) says when it is over. */
 static int g_end_frame;              /* set while the flush at the frame's end runs */
 static void vk_direct_begin(void);
-#include "ge_tela_vk.h"       /* tela del cuerpo PS2 en compute (shaders/tela.comp) */
 static void gl_flush(void) {
     GF_FASE(GF_COPIA);
     if (!g_ncmds) return;
@@ -2721,7 +2717,6 @@ static void gl_flush(void) {
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(cb, &bi);
     gp_inicio(cb, GP_DIBUJO);
-    tgv_grabar(cb);                      /* antes de cualquier pasada: escribe los vertices crudos */
     if (g_gl_timing) gl_note_frame();
     int last_of[GL_MAX_TARGETS + 1];
     for (int t = 0; t <= GL_MAX_TARGETS; t++) last_of[t] = -1;
@@ -2761,7 +2756,6 @@ static void gl_flush(void) {
         g_frame_submits++;
         if (had_up) g_frame_submits_up++;
     }
-    tgv_comprobar();
     GL_T(4);                         /* record + submit */
     g_gl_flushes++;
     g_gl_ns[0] += g_ncmds;           /* reused as a command counter */
@@ -2890,7 +2884,6 @@ static int vk_raw_reserve(uint32_t need) {
     if (g_nraw) memcpy(nmap, f->rawmap, g_nraw);
     vk_free_buffer(&f->rawbuf, &f->rawmem);
     f->rawbuf = nb; f->rawmem = nm; f->rawmap = nmap; f->rawsize = want;
-    tgv_raw_cambiado();
     g_raw = (uint8_t *)nmap; g_raw_cap = (uint32_t)want;
     vk_write_frame_set1(f);
     fprintf(stderr, "ge_vk: raw buffer %llu MB\n", (unsigned long long)(want >> 20));
@@ -3172,7 +3165,6 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
     }
     memset(rdst + raw_bytes, 0, 4);
     g_nraw = raw_start + raw_bytes + 4u;
-    if (g_pull_tela) tgv_vertices(raw_start / 4u, vmin, (uint32_t)raw_range);
 
     if (!from_cache) {
         gl_settle_opaque(&st, NULL, 0, vopaque);

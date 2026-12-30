@@ -68,7 +68,7 @@ SPV="$ROOT/build/spv"
 SH="$ROOT/runtime/common/shaders"
 need_spv=0
 [ -f "$SPV/ge_vk_spv.h" ] || need_spv=1
-for f in ge.vert ge.frag ov.vert ov.frag ge_pull.vert ge_tex.comp tela.comp; do
+for f in ge.vert ge.frag ov.vert ov.frag ge_pull.vert ge_tex.comp; do
     [ -f "$SPV/$f.spv" ] || need_spv=1
     [ "$SH/$f" -nt "$SPV/$f.spv" ] && need_spv=1
 done
@@ -79,7 +79,7 @@ done
 [ "$ROOT/tools/spv2c.py" -nt "$SPV/ge_vk_spv.h" ] && need_spv=1
 if [ "$need_spv" = 1 ]; then
     echo "build_vk_headless: compilando shaders ($GLSLC, vulkan1.1)" >&2
-    for f in ge.vert ge.frag ov.vert ov.frag ge_pull.vert ge_tex.comp tela.comp; do
+    for f in ge.vert ge.frag ov.vert ov.frag ge_pull.vert ge_tex.comp; do
         "$GLSLC" -V --target-env vulkan1.1 -o "$SPV/$f.spv" "$SH/$f" >/dev/null
     done
     for f in ui2d.vert ui2d.frag ui2d_pull.vert p3d.vert p3d.frag p3d_pull.vert; do
@@ -88,7 +88,7 @@ if [ "$need_spv" = 1 ]; then
     python3 "$ROOT/tools/spv2c.py" "$SPV/ge.vert.spv" "$SPV/ge.frag.spv" "$SPV/ov.vert.spv" \
         "$SPV/ov.frag.spv" "$SPV/ge_pull.vert.spv" "$SPV/ge_tex.comp.spv" \
         "$SPV/ui2d.vert.spv" "$SPV/ui2d.frag.spv" "$SPV/ui2d_pull.vert.spv" \
-        "$SPV/p3d.vert.spv" "$SPV/p3d.frag.spv" "$SPV/p3d_pull.vert.spv" "$SPV/tela.comp.spv" "$SPV/ge_vk_spv.h"
+        "$SPV/p3d.vert.spv" "$SPV/p3d.frag.spv" "$SPV/p3d_pull.vert.spv" "$SPV/ge_vk_spv.h"
 fi
 
 # 2. Código recompilado: dividir el principal si hace falta y compilar a caché.
@@ -152,7 +152,7 @@ for f in ge boot mpeg h264 osk at3 audio atrac camera mode60 ps2pad highlod net;
     fi
 done
 # ge.c incluye ge_vk.c, ge_cuerpo.c y la cabecera de shaders: recompilar si cambia cualquiera.
-if [ "$ROOT/runtime/common/ge_vk.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_cuerpo.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_tela.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/render/cloth.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_tela_vk.h" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_perfil.h" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_fases.h" -nt "$RTOBJ/rt_ge.o" ] || [ "$SPV/ge_vk_spv.h" -nt "$RTOBJ/rt_ge.o" ] || \
+if [ "$ROOT/runtime/common/ge_vk.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_cuerpo.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_perfil.h" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_fases.h" -nt "$RTOBJ/rt_ge.o" ] || [ "$SPV/ge_vk_spv.h" -nt "$RTOBJ/rt_ge.o" ] || \
    [ "$ROOT/runtime/common/ge.c" -nt "$RTOBJ/rt_ge.o" ]; then
     run "$CC" -c -O2 $INC "$ROOT/runtime/common/ge.c" -o "$RTOBJ/rt_ge.o"
 fi

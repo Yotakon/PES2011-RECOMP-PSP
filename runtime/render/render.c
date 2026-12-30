@@ -10,7 +10,6 @@
 #include <vulkan/vulkan.h>
 
 #include "render.h"
-#include "cloth.h"
 #include "asset.h"
 #include "model.h"
 #include "render_spv.h"
@@ -123,7 +122,6 @@ struct render_mesh {
     render_section *sec;
     uint32_t nsec;
     float lo[3], hi[3];
-    p11m_cloth *cloth;              /* fisica de camiseta/pantaloneta (P11VK, cloth.c) */
 };
 
 struct render_engine {
@@ -987,20 +985,9 @@ static render_mesh *mesh_from_model(render_engine *e, p11m_model *Mp, const char
     }
     render_mesh *m = (render_mesh *)calloc(1, sizeof *m);
     if (!m) { p11m_model_free(&M); fail(err, errlen, "sin memoria"); return NULL; }
-    {
-        /* La tela esta encendida por defecto; se apaga con PES11_NO_CLOTH=1 o
-         * PES11_CLOTH=0. Solo se subdivide en memoria: los assets no se tocan. */
-        const char *on = getenv("PES11_CLOTH");
-        const char *off = getenv("PES11_NO_CLOTH");
-        const int cloth_on = !(off && *off && *off != '0') && !(on && *on == '0');
-        if (cloth_on && p11m_cloth_subdivide(&M)) {
-            m->cloth = p11m_cloth_build(&M);
-            if (m->cloth) { bounds_of(&M, m->lo, m->hi); }
-        }
-    }
     m->nv = M.nv;
     m->nindices = M.nt * 3u;
-    if (!m->cloth) bounds_of(&M, m->lo, m->hi);
+    bounds_of(&M, m->lo, m->hi);
     if (M.nbones > 64u) { render_mesh_destroy(e, m); p11m_model_free(&M); fail(err, errlen, "%s: %u huesos > 64", path, M.nbones); return NULL; }
     m->nbones = M.nbones;
     if (M.nbones) {
@@ -1184,15 +1171,8 @@ static render_mesh *mesh_from_model(render_engine *e, p11m_model *Mp, const char
         p_vkUpdateDescriptorSets(e->dev, 2, wr, 0, NULL);
     }
 
-    fprintf(stderr, "render: %s: %u vertices, %u triangulos, %u grupos (secciones p11m %u), %u materiales, %u texturas%s\n",
-            path, M.nv, M.nt, m->nsec, M.nsec, m->nmat, m->ntex,
-            m->cloth ? " + tela" : "");
-    if (m->cloth) {
-        uint32_t cnv = 0, cnt = 0;
-        p11m_cloth_colliders(m->cloth, &cnv, &cnt);
-        fprintf(stderr, "render: tela: %u nodos, %u vert/%u tri modelo, %u vert/%u tri colision\n",
-                p11m_cloth_nodes(m->cloth), M.nv, M.nt, cnv, cnt);
-    }
+    fprintf(stderr, "render: %s: %u vertices, %u triangulos, %u grupos (secciones p11m %u), %u materiales, %u texturas\n",
+            path, M.nv, M.nt, m->nsec, M.nsec, m->nmat, m->ntex);
     p11m_model_free(&M);
     return m;
 }
@@ -1495,68 +1475,8 @@ int render_mesh_pose_animation(render_mesh *m, uint32_t clip_idx, float time, ch
     return 0;
 }
 
-int render_mesh_has_cloth(const render_mesh *m) {
-    return m && m->cloth != NULL;
-}
-
-uint32_t render_mesh_cloth_nodes(const render_mesh *m) {
-    return m && m->cloth ? p11m_cloth_nodes(m->cloth) : 0;
-}
-
-const float *render_mesh_cloth_q(const render_mesh *m) {
-    return m && m->cloth ? p11m_cloth_q(m->cloth) : NULL;
-}
-
-const float *render_mesh_cloth_wt(const render_mesh *m) {
-    return m && m->cloth ? p11m_cloth_node_wt(m->cloth) : NULL;
-}
-
-float render_mesh_cloth_unit(const render_mesh *m) {
-    return m && m->cloth ? p11m_cloth_unit(m->cloth) : 0.0f;
-}
-
-/* Aplica al buffer de vertices mapeado los desplazamientos en reposo que deja la
- * simulacion (la misma idea que el camino CPU de PES 6: pos = reposo + off antes del
- * skinning del shader). Devuelve 1 si la simulacion ejecuto algun paso. */
-int render_mesh_cloth_step(render_mesh *m, uint64_t vblank) {
-    if (!m || !m->cloth || !m->bmap || !m->vmap) return 0;
-    const int ran = p11m_cloth_step(m->cloth, (const float *)m->bmap, vblank);
-    if (!ran) return 0;
-    render_vertex *v = (render_vertex *)m->vmap;
-    const uint32_t nv = p11m_cloth_nv(m->cloth);
-    const float *base = p11m_cloth_base_pos(m->cloth);
-    const int32_t *map = p11m_cloth_node_of(m->cloth);
-    const float *off = p11m_cloth_offsets(m->cloth);
-    if (!base || !map || !off) return 0;
-    for (uint32_t i = 0; i < nv; i++) {
-        const int32_t n = map[i];
-        if (n < 0) continue;
-        for (int k = 0; k < 3; k++)
-            v[i].pos[k] = base[3u * i + (uint32_t)k] + off[3u * (uint32_t)n + (uint32_t)k];
-    }
-    if (getenv("PES11_CLOTH_LOG")) {
-        uint32_t nn = p11m_cloth_nodes(m->cloth);
-        const float *q = p11m_cloth_q(m->cloth), *wt = p11m_cloth_node_wt(m->cloth);
-        const float unit = p11m_cloth_unit(m->cloth);
-        float mx = 0.0f, ex = 0.0f;
-        for (uint32_t i = 0; i < nn; i++) {
-            const float l = sqrtf(q[3u * i] * q[3u * i] + q[3u * i + 1u] * q[3u * i + 1u] +
-                                  q[3u * i + 2u] * q[3u * i + 2u]);
-            const float cm = unit > 0 ? l / unit * 100.0f : 0.0f;
-            if (cm > mx) mx = cm;
-            /* exceso sobre el tope blando de 14 cm * peso (la colision puede empujar mas) */
-            const float e = cm - 14.01f * wt[i];
-            if (e > ex) ex = e;
-        }
-        fprintf(stderr, "[cloth] vblank=%llu nodos=%u max=%.2f cm exceso_tope=%.2f cm\n",
-                (unsigned long long)vblank, nn, mx, ex);
-    }
-    return 1;
-}
-
 void render_mesh_destroy(render_engine *e, render_mesh *m) {
     if (!m) return;
-    p11m_cloth_free(m->cloth);
     if (e && e->dev) {
         for (uint32_t i = 0; i < m->ntex; i++) free_image(e, &m->tex[i].img, &m->tex[i].mem, &m->tex[i].view);
         if (m->vmap && m->vmem) { p_vkUnmapMemory(e->dev, m->vmem); m->vmap = NULL; }

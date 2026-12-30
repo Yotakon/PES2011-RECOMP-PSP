@@ -7,9 +7,8 @@ static struct {
     VkQueryPool pool[VK_NFRAMES];
     uint32_t n[VK_NFRAMES];
     uint8_t tipo[VK_NFRAMES][GP_MARCAS / 2];
-    uint64_t gpu[2], tela_sim, tela_vert;         /* GPU, ns */
+    uint64_t gpu[2];         /* GPU, ns */
     uint64_t cuerpo_ns, ordenes, indices;
-    uint32_t tela_jugadores, tela_subpasos, tela_reinicios;
     uint32_t cuadros, sin_marca;
     uint64_t flip, t_cuadro, t_ventana, ge_cpu0, ge_wait0, juego0;
     float ms[GP_CUADROS];
@@ -93,15 +92,13 @@ static void gp_envio(uint32_t ordenes, uint32_t indices) {
     const double seg = (double)(ahora - GP.t_ventana) / 1e9, d = 1e6 * n;
     qsort(GP.ms, m, sizeof GP.ms[0], gp_menor);
     fprintf(stderr, "[perf] %u cuadros, %.1f fps | cuadro ms: medio %.1f, p95 %.1f, max %.1f | CPU ms/cuadro: GE %.1f, espera GE %.1f | "
-            "GPU ms/cuadro: dibujo %.2f (tela: simular %.2f, vertices %.2f), presentar %.2f%s\n",
+            "GPU ms/cuadro: dibujo %.2f, presentar %.2f%s\n",
             n, n / seg, seg * 1e3 / n, GP.ms[(m - 1) * 95 / 100], GP.ms[m - 1],
             (double)(cpu - GP.ge_cpu0) / d, (double)(espera - GP.ge_wait0) / d,
-            (double)GP.gpu[GP_DIBUJO] / d, (double)GP.tela_sim / d, (double)GP.tela_vert / d,
+            (double)GP.gpu[GP_DIBUJO] / d,
             (double)GP.gpu[GP_PRESENTA] / d, GP.sin_marca ? " (incompleto)" : "");
-    fprintf(stderr, "[perf] por cuadro: %.0f ordenes, %.0f indices, cuerpo PS2 CPU %.2f ms (tela incluida) | tela: %.1f jugadores, "
-            "%.1f subpasos/jugador, %u reinicios\n",
-            (double)GP.ordenes / n, (double)GP.indices / n, (double)GP.cuerpo_ns / d, (double)GP.tela_jugadores / n,
-            GP.tela_jugadores ? (double)GP.tela_subpasos / GP.tela_jugadores : 0.0, GP.tela_reinicios);
+    fprintf(stderr, "[perf] por cuadro: %.0f ordenes, %.0f indices, cuerpo PS2 CPU %.2f ms\n",
+            (double)GP.ordenes / n, (double)GP.indices / n, (double)GP.cuerpo_ns / d);
     {   /* coste del propio perfilador: cambios de etapa por lo que tarda una lectura del reloj */
         static double reloj_ns;
         if (!reloj_ns) {
@@ -113,8 +110,8 @@ static void gp_envio(uint32_t ordenes, uint32_t indices) {
         for (int i = 0; i < GF_N; i++) s[i] = (double)gf_ns[i] / d;
         for (int i = GF_PRIM; i <= GF_PRESENTA; i++) if (i != GF_ESPERA_GPU) medido += s[i];
         fprintf(stderr, "[perf] hilo de dibujo ms/cuadro: primitivas %.2f, estado %.2f, texturas %.2f, vertices %.2f, indices %.2f, "
-                "cuerpo %.2f, tela %.2f, copia %.2f, grabar %.2f, envio %.2f, presentar %.2f, sin etapa %.2f | esperas de GPU y pantalla %.2f\n",
-                s[GF_PRIM], s[GF_ESTADO], s[GF_TEXTURA], s[GF_VERTICES], s[GF_INDICES], s[GF_CUERPO], s[GF_TELA],
+                "cuerpo %.2f, copia %.2f, grabar %.2f, envio %.2f, presentar %.2f, sin etapa %.2f | esperas de GPU y pantalla %.2f\n",
+                s[GF_PRIM], s[GF_ESTADO], s[GF_TEXTURA], s[GF_VERTICES], s[GF_INDICES], s[GF_CUERPO],
                 s[GF_COPIA], s[GF_GRABA], s[GF_ENVIO], s[GF_PRESENTA], (double)(cpu - GP.ge_cpu0) / d - medido,
                 s[GF_ESPERA_GPU]);
         fprintf(stderr, "[perf] hilo del juego: CPU %.2f ms/cuadro | coste del perfilador ~%.2f ms/cuadro\n",
@@ -123,7 +120,7 @@ static void gp_envio(uint32_t ordenes, uint32_t indices) {
         gf_cambios = 0;
         GP.juego0 = juego;
     }
-    GP.gpu[0] = GP.gpu[1] = GP.tela_sim = GP.tela_vert = GP.cuerpo_ns = GP.ordenes = GP.indices = 0;
-    GP.tela_jugadores = GP.tela_subpasos = GP.tela_reinicios = GP.cuadros = GP.sin_marca = 0;
+    GP.gpu[0] = GP.gpu[1] = GP.cuerpo_ns = GP.ordenes = GP.indices = 0;
+    GP.cuadros = GP.sin_marca = 0;
     GP.t_ventana = ahora; GP.ge_cpu0 = cpu; GP.ge_wait0 = espera;
 }

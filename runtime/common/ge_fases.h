@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <time.h>
-enum { GF_FUERA, GF_PRIM, GF_ESTADO, GF_TEXTURA, GF_VERTICES, GF_INDICES, GF_CUERPO, GF_TELA,
+enum { GF_FUERA, GF_PRIM, GF_ESTADO, GF_TEXTURA, GF_VERTICES, GF_INDICES, GF_CUERPO,
        GF_COPIA, GF_GRABA, GF_ENVIO, GF_ESPERA_GPU, GF_PRESENTA, GF_N };
 static int gf_activo = -1;
 static uint64_t gf_ns[GF_N], gf_cambios;
