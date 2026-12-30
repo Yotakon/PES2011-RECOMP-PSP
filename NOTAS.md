@@ -1,4 +1,4 @@
-- Rendimiento: corregida la caída de fluidez con la simulación de tela activada (`PES11_TELA=1`).
-- Rendimiento: el reajuste de la tela tras un corte de cámara se reparte entre cuadros para reducir el tirón.
+- Rendimiento: ajuste del reloj de la simulación de tela (`PES11_TELA=1`); calcula solo los pasos que corresponden al tiempo de juego.
+- Diagnóstico: perfilador en el log (`PES11_PERF=1`) con tiempos de cuadro, etapas de CPU, hilo del juego, GPU y tela.
 
 Probado en PC; sin medir en dispositivo.

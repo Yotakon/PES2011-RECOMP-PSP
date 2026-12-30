@@ -22,6 +22,7 @@
 #include <psprecomp/mem.h>
 #include <psprecomp/cpu.h>
 #include <psprecomp/dispatch.h>
+#include "ge_fases.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -644,6 +645,7 @@ GE_STAGE static void mip_setup(draw_ctx *c) {
 /* Build the drawing context from the registers. Returns 0 if there is
  * nothing to draw into. */
 GE_STAGE static int draw_setup(draw_ctx *c) {
+    GF_FASE(GF_ESTADO);
     memset(c, 0, sizeof *c);
     c->npix = &g_stats.pixels;
     uint32_t fbp = ((S.cmd[C_FBW] & 0xFF0000u) << 8) | S.cmd[C_FBP];
@@ -1581,6 +1583,7 @@ static struct {
 } T = { .mu = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .idle = PTHREAD_COND_INITIALIZER };
 
 static inline int on_ge_thread(void) { return T.on && pthread_equal(pthread_self(), T.th); }
+static _Atomic uint64_t g_juego_cpu_ns;
 static inline int ge_elsewhere(void) { return T.on && !pthread_equal(pthread_self(), T.th); }
 
 static inline void cpu_pause(void) {
@@ -1672,6 +1675,11 @@ void pes11_ge_post(pes11_ge_job fn, uint64_t a, uint64_t b) {
     if (!ge_elsewhere()) { fn(a, b); return; }
     const uint32_t head = atomic_load_explicit(&T.head, memory_order_relaxed);
     while (head - atomic_load_explicit(&T.tail, memory_order_acquire) >= GE_RING) sched_yield();
+    if (gf_on()) {                              /* CPU del hilo del juego, el que publica */
+        struct timespec c;
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c);
+        atomic_store_explicit(&g_juego_cpu_ns, (uint64_t)c.tv_sec * 1000000000ull + (uint64_t)c.tv_nsec, memory_order_relaxed);
+    }
     T.ring[head % GE_RING] = (ge_op){ fn, a, b };
     atomic_store(&T.head, head + 1);                   /* en orden con la lectura de "sleeping" */
     if (atomic_load(&T.sleeping)) {
@@ -1968,6 +1976,7 @@ static void draw_timed(uint32_t arg) {
 }
 
 GE_STAGE static void draw_prim(uint32_t arg) {
+    GF_FASE(GF_PRIM);
     uint32_t count = arg & 0xFFFF, type = (arg >> 16) & 7;
     vformat f;
     uint32_t stride;
@@ -2096,6 +2105,7 @@ GE_STAGE static void draw_prim(uint32_t arg) {
             if (bi >= 0) { g_xf_prim = xf_mode; g_xf_bone = bi; }
         }
 #endif
+        GF_FASE(GF_VERTICES);
         uint32_t n = 0;
         for (uint32_t i = 0; i < count && i < MAX_VERTS; i++, n++) {
             uint32_t index = i;

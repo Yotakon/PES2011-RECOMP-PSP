@@ -667,11 +667,14 @@ static void cp_retenida(int i) {
 static void cp_flush_(void);
 /* PES11_TELA_COSTE=1: tiempo de CPU de dibujar los cuerpos PS2 y resumen de la tela. */
 static void cp_flush(void) {
+    GF_FASE(GF_CUERPO);
     if (!CP.activo) return;
     if (!tlc_on()) { cp_flush_(); return; }
     const uint64_t vb = psp_display_vblanks(), t0 = gl_now();
     cp_flush_();
-    TLC.cuerpo += gl_now() - t0;
+    const uint64_t t1 = gl_now();
+    TLC.cuerpo += t1 - t0;
+    GP.cuerpo_ns += t1 - t0;
     if (vb != TLC.vbu) { TLC.vbu = vb; TLC.cuadros++; }
     if (!TLC.vb0) TLC.vb0 = vb;
     if (vb - TLC.vb0 < 600 || !TLC.cuadros) return;

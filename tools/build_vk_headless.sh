@@ -152,7 +152,7 @@ for f in ge boot mpeg h264 osk at3 audio atrac camera mode60 ps2pad highlod net;
     fi
 done
 # ge.c incluye ge_vk.c, ge_cuerpo.c y la cabecera de shaders: recompilar si cambia cualquiera.
-if [ "$ROOT/runtime/common/ge_vk.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_cuerpo.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_tela.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/render/cloth.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_tela_vk.h" -nt "$RTOBJ/rt_ge.o" ] || [ "$SPV/ge_vk_spv.h" -nt "$RTOBJ/rt_ge.o" ] || \
+if [ "$ROOT/runtime/common/ge_vk.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_cuerpo.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_tela.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/render/cloth.c" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_tela_vk.h" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_perfil.h" -nt "$RTOBJ/rt_ge.o" ] || [ "$ROOT/runtime/common/ge_fases.h" -nt "$RTOBJ/rt_ge.o" ] || [ "$SPV/ge_vk_spv.h" -nt "$RTOBJ/rt_ge.o" ] || \
    [ "$ROOT/runtime/common/ge.c" -nt "$RTOBJ/rt_ge.o" ]; then
     run "$CC" -c -O2 $INC "$ROOT/runtime/common/ge.c" -o "$RTOBJ/rt_ge.o"
 fi

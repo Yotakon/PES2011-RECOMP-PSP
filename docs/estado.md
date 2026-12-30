@@ -1069,3 +1069,13 @@ Arranca en escritorio y muestra la selección de idioma (probado 30 s, sin mando
 - Logs del teléfono (con y sin FX): 8-9 fps, 603-776 reinicios por ventana de 600 vblanks, 96-115 ms de GPU por envío. Causa: un cuadro de más de 6 vblanks reiniciaba la tela y el reinicio alargaba el siguiente.
 - Ahora un cuadro lento no reinicia si el jugador se dibujó en el anterior. PC, forzando el límite a 2 vblanks: 3978 asentados antes, 26 después.
 - Tras un corte se asienta un jugador por cuadro (los pendientes conservan su forma). Los 60 subpasos se mantienen: con 30 la tela queda hasta 9 mm distinta.
+
+## 2026-12-29: reloj de la tela y perfilador (`PES11_PERF=1`)
+
+- `psp_display_vblanks()` cuenta llamadas a WaitVblank, no tiempo (~6 por cuadro en dispositivo): la tela simulaba de mas. Ahora usa cuadros del juego (1/60 s cada uno). PC: de 9,97 a 2 subpasos por jugador; GPU/CPU con 0 pasos por encima de 0,5 unidades; primer plano sin artefactos.
+- `runtime/common/ge_perfil.h`: cada 5 s, fps, tiempo de cuadro (medio, p95, max), CPU y espera del GE, GPU por dibujo/tela/presentacion, ordenes, indices, cuerpo y tela. La presentacion no se mide en headless.
+
+El perfilador separa además el hilo de dibujo por etapas (`ge_fases.h`, tiempo real y exclusivo de cada una): primitivas,
+estado, texturas, vértices, índices, cuerpo PS2, tela, copia, grabar, envío, presentar y las esperas de GPU/pantalla,
+más la CPU del hilo del juego (leída al publicar trabajo al GE) y el coste estimado del propio perfilador.
+En PC: ~0,7 ms/cuadro de coste estimado; "presentar" y la espera de pantalla solo se miden en el dispositivo.

@@ -530,6 +530,7 @@ void *pes11_vk_window;                /* the ANativeWindow, set by the host befo
 static void gl_flush(void);
 static void pull_cache_drop(void);
 static void vk_frame_ready(void);
+#include "ge_perfil.h"
 void pes11_vk_swap(void);
 
 #define VKOK(x) do { VkResult _r = (x); if (_r != VK_SUCCESS) { fprintf(stderr, "ge_vk: %s failed (%d) at %s:%d\n", #x, (int)_r, __FILE__, __LINE__); return -1; } } while (0)
@@ -913,6 +914,7 @@ void pes11_vk_wait_stats(uint64_t out[8]) {
 }
 
 static void vk_wait_fence(VkFence fence, int which) {
+    GF_FASE(GF_ESPERA_GPU);
     const uint64_t t = gl_now();
     vkWaitForFences(G.dev, 1, &fence, VK_TRUE, UINT64_MAX);
     const uint64_t d = gl_now() - t;
@@ -1727,6 +1729,7 @@ static void vk_frame_ready(void) {
     f->voff = 0;
     f->toff = 0;
     f->direct_started = 0;
+    gp_leer();
     tgv_cuadro_nuevo();
 
     f->ready = 1;
@@ -2172,6 +2175,7 @@ static void vk_tex_trim(void) {
 }
 
 GE_STAGE static int gl_texture(const draw_ctx *c) {
+    GF_FASE(GF_TEXTURA);
     const texture *t = &c->tex;
     const uint32_t addr = ((S.cmd[C_TEXBUFW0] & 0xFF0000u) << 8) | S.cmd[C_TEXADDR0];
     tex_hash((texture *)t);
@@ -2643,6 +2647,7 @@ static int g_end_frame;              /* set while the flush at the frame's end r
 static void vk_direct_begin(void);
 #include "ge_tela_vk.h"       /* tela del cuerpo PS2 en compute (shaders/tela.comp) */
 static void gl_flush(void) {
+    GF_FASE(GF_COPIA);
     if (!g_ncmds) return;
     pull_cache_drop();
     if (g_gl_timing < 0) g_gl_timing = getenv("PES11_GL_TIMING") != NULL;
@@ -2699,6 +2704,7 @@ static void gl_flush(void) {
     rs.rawbase = 0; rs.idxbase16 = 0; rs.idxbase32 = 0;
     rs.xbase = xbase;
     GL_T(3);                         /* vertex copy */
+    gf_pasa(GF_GRABA);
     VkCommandBuffer cb;
     if (f->dcb_n < 8) {
         cb = f->dcb[f->dcb_n++];
@@ -2714,6 +2720,7 @@ static void gl_flush(void) {
     VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(cb, &bi);
+    gp_inicio(cb, GP_DIBUJO);
     tgv_grabar(cb);                      /* antes de cualquier pasada: escribe los vertices crudos */
     if (g_gl_timing) gl_note_frame();
     int last_of[GL_MAX_TARGETS + 1];
@@ -2722,7 +2729,9 @@ static void gl_flush(void) {
     rs.last = last_of; rs.end_frame = g_end_frame;
     for (uint32_t i = 0; i < g_ncmds; i++) { rs.idx = (int)i; gl_run(cb, &rs, &g_cmds[i]); }
     vk_end_pass(cb, &rs);
+    gp_fin(cb);
     vkEndCommandBuffer(cb);
+    gp_envio(g_ncmds, g_nidx16 + g_nidx32);
     /* The frame's texture uploads go in the same queue submit, before the draw command buffer:
      * one submit and no separate upload fence wait on the normal path. */
     const int had_up = vk_up_end(f);
@@ -2744,6 +2753,7 @@ static void gl_flush(void) {
         }
     }
     {
+        GF_FASE(GF_ENVIO);
         const uint64_t _ts = gl_now();
         const VkResult sr = vkQueueSubmit(G.queue, 1, &si, VK_NULL_HANDLE);
         g_wait_submit_ns += gl_now() - _ts; g_wait_submit_n++;
@@ -2761,6 +2771,7 @@ static void gl_flush(void) {
 }
 /* The state a primitive is drawn with, from the draw_ctx and the GE registers. */
 GE_STAGE static int gl_state_of(const draw_ctx *c, uint32_t type, gl_state *out) {
+    GF_FASE(GF_ESTADO);
     const int through = (int)((S.cmd[C_VTYPE] >> 23) & 1);
     const int screen = through || type == 6;     /* sprites are projected on the CPU */
 
@@ -2958,6 +2969,7 @@ static int pull_u16_wanted(void) {
 GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t count,
                                     const vformat *f, const vshared *sh, int mode, const uint8_t *ip,
                                     int from_cache) {
+    GF_FASE(GF_VERTICES);
     const uint32_t n = count < MAX_VERTS ? count : MAX_VERTS;
     const uint32_t ntri = type == 3 ? n / 3 : (n >= 3 ? n - 2 : 0);
     if (from_cache) G.pull_cache_hits++;
@@ -3181,6 +3193,7 @@ GE_STAGE static int gl_draw_pull_ex(const draw_ctx *c, uint32_t type, uint32_t c
      * by the stride); u16 whenever the combined vertex range stays below the 0xFFFF restart value,
      * with u32 for the rare large ones. A strip/fan merge inserts the restart index between
      * primitives. */
+    gf_pasa(GF_INDICES);             /* gf_antes_ devuelve la etapa de quien llama */
     const uint32_t raw_max_idx = vmax - vmin;
     int merge = 0, idx16 = 0;
     uint32_t cmd_base = raw_start;
@@ -3300,6 +3313,7 @@ static int gl_draw_pull_from_cache(uint32_t type, uint32_t count) {
 
 /* Queue the n transformed vertices in g_verts as primitive `type`. */
 GE_STAGE static void gl_draw(const draw_ctx *c, uint32_t type, uint32_t n) {
+    GF_FASE(GF_VERTICES);
     const int through = (int)((S.cmd[C_VTYPE] >> 23) & 1);
     const int screen = through || type == 6;
     const float pad = (float)(G.wide - 480) / 2.0f;
@@ -3408,6 +3422,7 @@ static void vk_rot_quad(VkCommandBuffer cb) {
 /* Show a picture on the window: a GPU target (`t`) or w x h RGBA from memory, letterboxed to the
  * picture's shape and filtered. One command buffer: [upload], blit, present. */
 static void vk_present_picture(gl_target *t, const uint32_t *rgba, int w, int h, int sw, int sh) {
+    GF_FASE(GF_PRESENTA);
     if (getenv("PES11_VK_STATS")) {
         static time_t t; static uint64_t a, b, c, d, e_;
         const time_t now = time(NULL);
@@ -3429,7 +3444,9 @@ static void vk_present_picture(gl_target *t, const uint32_t *rgba, int w, int h,
     vk_frame *f = &G.fr[G.fidx];
     uint32_t idx = 0;
     const uint64_t _ta = gl_now();
+    const int gf_a = gf_pasa(GF_ESPERA_GPU);
     VkResult r = vkAcquireNextImageKHR(G.dev, G.sc, UINT64_MAX, G.acquire, VK_NULL_HANDLE, &idx);
+    gf_pasa(gf_a);
     g_wait_acq_ns += gl_now() - _ta; g_wait_acq_n++;
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { vk_make_swapchain(); return; }
     if (r == VK_ERROR_SURFACE_LOST_KHR) { pes11_vk_set_window(pes11_vk_window); return; }       /* the surface died: a new one */
@@ -3456,6 +3473,7 @@ static void vk_present_picture(gl_target *t, const uint32_t *rgba, int w, int h,
     VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(cb, &bi);
+    gp_inicio(cb, GP_PRESENTA);
     if (rgba) {
         vk_barrier(cb, src, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -3490,7 +3508,7 @@ static void vk_present_picture(gl_target *t, const uint32_t *rgba, int w, int h,
     blit.dstOffsets[0].x = bx; blit.dstOffsets[0].y = by;
     blit.dstOffsets[1].x = bx + bw; blit.dstOffsets[1].y = by + bh; blit.dstOffsets[1].z = 1;
     if (G.rot) {
-        if (vk_rot_target(cb, ww, wh) != 0) { vkEndCommandBuffer(cb); return; }
+        if (vk_rot_target(cb, ww, wh) != 0) { gp_fin(cb); vkEndCommandBuffer(cb); return; }
         VkClearColorValue blk = { { 0, 0, 0, 1 } };
         vkCmdClearColorImage(cb, G.rtex.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &blk, 1, &range);
         vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
@@ -3537,6 +3555,7 @@ static void vk_opaque(VkCommandBuffer cb) {
 
 /* The picture (and the controls, if any) go to the window. */
 void pes11_vk_swap(void) {
+    GF_FASE(GF_PRESENTA);
     if (!G.pend.active) return;
     VkCommandBuffer cb = G.pend.cb;
     const uint32_t idx = G.pend.idx;
@@ -3545,6 +3564,7 @@ void pes11_vk_swap(void) {
     if (G.pend.in_ov) vkCmdEndRenderPass(cb);           /* its final layout is the one to present */
     else vk_barrier(cb, G.sc_img[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0);
+    gp_fin(cb);
     vkEndCommandBuffer(cb);
     G.pend.active = G.pend.in_ov = 0;
     const VkPipelineStageFlags wait = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -3565,7 +3585,9 @@ void pes11_vk_swap(void) {
     VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
     pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &G.sc_done[idx]; pi.swapchainCount = 1; pi.pSwapchains = &G.sc; pi.pImageIndices = &idx;
     const uint64_t _tp = gl_now();
+    const int gf_p = gf_pasa(GF_ESPERA_GPU);
     VkResult r = vkQueuePresentKHR(G.queue, &pi);
+    gf_pasa(gf_p);
     g_wait_pres_ns += gl_now() - _tp; g_wait_pres_n++;
     if (r < 0 && r != VK_ERROR_OUT_OF_DATE_KHR) fprintf(stderr, "ge_vk: vkQueuePresentKHR devolvio %d\n", (int)r);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) vk_make_swapchain();      /* SUBOPTIMAL stays: with the surface rotated (transform 0x2) it is returned by every present, and remaking the swapchain each frame cost ~half the speed */

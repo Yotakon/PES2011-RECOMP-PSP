@@ -35,7 +35,7 @@ static struct {
     uint64_t vb0, vbu;
 } TLC;
 static int tlc_on(void) {
-    if (!TLC.on) { const char *e = getenv("PES11_TELA_COSTE"); TLC.on = e && *e == '1' ? 1 : -1; }
+    if (!TLC.on) { const char *e = getenv("PES11_TELA_COSTE"); TLC.on = (e && *e == '1') || gp_on() ? 1 : -1; }
     return TLC.on > 0;
 }
 static PFN_vkCreateQueryPool tgv_crear_consultas;
@@ -120,6 +120,7 @@ static void tgv_leer_marcas(void) {
             if (TGQ.asentar[f][i / 3]) { TLC.gpu_asentar += sim; TLC.envios_asentar++; }
             else { TLC.gpu_sim += sim; TLC.envios_sim++; }
             TLC.gpu_vert += (uint64_t)((double)(t[i + 2] - t[i + 1]) * TGQ.ns);
+            GP.tela_sim += sim; GP.tela_vert += (uint64_t)((double)(t[i + 2] - t[i + 1]) * TGQ.ns);
         }
     TGQ.n[f] = 0;
 }

@@ -105,6 +105,7 @@ static int tl_crear(tl_plantilla *t) {
 
 /* Avanza la tela del jugador en curso con las piezas que pidio (CP.quiero) y sus huesos. */
 static void tl_jugador(uint32_t nodo) {
+    GF_FASE(GF_TELA);
     TL.actual = NULL;
     if (!TL.on) { const char *e = getenv("PES11_TELA"); TL.on = e && *e == '1' ? 1 : -1; }
     if (TL.on < 0 || !nodo || !G.on || !pull_wanted() || xf_wanted() < 2) return;
@@ -167,8 +168,11 @@ static void tl_jugador(uint32_t nodo) {
     /* un asentado (60 subpasos) por cuadro del juego: tras un corte no se juntan todos */
     static uint64_t asentado_en = ~0ull;
     p11m_cloth_puede_asentar(TL.in[x].c, flip != asentado_en);
-    if (!p11m_cloth_preparar(TL.in[x].c, pose, vb, &plan)) plan.pasos = 0;
+    if (!p11m_cloth_preparar(TL.in[x].c, pose, flip, &plan)) plan.pasos = 0;
     if (plan.asentar) asentado_en = flip;
+    GP.tela_jugadores++;
+    if (plan.asentar) GP.tela_reinicios++;
+    GP.tela_subpasos += (uint32_t)plan.pasos;
     const uint64_t c1 = tlc_on() ? gl_now() : 0;
     g_pull_tela_inst = x;
     cp_tela_gpu = tgv_paso(x, nueva, TL.in[x].c, &plan);
