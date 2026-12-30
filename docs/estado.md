@@ -1106,3 +1106,9 @@ Decisión del usuario: se quitan la tela de camiseta y pantaloneta (motor, P11VK
 `tela.comp` y las variables `PES11_TELA*` / `PES11_CLOTH*`. La ropa sigue solo a los huesos, como en PSP. Las secciones
 anteriores sobre tela quedan como historia (el código está en git hasta `f08caa3`). Probado en PC hasta la formación
 (capturas revisadas) y 75 000 vblanks; `render_test` compila y dibuja el cuerpo 1232. Android sin compilar aquí.
+
+## 2026-12-29: fase 6, borrados por P11VK
+
+Decisión del usuario: primero el motor con los datos propios de PSP; lo demás se añade después. Los borrados pasan por los
+shaders de P11VK. PC hasta vb 52200 (formación): 13 capturas a 2x idénticas byte a byte a las de antes; 0 primitivas por
+los shaders del GE. Sin probar en partido ni en Android.

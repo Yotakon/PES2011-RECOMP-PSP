@@ -286,7 +286,7 @@ Auditoría con `p11m.py validate` sobre los assets actuales:
 | 3 | Animación y física de ropa en el partido | retirada: sin física de ropa (2026-12-29); las animaciones de PS2 no se incluyen |
 | 4 | Estadios PS2: cámara, transparencias y recorte, iluminación, texturas que faltan | pendiente |
 | 5 | Ambiente: sombras, lluvia, nieve y pasto | pendiente |
-| 6 | Retirar el GE: lectura de listas, texturas, estado fijo y borrados | pendiente |
+| 6 | Retirar el GE: lectura de listas, texturas, estado fijo y borrados | en curso: borrados ya por P11VK; faltan listas, texturas y estado |
 
 ### Fase 1
 

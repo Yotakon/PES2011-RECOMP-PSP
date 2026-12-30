@@ -2074,7 +2074,7 @@ typedef struct {
 
 /* Capa 2D en vivo por P11VK (PES11_P11VK_2D=0 la devuelve al GE). Las primitivas through cuyo
  * estado no esta cubierto siguen por el GE y se cuentan por motivo; no se aproximan. */
-enum { UI_P11VK, UI_CLEAR, UI_TEXFUNC, UI_MIP, UI_BLEND, UI_ATEST, UI_N };
+enum { UI_P11VK, UI_TEXFUNC, UI_MIP, UI_BLEND, UI_ATEST, UI_N };
 static uint64_t g_ui_count[UI_N];
 static int p11vk_2d_on(void) {
     static int on = -1;
@@ -2082,15 +2082,15 @@ static int p11vk_2d_on(void) {
     return on;
 }
 static int p11vk_2d_why(const gl_state *st) {
-    if (st->clear) return UI_CLEAR;
+    if (st->clear) return UI_P11VK;          /* color sin textura; las mascaras van en el pipeline */
     if (st->tex && st->tex_func != 0) return UI_TEXFUNC;
     if (st->tex && st->mip) return UI_MIP;
     if (st->blend && !(st->blend_a == 2 && st->blend_b == 3 && st->blend_eq == 0)) return UI_BLEND;
     if (st->atest && st->atest_func != 6) return UI_ATEST;
     return UI_P11VK;
 }
-/* 3D en vivo (PES11_P11VK_3D=0 lo devuelve al GE). Solo el borrado queda en el GE. */
-static uint64_t g_3d_count, g_3d_clear;
+/* 3D en vivo (PES11_P11VK_3D=0 lo devuelve al GE). */
+static uint64_t g_3d_count;
 static int p11vk_3d_on(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("PES11_P11VK_3D"); on = !(e && *e == '0'); }
@@ -2098,11 +2098,11 @@ static int p11vk_3d_on(void) {
 }
 static void p11vk_2d_mark(gl_state *st, int through) {
     st->p11vk = through ? (p11vk_2d_on() && p11vk_2d_why(st) == UI_P11VK ? 1 : 0)
-                        : (p11vk_3d_on() && !st->clear ? 2 : 0);
+                        : (p11vk_3d_on() ? 2 : 0);
 }
 static void p11vk_2d_tally(const gl_state *st, int through) {
     if (through && p11vk_2d_on()) g_ui_count[p11vk_2d_why(st)]++;
-    if (!through && p11vk_3d_on()) { if (st->clear) g_3d_clear++; else g_3d_count++; }
+    if (!through && p11vk_3d_on()) g_3d_count++;
 }
 /* PES11_GL_TIMING=1: wall time spent in each stage of gl_flush, printed every
  * 300 presents. The way to find which GL call a mobile driver stalls on. */
@@ -3837,11 +3837,11 @@ static void gl_report(FILE *f) {
                 (unsigned long long)G.prims, (unsigned long long)G.draws, (unsigned long long)G.tex_uploads,
                 (unsigned long long)G.target_switches, (unsigned long long)G.tick,
                 G.wide_max * G.scale, 272 * G.scale, G.wide, G.wide_max, G.npipes);
-        fprintf(f, "p11vk 3D (%s): %llu primitivas; por el GE: borrado %llu\n", p11vk_3d_on() ? "activo" : "apagado",
-                (unsigned long long)g_3d_count, (unsigned long long)g_3d_clear);
-        fprintf(f, "p11vk 2D (%s): %llu primitivas; por el GE: borrado %llu, funcion de textura %llu, mipmap %llu, "
+        fprintf(f, "p11vk 3D (%s): %llu primitivas\n", p11vk_3d_on() ? "activo" : "apagado",
+                (unsigned long long)g_3d_count);
+        fprintf(f, "p11vk 2D (%s): %llu primitivas; por el GE: funcion de textura %llu, mipmap %llu, "
                 "mezcla %llu, alpha test %llu\n", p11vk_2d_on() ? "activo" : "apagado",
-                (unsigned long long)g_ui_count[UI_P11VK], (unsigned long long)g_ui_count[UI_CLEAR],
+                (unsigned long long)g_ui_count[UI_P11VK],
                 (unsigned long long)g_ui_count[UI_TEXFUNC], (unsigned long long)g_ui_count[UI_MIP],
                 (unsigned long long)g_ui_count[UI_BLEND], (unsigned long long)g_ui_count[UI_ATEST]);
         fprintf(f, "ge gpu targets:");
