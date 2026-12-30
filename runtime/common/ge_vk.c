@@ -2219,6 +2219,21 @@ GE_STAGE static int gl_texture(const draw_ctx *c) {
     if (!e) e = victim;
     const uint64_t tload = vk_usec();
 
+    if (t->cesped) {                                   /* cesped de PS2 del estadio (ge_cesped.c) */
+        int lado;
+        const uint32_t *px = cs_pixeles(t->cesped, &lado);
+        if (e->queued == g_flush_seq) gl_flush();
+        if (vk_upload_mips(e, px, lado, lado, CS_SUBIDA) != 0) return 0;
+        e->queued = g_flush_seq;
+        e->addr = addr; e->w = t->w; e->h = t->h; e->fmt = t->fmt; e->bufw = t->bufw;
+        e->swizzled = t->swizzled; e->clut_hash = ch; e->data_hash = dh;
+        e->used_at = G.tick;
+        e->opaque = g_tex_opaque = t->cesped < CS_CORTE;
+        G.tex_uploads++;
+        vk_load_add(0, tload);
+        return gl_tex_remember(e, addr, ch, dh, t, levels);
+    }
+
     /* GPU decode: raw surface + palette to the compute shader, RGBA8 straight into the image. */
     static int gpu_tex_env = -1;
     if (gpu_tex_env < 0) { const char *e = getenv("PES11_GPU_TEX"); gpu_tex_env = !(e && *e == '0'); }

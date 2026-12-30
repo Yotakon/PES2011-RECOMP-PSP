@@ -18,3 +18,6 @@
 # Pesos de las manos deformables para el cuerpo PS2 (runtime/common/ge_cuerpo.c): al empezar a
 # dibujar un nodo ($s1) se anotan sus 9 pesos por mano en la lista grafica.
 08824480 mano_marca site
+
+# Clima (runtime/common/ge_clima.c): antes de que 0x08914A44 lea el tipo de entrada (lbu a1,1(a1)).
+08914A44 clima_tipo site

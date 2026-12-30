@@ -1304,6 +1304,7 @@ static void start(struct android_app *app) {
     load_env();                                   /* con el permiso de archivos ya dado */
     /* Cuerpo PS2: se activa solo si sus .p11m están en la carpeta del Recomp (env.txt manda). */
     if (!access(ROOT "/assets/body/manos_deformables.p11m", R_OK)) setenv("PES11_CUERPO_PS2", ROOT "/assets/body", 0);
+    if (!access(ROOT "/assets/stadiums/cesped_ps2.p11m", R_OK)) setenv("PES11_CESPED_PS2", ROOT "/assets/stadiums/cesped_ps2.p11m", 0);
     setenv("PES11_DISC_ISO", g_iso, 1);
     setenv("PES11_AUDIO_LOG", "1", 1);             /* cada corte de sonido queda en log.txt, con su momento */
     if (!access(ROOT "/volcar_video", F_OK)) setenv("PES11_MPEG_DUMP", ROOT, 1);   /* prueba del CI */

@@ -178,6 +178,7 @@ typedef struct {
     int clut_fmt, clut_shift, clut_mask, clut_start;
     int hashed;                  /* sample and clut_hash below are set (tex_hash, once per draw) */
     uint32_t sample, clut_hash;  /* content sample of the texels; palette and its use (0: none) */
+    int cesped;                  /* 1..6: cesped de PS2; 100..: mascara del corte (ge_cesped.c) */
 } texture;
 
 static inline uint32_t clut_lookup(const texture *t, uint32_t index) {
@@ -265,6 +266,10 @@ static inline uint32_t tex_fetch(const texture *t, int x, int y) {
 /* What identifies a bound texture's content, for the GPU path's texture cache: 48 evenly spaced
  * 8-byte samples of its texels, and its palette. Worked out once per draw. The palette's hash
  * follows g_clut_gen. */
+#ifdef PES11_USE_VK
+#include "ge_cesped.c"
+#endif
+
 static void tex_hash(texture *t) {
     static const int BITS[8] = { 16, 16, 16, 32, 4, 8, 16, 32 };
     static uint32_t clut_gen = 0xFFFFFFFFu, clut_hash;
@@ -306,6 +311,9 @@ static void tex_hash(texture *t) {
         acc ^= memo[k].hash * 31u;
     }
     t->sample = (uint32_t)(acc ^ (acc >> 32));
+#ifdef PES11_USE_VK
+    cs_textura(t);
+#endif
 }
 
 static int texture_setup_slow(texture *t, uint32_t addr);
@@ -1930,7 +1938,9 @@ static int g_nodraw;
 static void draw_prim(uint32_t arg);
 #ifdef PES11_USE_VK
 #include "ge_cuerpo.c"        /* cuerpo PS2 en lugar del PSP (PES11_CUERPO_PS2) */
+#include "ge_clima.c"         /* lluvia y nieve */
 #else
+void (*psp_site_clima_tipo)(void);
 void (*psp_site_mano_marca)(void);      /* sin Vulkan no hay cuerpo PS2 */
 #endif
 
@@ -1974,6 +1984,110 @@ static void draw_timed(uint32_t arg) {
     memset(sum, 0, sizeof sum); memset(prims, 0, sizeof prims);
     worst_ns = 0; since_flip = f; last_vblank = vb;
 }
+
+#ifdef PES11_USE_VK
+/* El corte de PS2 va en una capa propia sobre el cesped: la malla de PS2 con sus UV. Se guarda el
+ * estado del GE con el que se dibuja el cesped y la capa se dibuja una vez por cuadro, antes de la
+ * primera primitiva que ya no es cesped (las lineas y lo demas quedan encima). */
+static struct { int pendiente; uint64_t cuadro; draw_ctx c; __typeof__(S) ge, actual; } CSC;
+
+static void cs_corte_anotar(const draw_ctx *c) {
+    if (CS.actual < 0 || CS.grupo[CS.actual].mascara < 0 || !CS.mascara[CS.grupo[CS.actual].mascara]) return;
+    if (CSC.pendiente || CSC.cuadro == psp_display_vblanks()) return;
+    CSC.pendiente = 1;
+    CSC.c = *c;
+    memcpy(&CSC.ge, &S, sizeof S);
+}
+
+/* Una malla de PS2 (indices [fi, fi+ni) del p11m) con el estado de `c`. Sus vertices van en
+ * (x, -y, z)/256 respecto a los de la PSP; `alto` la separa del cesped coplanar. */
+static void cs_malla(const draw_ctx *c, uint32_t fi, uint32_t ni, float uvk, float alto, int colores) {
+    enum { PASO = 24 };                                   /* uv float, color 8888, posicion float */
+    vformat f;
+    vformat_decode(S.cmd[C_VTYPE], &f);
+    vshared sh;
+    memset(&sh, 0, sizeof sh);
+    sh.su = sh.sv = uvk; sh.nsign = 1.0f;
+    sh.tw = (float)c->tex.w; sh.th = (float)c->tex.h;
+    sh.fog = c->fog;
+    if (c->fog) {
+        for (int k = 0; k < 4; k++)
+            sh.fog_z[k] = S.view[2] * S.world[k * 3] + S.view[5] * S.world[k * 3 + 1] +
+                          S.view[8] * S.world[k * 3 + 2] + (k == 3 ? S.view[11] : 0.0f);
+        sh.fog_end = f24(S.cmd[C_FOGEND]);
+        sh.fog_scale = f24(S.cmd[C_FOGSCALE]);
+    }
+    vshared_matrix(&sh);
+    g_xf_prim = 0;
+    g_xf_bone = -1;
+    pull_cache_drop();
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < ni; i++) {
+        uint32_t ix = 0;
+        memcpy(&ix, CS.indices + (size_t)(fi + i) * CS.itam, (size_t)CS.itam);
+        cs_vert v;
+        memcpy(&v, CS.verts + (size_t)ix * sizeof v, sizeof v);
+        uint8_t raw[PASO];
+        const float uv[2] = { v.u, v.v }, pos[3] = { v.x * 256.0f, -(v.y + alto) * 256.0f, v.z * 256.0f };
+        const uint32_t color = colores ? v.col : 0xFFFFFFFFu;
+        memcpy(raw, uv, 8); memcpy(raw + 8, &color, 4); memcpy(raw + 12, pos, 12);
+        vertex_transform(&f, raw, &sh, 1, &g_verts[n++]);
+        if (n + 3 > MAX_VERTS && n % 3 == 0) { gl_draw(c, 3, n); n = 0; }
+    }
+    if (n) gl_draw(c, 3, n);
+}
+
+static int wx_forzado(void);                              /* ge_clima.c */
+
+static void cs_corte_dibujar(void) {
+    const int g = CS.actual;
+    CSC.pendiente = 0;
+    CSC.cuadro = psp_display_vblanks();
+    if (g < 0 || CS.grupo[g].mascara < 0) return;
+    memcpy(&CSC.actual, &S, sizeof S);
+    memcpy(&S, &CSC.ge, sizeof S);
+    S.cmd[C_VTYPE] = 0x19F;
+    /* El grupo 0 (Club House) no cambia de cesped con el clima. */
+    const int tipo = wx_forzado() >= 0 ? wx_forzado() : psp_read8(0x08B6300Cu);
+    const int mal = g != 0 && tipo != 0;
+
+    draw_ctx c = CSC.c;
+    c.textured = 1; c.tex_func = 0;
+    c.atest = 0; c.zwrite = 0;
+    c.tex.clamp_u = c.tex.clamp_v = 0;
+    /* Con lluvia o nieve, el cesped de la variante de mal tiempo de PS2 (sus colores de vertice). La
+     * textura es la misma de PS2 ya subida (2x2), por eso sus UV van a la mitad. */
+    if (mal && CS.grupo[g].mal_ni && c.tex.cesped > 0) cs_malla(&c, CS.grupo[g].mal_fi, CS.grupo[g].mal_ni, 0.5f, 0.002f, 1);
+
+    c.tex.cesped = CS_CORTE + CS.grupo[g].mascara;
+    c.tex.w = c.tex.h = CS_MASCARA;
+    c.tex.bufw = 0x7000 + CS.grupo[g].mascara;            /* entrada propia en la cache de texturas */
+    c.tex_alpha = 1;
+    c.blend = 1; c.blend_a = 2; c.blend_b = 3; c.blend_eq = 0;       /* alfa de la fuente */
+    c.linear = c.min_linear = c.mip_linear = 1;
+    c.nmip = 7;
+    for (int i = 0; i < 7; i++) c.mip[i].w = c.mip[i].h = CS_MASCARA >> (i + 1);
+    /* La vista z (hacia donde mira la camara) y el tiempo del partido deciden cuanto se nota. */
+    const float dir[3] = { S.view[2], S.view[5], S.view[8] };
+    cs_niveles(dir, psp_read8(0x08B6301Cu) == 1, mal);
+    c.tex.sample = 0xC0000000u | CS.lv[0] | (uint32_t)CS.lv[1] << 8 | (uint32_t)CS.lv[2] << 16;
+    cs_malla(&c, CS.grupo[g].fi, CS.grupo[g].ni, 1.0f, 0.004f, 0);
+    /* Con nieve, sobre lo anterior van las capas blancas de PS2. Las variantes de cada estadio son
+     * [dia, dia con mal tiempo, noche, noche con mal tiempo]. */
+    if (mal && tipo == 2) {
+        const int noche = (g - 1) % 4 >= 2;
+        for (int k = 0; k < CS_CAPAS; k++) {
+            const int t = CS.nieve[noche][k].tex;
+            if (!CS.nieve[noche][k].ni || !CS.tnieve[t]) continue;
+            c.tex.cesped = CS_NIEVE + t;
+            c.tex.bufw = 0x7100 + t;
+            c.tex.sample = 0xC1000000u | (uint32_t)t;
+            cs_malla(&c, CS.nieve[noche][k].fi, CS.nieve[noche][k].ni, 1.0f, 0.005f + 0.001f * (float)k, 1);
+        }
+    }
+    memcpy(&S, &CSC.actual, sizeof S);
+}
+#endif
 
 GE_STAGE static void draw_prim(uint32_t arg) {
     GF_FASE(GF_PRIM);
@@ -2021,6 +2135,13 @@ GE_STAGE static void draw_prim(uint32_t arg) {
     stride = (uint32_t)(f.size * f.morph);
     draw_ctx c;
     int drawable = !g_nodraw && count && stride && f.pos && draw_setup(&c);
+#ifdef PES11_USE_VK
+    if (drawable && G.on) {
+        if (c.textured) tex_hash(&c.tex);                  /* cs_textura: estadio y cesped */
+        if (c.textured && c.tex.cesped > 0 && c.tex.cesped < CS_CORTE) cs_corte_anotar(&c);
+        else if (CSC.pendiente) cs_corte_dibujar();
+    }
+#endif
     if (drawable && !(type == 3 || type == 4 || type == 5 || type == 6)) {
         g_stats.skipped_prims++;             /* points and lines */
         drawable = 0;
@@ -2489,6 +2610,9 @@ static void hle_ListEnQueue(void) {
     ge_deliver();
     const uint32_t pc = psp_arg(0) & 0x0FFFFFFCu, stall = psp_arg(1) & 0x0FFFFFFCu;
     const uint32_t id = g_next_id;
+#ifdef PES11_USE_VK
+    wx_antes_de_lista();
+#endif
     atomic_fetch_add_explicit(&g_lists_posted, 1, memory_order_relaxed);
     if (T.on) {
         pes11_ge_post(list_job, (uint64_t)pc | (uint64_t)stall << 32, id);
@@ -2543,6 +2667,9 @@ static void hle_GetCmd(void) {
 }
 
 void pes11_ge_init(void) {
+#ifdef PES11_USE_VK
+    psp_site_clima_tipo = wx_tipo_hook;
+#endif
     memset(&S, 0, sizeof S);
     g_state_ver++;
 #ifdef PES11_USE_VK
