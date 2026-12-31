@@ -22,6 +22,8 @@ typedef struct {
     uint32_t nodo, cat, vtype, vsize, nverts, nslots, mano;
     struct { uint32_t hueso; float inv[12]; } slot[8];   /* inv: 3x4 por filas */
 } cp_trozo;
+static float cp_alto;                            /* alto del modelo en reposo */
+static int wx_clima(void);                       /* ge_clima.c */
 typedef struct { float uv[2], n[3], p[3]; uint8_t j[4]; float w[4]; } cp_vert;
 _Static_assert(sizeof(cp_vert) == 52, "formato de vertice del paquete");
 /* d: CP_NFORMAS x nverts x (dx, dy, dz) en manos y guantes deformables; NULL en el resto. */
@@ -148,6 +150,13 @@ static int cp_piezas(cp_fichero *f) {
         }
     }
     f->npiezas = (int)ns;
+    float ymin = 1e9f, ymax = -1e9f;
+    for (uint32_t i = 0; i < nv; i++) {
+        const float y = cp_f32(v + (size_t)i * 44 + 4);
+        if (y < ymin) ymin = y;
+        if (y > ymax) ymax = y;
+    }
+    if (ymax - ymin > cp_alto) cp_alto = ymax - ymin;
     free(formas);
     return 1;
 mal:
@@ -639,6 +648,193 @@ static void cp_retenida(int i) {
 /* Dibuja las piezas pedidas del jugador en curso y lo cierra: camiseta y pantalon (0x68), sus
  * calcos, el resto de piezas y las demas primitivas retenidas. */
 static void cp_flush_(void);
+/* Manchas de la ropa. Cada una es un punto del cuerpo en reposo (el que toco el cesped), asi que va pegada
+ * a la tela en cualquier pose. Otra caida en el mismo sitio la oscurece; no salen de MG_MANCHAS. */
+static float cp_radio(void) { return cp_alto * (wx_clima() ? 0.13f : 0.095f); }
+
+static void cp_manchar(mg_jug *j, const float *p) {
+    const float r = cp_radio();
+    if (r <= 0.0f) return;
+    for (int i = 0; i < j->nman; i++) {
+        const float dx = p[0] - j->mp[i][0], dy = p[1] - j->mp[i][1], dz = p[2] - j->mp[i][2];
+        if (dx*dx + dy*dy + dz*dz > r*r*0.5f) continue;
+        if (j->mf[i] < 1.0f) { j->mf[i] = j->mf[i] + 0.2f > 1.0f ? 1.0f : j->mf[i] + 0.2f; j->verman++; }
+        return;
+    }
+    if (j->nman == MG_MANCHAS) return;
+    memcpy(j->mp[j->nman], p, sizeof j->mp[0]);
+    j->mf[j->nman++] = 0.9f;
+    j->verman++;
+}
+
+/* Malla de las manchas de un jugador: los triangulos cercanos, subdivididos, con la opacidad por vertice.
+ * Se rehace solo cuando cambian las manchas o las piezas. */
+typedef struct { float w[8], uv[2]; uint32_t col; float n[3], p[3]; } cp_mv;
+#define CP_MVT (CP_GVT | 7u << 2)
+#define CP_MV_MAX 24000
+typedef struct { uint32_t vert, nverts; uint8_t nh, h[8]; } cp_mlote;
+typedef struct { uint32_t nodo, firma; int nv, nl; cp_mv *v; cp_mlote l[96]; } cp_capa;
+static cp_capa cp_capas[MG_JUG];
+
+/* Opacidad en un punto en reposo: mancha irregular y difuminada, fija a la tela. */
+static float cp_opacidad(const mg_jug *j, const float *p, float r) {
+    const float e = 14.0f / r;
+    const float grano = 0.55f * sinf(p[0]*e*1.7f + p[1]*e*0.9f + p[2]*e*1.3f) * sinf(p[1]*e*1.9f - p[0]*e*0.6f)
+                      + 0.45f * sinf(p[2]*e*3.1f + p[0]*e*2.3f) * sinf(p[1]*e*2.7f + p[2]*e*0.8f);
+    float o = 0.0f;
+    for (int i = 0; i < j->nman; i++) {
+        const float dx = p[0] - j->mp[i][0], dy = (p[1] - j->mp[i][1]) * 0.75f, dz = p[2] - j->mp[i][2];
+        float d = sqrtf(dx*dx + dy*dy + dz*dz) / r + 0.2f * grano;
+        if (d >= 1.0f) continue;
+        float t = (1.0f - d) / 0.85f;                       /* borde ancho y suave */
+        if (t > 1.0f) t = 1.0f;
+        t = t * t * (3.0f - 2.0f * t) * j->mf[i] * (0.85f + 0.15f * grano);
+        if (t > o) o = t;
+    }
+    return o;
+}
+
+static void cp_capa_hacer(cp_capa *c, const mg_jug *j, uint32_t npiezas) {
+    const float r = cp_radio();
+    const int mal = wx_clima() != 0;
+    /* El color multiplica a la tela: blanco no cambia nada y el barro la oscurece hacia marron sin taparla. */
+    /* Con lluvia o nieve, barro cafe y mas cargado; en seco, tierra con algo de verde y mas leve. R, G, B. */
+    static const float tonos[2][3] = { { 0.56f, 0.52f, 0.32f }, { 0.48f, 0.37f, 0.27f } };
+    const float *barro = tonos[mal];
+    const float tope = mal ? 0.85f : 0.65f;
+    c->nv = c->nl = 0;
+    cp_mlote *l = NULL;
+    for (uint32_t i = 0; i < npiezas; i++) {
+        if (!CP.quiero[i] || CP.p[i].nodo == 0x7B || CP.p[i].clase == 3) continue;
+        const cp_pieza *p = &CP.p[i];
+        for (uint32_t k = 0; k + 2 < p->nverts; k += 3) {
+            const cp_vert *t = &p->v[k];
+            float lado = 0.0f;
+            for (int a = 0; a < 3; a++) {
+                const float *x = t[a].p, *y = t[(a + 1) % 3].p;
+                const float d = sqrtf((x[0]-y[0])*(x[0]-y[0]) + (x[1]-y[1])*(x[1]-y[1]) + (x[2]-y[2])*(x[2]-y[2]));
+                if (d > lado) lado = d;
+            }
+            int cerca = 0;
+            for (int m = 0; m < j->nman && !cerca; m++) {
+                float q = 0.0f;
+                for (int e = 0; e < 3; e++) {
+                    const float d = (t[0].p[e] + t[1].p[e] + t[2].p[e]) / 3.0f - j->mp[m][e];
+                    q += d * d;
+                }
+                cerca = sqrtf(q) < r * 1.6f + lado;
+            }
+            if (!cerca) continue;
+            uint8_t nuevos[12];
+            int nn = 0;
+            for (int pasada = 0; pasada < 2; pasada++) {
+                nn = 0;
+                for (int a = 0; a < 3; a++)
+                    for (int h = 0; h < 4; h++) {
+                        if (t[a].w[h] == 0.0f) continue;
+                        int ya = 0;
+                        for (int q = 0; l && q < l->nh; q++) ya |= l->h[q] == t[a].j[h];
+                        for (int q = 0; q < nn; q++) ya |= nuevos[q] == t[a].j[h];
+                        if (!ya) nuevos[nn++] = t[a].j[h];
+                    }
+                if (l && l->nh + nn <= 8 && l->nverts < 3000) break;
+                if (c->nl == 96) return;
+                l = &c->l[c->nl++];
+                l->vert = (uint32_t)c->nv; l->nverts = 0; l->nh = 0;
+            }
+            if (nn > 8) continue;
+            int div = (int)ceilf(lado / (r * 0.3f));
+            div = div < 1 ? 1 : div > 6 ? 6 : div;
+            if (c->nv + div * div * 3 > CP_MV_MAX) return;
+            for (int h = 0; h < nn; h++) l->h[l->nh++] = nuevos[h];
+            static cp_mv g[7][7];
+            for (int f = 0; f <= div; f++)
+                for (int q = 0; q <= div - f; q++) {
+                    const float b[3] = { 1.0f - (float)(f + q) / (float)div, (float)f / (float)div, (float)q / (float)div };
+                    cp_mv *o = &g[f][q];
+                    memset(o, 0, sizeof *o);
+                    for (int a = 0; a < 3; a++) {
+                        for (int e = 0; e < 3; e++) { o->p[e] += b[a] * t[a].p[e]; o->n[e] += b[a] * t[a].n[e]; }
+                        for (int h = 0; h < 4; h++)
+                            for (int s = 0; s < l->nh; s++)
+                                if (t[a].w[h] != 0.0f && l->h[s] == t[a].j[h]) o->w[s] += b[a] * t[a].w[h];
+                    }
+                    const float k = tope * cp_opacidad(j, o->p, r);
+                    o->col = 0xFF000000u;
+                    for (int e = 0; e < 3; e++) o->col |= (uint32_t)(255.0f * (1.0f - k * (1.0f - barro[e])) + 0.5f) << 8 * e;
+                }
+            for (int f = 0; f < div; f++)
+                for (int q = 0; q < div - f; q++) {
+                    const cp_mv *tri[6] = { &g[f][q], &g[f + 1][q], &g[f][q + 1],
+                                            &g[f + 1][q], f + q + 2 <= div ? &g[f + 1][q + 1] : NULL, &g[f][q + 1] };
+                    for (int s = 0; s < 6; s += 3) {
+                        if (!tri[s + 1] || (tri[s]->col & tri[s + 1]->col & tri[s + 2]->col) == 0xFFFFFFFFu) continue;
+                        for (int a = 0; a < 3; a++) c->v[c->nv++] = *tri[s + a];
+                        l->nverts += 3;
+                    }
+                }
+        }
+    }
+}
+
+/* Se dibuja sobre la ropa y sus calcos: solo oscurece y el numero se sigue leyendo. */
+static void cp_manchas(uint32_t nodo, uint32_t npiezas) {
+    if (!nodo || !mg_on() || !G.on || !pull_wanted() || xf_wanted() < 2) return;
+    mg_jug *j = mg_jugador(nodo, 0);
+    if (!j || !j->nman) return;
+    uint32_t base = 0;
+    while (base < npiezas && !(CP.quiero[base] && CP.p[base].nodo == 0x68)) base++;
+    if (base == npiezas) return;
+    const int idx = (int)(j - MG.j);
+    cp_capa *capa = &cp_capas[idx];
+    uint32_t firma = 2166136261u ^ (uint32_t)j->verman ^ (uint32_t)(wx_clima() != 0) << 20;
+    for (uint32_t i = 0; i < npiezas; i++) firma = (firma ^ (CP.quiero[i] ? i + 1u : 0u)) * 16777619u;
+    if (!capa->v && !(capa->v = malloc(CP_MV_MAX * sizeof *capa->v))) return;
+    if (capa->nodo != nodo || capa->firma != firma) {
+        cp_capa_hacer(capa, j, npiezas);
+        capa->nodo = nodo; capa->firma = firma;
+    }
+    static uint16_t ix[3072];
+    for (int i = 0; i < 3072; i++) ix[i] = (uint16_t)i;
+    cp_estado(base);
+    S.cmd[C_VTYPE] = CP_MVT;
+    S.cmd[C_LIGHTING] &= ~1u;                               /* el color del vertice tal cual: es un factor */
+    S.cmd[C_FOGENABLE] &= ~1u;
+    S.cmd[C_ZWRITEDISABLE] = 1;
+    vformat f;
+    vformat_decode(S.cmd[C_VTYPE], &f);
+    if (f.size != (int)sizeof(cp_mv)) return;
+    int adelantada = 0;
+    for (int n = 0; n < capa->nl; n++) {
+        const cp_mlote *l = &capa->l[n];
+        if (!l->nverts) continue;
+        memset(S.bone, 0, sizeof S.bone);
+        for (int h = 0; h < l->nh; h++) {
+            if (!(CP.hay_hueso >> l->h[h] & 1)) continue;
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 4; c++) S.bone[h * 12 + c * 3 + r] = CP.hueso[l->h[h]][r * 4 + c];
+        }
+        if (!adelantada) { cp_adelantar(); cp_adelantar(); adelantada = 1; }   /* por delante de los calcos */
+        g_state_ver++;
+        draw_ctx c;
+        if (!draw_setup(&c)) return;
+        c.textured = 0; c.atest = 0; c.zwrite = 0; c.gouraud = 1;
+        c.blend = 1; c.blend_a = 0; c.blend_b = 10; c.blend_eq = 0; c.fix_b = 0;   /* tela x color */
+        vshared sh;
+        cp_compartido(&sh, &c);
+        pvw_matrix(g_xf_m);
+        g_pull_host = (const uint8_t *)(capa->v + l->vert);
+        g_pull_pesos_float = 1;
+        g_xf_prim = 0;
+        g_xf_bone = -1;
+        const int ok = gl_draw_pull(&c, 3, l->nverts, &f, &sh, 2, (const uint8_t *)ix);
+        g_pull_host = NULL;
+        g_pull_pesos_float = 0;
+        pull_cache_drop();
+        if (!ok) return;
+    }
+}
+
 /* Vertices (uno de cada seis) que tocan el cesped: si el jugador avanza, marcan. */
 static void cp_contacto(uint32_t nodo, uint32_t npiezas) {
     const uint32_t vb = psp_display_vblanks();
@@ -646,8 +842,11 @@ static void cp_contacto(uint32_t nodo, uint32_t npiezas) {
     if (!j || j->vblank == vb) return;
     j->vblank = vb;
     const float *g = g_campo;
+    float Bx = 0, Bz = 0; int Bn = 0;
     float sx = 0, sz = 0, min = 1e9f, x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
     int n = 0;
+    const float *toca[MG_HUESOS] = { 0 };       /* de cada hueso, el vertice en reposo que mas toca */
+    float toca_alto[MG_HUESOS];
     for (uint32_t i = 0; i < npiezas; i++) {
         if (!CP.quiero[i]) continue;
         for (uint32_t k = 0; k < CP.p[i].nverts; k += 6) {
@@ -660,8 +859,10 @@ static void cp_contacto(uint32_t nodo, uint32_t npiezas) {
             float q[3];
             for (int r = 0; r < 3; r++) q[r] = h[r*4]*v->p[0] + h[r*4+1]*v->p[1] + h[r*4+2]*v->p[2] + h[r*4+3] - g[9+r];
             const float alto = -(g[3]*q[0] + g[4]*q[1] + g[5]*q[2]);
+            Bx += g[0]*q[0] + g[1]*q[1] + g[2]*q[2]; Bz += g[6]*q[0] + g[7]*q[1] + g[8]*q[2]; Bn++;
             if (alto < min) min = alto;
             if (alto > MG_TOCA || MG_PIES >> b & 1) continue;
+            if (CP.p[i].nodo != 0x7B && (!toca[b] || alto < toca_alto[b])) { toca[b] = v->p; toca_alto[b] = alto; }
             const float x = g[0]*q[0] + g[1]*q[1] + g[2]*q[2], z = g[6]*q[0] + g[7]*q[1] + g[8]*q[2];
             sx += x; sz += z; n++;
             if (x < x0) x0 = x;
@@ -670,8 +871,17 @@ static void cp_contacto(uint32_t nodo, uint32_t npiezas) {
             if (z > z1) z1 = z;
         }
     }
-    /* Una barrida es una sola raya recta, de donde empezo el contacto a donde va. El contacto puede
-     * faltar unos cuadros (cambia la parte del cuerpo que roza) sin que sea otra barrida. */
+    if (!Bn) return;
+    const float bx = Bx / (float)Bn, bz = Bz / (float)Bn;          /* centro del cuerpo en la cancha */
+    /* La direccion la da el cuerpo, no el punto que roza (ese salta de una parte a otra). Se guarda donde
+     * estaba antes de tocar el suelo, para contar con la carrera con la que entra. */
+    if (!j->tocando) {
+        const float ex = bx - j->ax, ez = bz - j->az;
+        if (!j->muestras || ex*ex + ez*ez > 1600.0f) { j->px = j->ax = bx; j->pz = j->az = bz; j->muestras = 1; j->avb = vb; }
+        else if (vb - j->avb >= 8) { j->px = j->ax; j->pz = j->az; j->ax = bx; j->az = bz; j->avb = vb; }
+    }
+    /* Una barrida es una sola raya recta. El contacto puede faltar unos cuadros (cambia la parte del
+     * cuerpo que roza) sin que sea otra barrida. */
     if (!n || min < MG_HUNDIDO) { if (vb - j->visto > 8) j->tocando = 0; return; }
     const float x = sx / (float)n, z = sz / (float)n;
     const float e = x1 - x0 < z1 - z0 ? x1 - x0 : z1 - z0;
@@ -679,14 +889,23 @@ static void cp_contacto(uint32_t nodo, uint32_t npiezas) {
     if (!j->tocando || sdx*sdx + sdz*sdz > 1600.0f) {              /* empieza otra, o salto de toma */
         j->tocando = 1; j->marca = -1;
         j->ix = x; j->iz = z; j->ancho = 5.6f;
+        j->bx0 = bx; j->bz0 = bz;
     }
     j->x = x; j->z = z; j->visto = vb;
-    const float dx = x - j->ix, dz = z - j->iz;
-    if (dx*dx + dz*dz < 64.0f) return;                             /* sin recorrido no hay marca */
+    float ux = bx - j->px, uz = bz - j->pz;                        /* hacia donde se movio */
+    const float ul = sqrtf(ux*ux + uz*uz);
+    if (ul < 1.0f) return;
+    ux /= ul; uz /= ul;
+    const float largo = (bx - j->bx0) * ux + (bz - j->bz0) * uz;   /* cuanto se arrastro */
+    if (largo < 8.0f) return;                                      /* sin recorrido no hay marca */
+    if (j->marca < 0)                                              /* barrida nueva: se ensucia la ropa */
+        for (int b = 0; b < MG_HUESOS; b++)
+            if (toca[b]) cp_manchar(j, toca[b]);
+    const float fx = j->ix + ux * largo, fz = j->iz + uz * largo;
     const float w = e < 8.0f ? 5.6f : e < 14.0f ? e * 0.7f : 9.8f;
     if (w > j->ancho) j->ancho = w;
-    if (j->marca < 0) j->marca = mg_marcar(j->ix, j->iz, x, z, j->ancho);
-    else MG.m[j->marca] = (mg_marca){ j->ix, j->iz, x, z, j->ancho };
+    if (j->marca < 0) j->marca = mg_marcar(j->ix, j->iz, fx, fz, j->ancho);
+    else MG.m[j->marca] = (mg_marca){ j->ix, j->iz, fx, fz, j->ancho };
 }
 
 static void cp_flush(void) {
@@ -724,7 +943,8 @@ static void cp_flush_(void) {
         }
     }
     const uint32_t npiezas = CP.npiezas;
-    if (CP.nodo && mg_campo_vale()) cp_contacto(CP.nodo, npiezas);
+    const uint32_t nodo = CP.nodo;
+    if (nodo && mg_campo_vale()) cp_contacto(nodo, npiezas);
     CP.nodo = 0;
     for (uint32_t i = 0; i < npiezas; i++)
         if (CP.quiero[i] && CP.p[i].nodo == 0x68) cp_pieza_dibujar(i);
@@ -734,6 +954,7 @@ static void cp_flush_(void) {
         if (CP.quiero[i] && CP.p[i].nodo != 0x68) cp_pieza_dibujar(i);
     for (int i = 0; i < CP.nret; i++)
         if (CP.ret[i].calco != 1) cp_retenida(i);
+    cp_manchas(nodo, npiezas);                 /* lo ultimo: el barro cae tambien sobre el numero */
     CP.nret = 0;
     CP.repitiendo = 0;
     S = vuelta;

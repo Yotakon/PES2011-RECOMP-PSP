@@ -4,6 +4,7 @@
 #define MG_JUG    64
 #define MG_HUESOS 19
 #define MG_MARCAS 2048
+#define MG_MANCHAS 12                  /* manchas de ropa por jugador */
 #define MG_PIES   (1u << 4 | 1u << 5 | 1u << 12 | 1u << 13)     /* siempre tocan: no cuentan */
 /* Medido en partido, en coordenadas del campo (y hacia arriba): el vertice mas bajo de un jugador de pie
  * queda en -2.4 y la cabeza en 77. */
@@ -14,7 +15,14 @@ typedef struct {
     uint32_t nodo, vblank, visto;
     float x, z;                         /* ultimo contacto */
     float ix, iz, ancho;                /* donde empezo la barrida en curso */
+    float ax, az, px, pz;               /* centro del cuerpo: ultima y penultima muestra sin contacto */
+    float bx0, bz0;                     /* centro del cuerpo al empezar el contacto */
+    uint32_t avb;
+    int muestras;
     int tocando, marca;
+    /* ropa: puntos del cuerpo (en reposo) que tocaron el cesped; duran el partido */
+    float mp[MG_MANCHAS][3], mf[MG_MANCHAS];
+    int nman, verman;
 } mg_jug;
 typedef struct { float x0, z0, x1, z1, ancho; } mg_marca;
 

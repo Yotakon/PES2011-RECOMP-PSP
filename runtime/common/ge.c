@@ -270,6 +270,7 @@ static inline uint32_t tex_fetch(const texture *t, int x, int y) {
 static float g_campo[12];   /* matriz del campo (mundo->camara) del ultimo cesped */
 static void mg_reset(void);
 static int wx_forzado(void);                              /* ge_clima.c */
+static int wx_clima(void);
 #include "ge_cesped.c"
 #include "ge_mugre.c"
 #endif
@@ -1945,6 +1946,7 @@ static void draw_prim(uint32_t arg);
 #include "ge_clima.c"         /* lluvia y nieve */
 #else
 void (*psp_site_clima_tipo)(void);
+void (*psp_site_clima_entrada)(void);
 void (*psp_site_mano_marca)(void);      /* sin Vulkan no hay cuerpo PS2 */
 #endif
 
@@ -2042,11 +2044,12 @@ static void cs_malla(const draw_ctx *c, uint32_t fi, uint32_t ni, float uvk, flo
 }
 
 static int wx_forzado(void);                              /* ge_clima.c */
+static int wx_clima(void);
 
 /* Las marcas de barrida, encima del cesped y sus capas: cinta de tierra cafe con los bordes difuminados. */
 static void mg_dibujar(const draw_ctx *base, int mal) {
     if (!MG.nm || !mg_on()) return;
-    enum { PASO = 24 };
+    enum { PASO = 24, TRAMOS = 6 };
     draw_ctx c = *base;
     c.textured = 0; c.atest = 0; c.zwrite = 0; c.gouraud = 1;
     c.blend = 1; c.blend_a = 2; c.blend_b = 3; c.blend_eq = 0;
@@ -2068,7 +2071,7 @@ static void mg_dibujar(const draw_ctx *base, int mal) {
     g_xf_bone = -1;
     pull_cache_drop();
     S.cmd[C_CULLENABLE] &= ~1u;                          /* la cinta se ve por las dos caras */
-    const uint32_t col = mal ? 0x1A2A38u : 0x2E4A66u;     /* tierra (ABGR); mojada, mas oscura */
+    const uint32_t col = mal ? 0x121C26u : 0x203448u;     /* tierra (ABGR); mojada, mas oscura */
     int n = 0;
     for (int i = 0; i < MG.nm; i++) {
         const mg_marca *m = &MG.m[i];
@@ -2076,19 +2079,31 @@ static void mg_dibujar(const draw_ctx *base, int mal) {
         const float l = sqrtf(dx * dx + dz * dz);
         if (l <= 0.0f) continue;
         const float px = -dz / l * m->ancho, pz = dx / l * m->ancho;
-        /* extremo (0 o 1) y lado (-1, 0, 1) de los 12 vertices: dos bandas, opacas en el centro */
+        /* Huella: cola delgada donde empezo y mas ancha y densa junto al jugador, con el borde irregular
+         * (fijo para cada marca: sale de su punto de arranque). */
+        static const float an[TRAMOS + 1] = { 0.08f, 0.40f, 0.68f, 0.90f, 1.00f, 0.78f, 0.18f };
+        static const uint8_t al[TRAMOS + 1] = { 0x00, 0x50, 0x88, 0xAC, 0xC0, 0xB0, 0x00 };
+        float w[TRAMOS + 1][2];
+        uint32_t h = (uint32_t)(int32_t)(m->x0 * 8.0f) * 2654435761u ^ (uint32_t)(int32_t)(m->z0 * 8.0f) * 40503u;
+        for (int t = 0; t <= TRAMOS; t++)
+            for (int lado = 0; lado < 2; lado++) {
+                h = h * 1664525u + 1013904223u;
+                w[t][lado] = an[t] * (0.72f + (float)(h >> 24) / 255.0f * 0.56f);
+            }
+        /* (tramo+0 o +1, lado -1, 0, 1): dos bandas por tramo */
         static const int8_t q[12][2] = { {0,-1}, {1,-1}, {1,0}, {0,-1}, {1,0}, {0,0},
                                          {0,0}, {1,0}, {1,1}, {0,0}, {1,1}, {0,1} };
-        for (int k = 0; k < 12; k++) {
+        for (int k = 0; k < TRAMOS * 12; k++) {
+            const int t = k / 12 + q[k % 12][0], lado = q[k % 12][1];
+            const float s = (float)t / TRAMOS, a = lado ? lado * w[t][lado > 0] : 0.0f;
             uint8_t raw[PASO];
             const float uv[2] = { 0, 0 };
-            const float pos[3] = { (q[k][0] ? m->x1 : m->x0) + px * q[k][1], -1.6f,
-                                   (q[k][0] ? m->z1 : m->z0) + pz * q[k][1] };
-            const uint32_t cv = col | (q[k][1] ? 0u : 0xB4u << 24);
+            const float pos[3] = { m->x0 + dx * s + px * a, -1.6f, m->z0 + dz * s + pz * a };
+            const uint32_t cv = col | (lado ? 0u : (uint32_t)al[t] << 24);
             memcpy(raw, uv, 8); memcpy(raw + 8, &cv, 4); memcpy(raw + 12, pos, 12);
             vertex_transform(&f, raw, &sh, 0, &g_verts[n++]);
         }
-        if (n + 12 > MAX_VERTS) { gl_draw(&c, 3, n); n = 0; }
+        if (n + TRAMOS * 12 > MAX_VERTS) { gl_draw(&c, 3, n); n = 0; }
     }
     if (n) gl_draw(&c, 3, n);
 }
@@ -2102,7 +2117,7 @@ static void cs_corte_dibujar(void) {
     memcpy(&S, &CSC.ge, sizeof S);
     S.cmd[C_VTYPE] = 0x19F;
     /* El grupo 0 (Club House) no cambia de cesped con el clima. */
-    const int tipo = wx_forzado() >= 0 ? wx_forzado() : psp_read8(0x08B6300Cu);
+    const int tipo = wx_clima();
     const int mal = g != 0 && tipo != 0;
 
     draw_ctx c = CSC.c;
@@ -2728,6 +2743,7 @@ static void hle_GetCmd(void) {
 void pes11_ge_init(void) {
 #ifdef PES11_USE_VK
     psp_site_clima_tipo = wx_tipo_hook;
+    psp_site_clima_entrada = wx_entrada_hook;
 #endif
     memset(&S, 0, sizeof S);
     g_state_ver++;

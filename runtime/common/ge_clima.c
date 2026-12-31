@@ -24,6 +24,11 @@
 #define WX_ADDR_BALL    0x08AEBF74u   /* puntero a la pelota */
 #define WX_ADDR_RATE    0x08A2F5FCu   /* 30 o 60 */
 #define WX_ADDR_WIND    0x08B63010u
+#define WX_ADDR_SEASON  0x08B6301Cu   /* 0 verano, 1 invierno */
+#define WX_SCENE_TRAINING 15u
+#define WX_ADDR_TEMP    0x08B63004u   /* temperatura del partido (float, grados C) */
+#define WX_ADDR_HUM     0x08B63008u   /* humedad del partido (float, %) */
+#define WX_ADDR_RAIN    0x08B13A36u   /* marca de lluvia de la escena cargada */
 
 static float   wx_sx[WX_SNOW_N], wx_sy[WX_SNOW_N], wx_sz[WX_SNOW_N];
 static uint8_t wx_delay[WX_MAX_N];
@@ -33,6 +38,7 @@ static uint8_t wxr_gnd[WX_RAIN_N];
 static float   wxr_A[3], wxr_B[3];
 static int     wxr_init, wx_vis = WX_RAIN_N, wx_target = WX_RAIN_N, wx_cnt, wx_timer, wx_mode = 1;
 static float   wx_step_acc;
+static float   wx_vp_right[2];
 static float   wx_cam[3], wx_fwd[3], wx_cam_off[3], wx_cam_off_prev[3];
 static int     wx_have_off, wx_init, wx_kind, wx_match;
 static uint32_t wx_rng = 0x2545F491u;
@@ -53,16 +59,38 @@ static int wx_forzado(void) {
     }
     return v;
 }
-/* El juego pone a cero el tipo de entrada (0x08915C98) y el ajuste del menu no llega al calculo: justo
- * antes de que 0x08914A44 lo lea (lbu a1,1(a1)) se escribe el elegido, y temperatura, humedad y mangas
- * salen coherentes con lo que se dibuja. */
+/* El clima del partido son los estados del juego, sin reglas del port: el tipo final (0x08B6300C: 1 lluvia,
+ * 2 nieve) y, si esta en 0, la marca de lluvia con la que el juego carga la escena (0x08B13A36). La linea del
+ * registro deja todos los estados a la vista, con la estacion, para cualquier modo de juego. */
+static int wx_clima(void) {
+    if (wx_forzado() >= 0) return wx_forzado();
+    const int tipo = psp_read8(WX_ADDR_TYPE), marca = psp_read8(WX_ADDR_RAIN);
+    const int c = tipo == 1 || tipo == 2 ? tipo : marca == 1 ? 1 : 0;
+    static int antes = -1;
+    const int invierno = psp_read8(WX_ADDR_SEASON) == 1;
+    const int estado = tipo | marca << 8 | invierno << 16 | (int)psp_read8(WX_ADDR_MENU) << 24;
+    if (estado != antes) {
+        antes = estado;
+        fprintf(stderr, "[clima] estado: tipo %d, marca de lluvia %d, %s, menu %d, %.1f C, humedad %.0f %% -> %s\n",
+                tipo, marca, invierno ? "invierno" : "verano", psp_read8(WX_ADDR_MENU), wx_rdf(WX_ADDR_TEMP),
+                wx_rdf(WX_ADDR_HUM), c == 2 ? "nieve" : c == 1 ? "lluvia" : "despejado");
+    }
+    return c;
+}
+/* PES 2011 PS2 copia al partido el clima de entrada que pide cada modo (sb a2,1(a0) en su funcion de
+ * 0x002873C0); la de PSP (0x08915BD0) escribe cero en su lugar (0x08915C98, sb zero,1(a0)) y por eso siempre
+ * sale despejado. Justo despues se restaura la copia de PS2; el calculo del juego hace el resto. */
+void (*psp_site_clima_entrada)(void);
+static void wx_entrada_hook(void) {
+    const uint32_t ent = psp_cpu.r[PSP_REG_A1], sal = psp_cpu.r[PSP_REG_A0];
+    psp_write8(sal + 1u, psp_read8(ent + 1u));
+    fprintf(stderr, "[clima] entrada del juego: %d\n", psp_read8(ent + 1u));
+}
+/* PES11_CLIMA impone el tipo justo antes de que 0x08914A44 lo lea (lbu a1,1(a1)). */
 void (*psp_site_clima_tipo)(void);
 static void wx_tipo_hook(void) {
     mg_reset();                                          /* partido nuevo: sin marcas de barrida */
-    const int f = wx_forzado();
-    const int menu = psp_read8(WX_ADDR_MENU);
-    const int t = f >= 0 ? f : (menu >= 1 && menu <= 3) ? menu : -1;
-    if (t >= 0) psp_write8(psp_cpu.r[PSP_REG_A1] + 1u, (uint8_t)t);
+    if (wx_forzado() >= 0) psp_write8(psp_cpu.r[PSP_REG_A1] + 1u, (uint8_t)wx_forzado());
 }
 
 /* punto del mundo -> pixel de la pantalla PSP; devuelve w (<= 50: detras de la camara). */
@@ -84,6 +112,7 @@ static void wx_read_cam(void) {
         wx_fwd[i] = m[i * 4 + 2];
         wx_cam_off[i] = wx_cam[i] + WX_SNOW_LAYER * wx_fwd[i];
     }
+    wx_vp_right[0] = m[0]; wx_vp_right[1] = m[8];
     /* pixeles por unidad a profundidad 1: columna y de la matriz sin la parte del centro */
     float s = 0.0f;
     for (int r = 0; r < 3; r++) { const float v = wx_vp[r * 4 + 1] - 2048.0f * wx_vp[r * 4 + 3]; s += v * v; }
@@ -272,7 +301,8 @@ static void wx_splash_trigger(float dt)
 
 /* Un cuadro de triangulos 2D: copos, gotas y salpicaduras, en ese orden. */
 typedef struct { float x, y, u, v; uint32_t col; } wx_v;
-#define WX_MAXV (6 * WX_RAIN_N + 18 * WX_SPL_N)
+#define WX_COPIAS 5             /* la gota y hasta 4 copias a los lados (pantalla 16:9) */
+#define WX_MAXV (6 * WX_RAIN_N * WX_COPIAS + 18 * WX_SPL_N)
 typedef struct { int n_copo, n_gota, n_salp; wx_v v[WX_MAXV]; } wx_cuadro;
 static wx_cuadro wx_q[4];
 
@@ -280,6 +310,29 @@ static wx_v *wx_quad(wx_v *o, const float *x, const float *y, const float *u, co
     static const int ix[6] = { 0, 1, 2, 1, 3, 2 };
     for (int k = 0; k < 6; k++) { const int i = ix[k]; *o++ = (wx_v){ x[i], y[i], u[i], v[i], col }; }
     return o;
+}
+
+/* Como el port de PES 6: PS2 genera la lluvia para una imagen 4:3; en la de PSP, mas ancha, la misma caja
+ * cercana se repite a los lados (simulacion, tamanos y densidad no cambian). off[] recibe los desplazamientos
+ * x, z con los que dibujar la gota p: siempre ninguno, mas las copias que caen en las bandas laterales. */
+static int wx_copias(const float *p, float off[WX_COPIAS][2]) {
+    const float wide = (480.0f / 272.0f) / (4.0f / 3.0f), half = WXR_HB[0];
+    off[0][0] = off[0][1] = 0.0f;
+    int n = 1;
+    float rx = wx_vp_right[0], rz = wx_vp_right[1];
+    const float len = sqrtf(rx * rx + rz * rz);
+    if (len <= 0.0f) return n;
+    rx /= len; rz /= len;
+    for (int a = -2; a <= 2 && n < WX_COPIAS; a++)
+        for (int b = -2; b <= 2 && n < WX_COPIAS; b++) {
+            if (!a && !b) continue;
+            const float dx = (float)a * 2.0f * half, dz = (float)b * 2.0f * half;
+            const float x = p[0] + dx - wxr_B[0], z = p[2] + dz - wxr_B[2];
+            const float side = fabsf(x * rx + z * rz), ahead = fabsf(z * rx - x * rz);
+            if (side <= half || side > half * wide || ahead > half) continue;
+            off[n][0] = dx; off[n][1] = dz; n++;
+        }
+    return n;
 }
 
 static int wx_armar(wx_cuadro *q, int kind) {
@@ -317,15 +370,20 @@ static int wx_armar(wx_cuadro *q, int kind) {
         for (int i = 0; i < n; i++) {
             float t[3], px, py, qx, qy;
             if (wxr_gnd[i]) continue;
-            for (int k = 0; k < 3; k++) t[k] = wxr_P[i][k] + WXR_T[k];
-            if (wx_project(wxr_P[i], &px, &py) <= 50.0f || wx_project(t, &qx, &qy) <= 50.0f) continue;
-            /* trazo de 1 px entre la cabeza y la cola proyectadas */
-            const float dx = qx - px, dy = qy - py, l = sqrtf(dx * dx + dy * dy);
-            if (!(l > 0.5f && l < 400.0f)) continue;
-            const float nx = -dy / l * 0.5f, ny = dx / l * 0.5f;
-            const float x[4] = { px - nx, px + nx, qx - nx, qx + nx }, y[4] = { py - ny, py + ny, qy - ny, qy + ny };
-            static const float z[4] = { 0, 0, 0, 0 };
-            o = wx_quad(o, x, y, z, z, 0xA0DBDBDBu);
+            float off[WX_COPIAS][2];
+            const int nc = wx_copias(wxr_P[i], off);
+            for (int k = 0; k < nc; k++) {
+                const float c[3] = { wxr_P[i][0] + off[k][0], wxr_P[i][1], wxr_P[i][2] + off[k][1] };
+                for (int e = 0; e < 3; e++) t[e] = c[e] + WXR_T[e];
+                if (wx_project(c, &px, &py) <= 50.0f || wx_project(t, &qx, &qy) <= 50.0f) continue;
+                /* trazo de 1 px entre la cabeza y la cola proyectadas */
+                const float dx = qx - px, dy = qy - py, l = sqrtf(dx * dx + dy * dy);
+                if (!(l > 0.5f && l < 400.0f)) continue;
+                const float nx = -dy / l * 0.5f, ny = dx / l * 0.5f;
+                const float x[4] = { px - nx, px + nx, qx - nx, qx + nx }, y[4] = { py - ny, py + ny, qy - ny, qy + ny };
+                static const float z[4] = { 0, 0, 0, 0 };
+                o = wx_quad(o, x, y, z, z, 0xA0DBDBDBu);
+            }
         }
         q->n_gota = (int)(o - q->v);
         /* salpicaduras: estrella hexagonal de 0x18DBB0 */
@@ -414,13 +472,13 @@ static void wx_antes_de_lista(void) {
     if (f != frame) { prev[2] = prev[1]; prev[1] = prev[0]; prev[0] = idx; idx = 0; drawn = 0; frame = f; }
     idx++;
     const uint32_t scene = psp_read32(WX_ADDR_SCENE);
-    if (scene != 9 && scene != 10 && scene != 17) { wx_init = 0; wx_match = 0; return; }
+    if (scene != 9 && scene != 10 && scene != WX_SCENE_TRAINING && scene != 17) { wx_init = 0; wx_match = 0; return; }
     wx_match = scene == 9;
     int target = prev[0];
     for (int k = 1; k < 3; k++) if (prev[k] > 0 && prev[k] < target) target = prev[k];
     if (target < 2) target = 2;
     if (drawn || idx < target) return;
-    const int kind = wx_forzado() >= 0 ? wx_forzado() : psp_read8(WX_ADDR_TYPE);
+    const int kind = wx_clima();
     if (kind != 1 && kind != 2) return;
     drawn = 1;
     slot = (slot + 1) & 3;

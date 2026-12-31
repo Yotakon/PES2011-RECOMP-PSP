@@ -1,4 +1,6 @@
-- Césped: tonos y tierra propios de cada estadio de PS2, y corte del Camp Nou completado.
-- Cancha: marcas de barrida que duran todo el partido.
+- Uniformes: barro donde el jugador toca el césped al barrerse o caer; dura todo el partido.
+- Cancha: marcas de barrida con nueva forma y dirección.
+- Clima: el partido usa el clima que pide cada modo de juego.
+- Lluvia: cubre la pantalla ancha.
 
-Reemplazar `cesped_ps2.p11m` en `PES2011Recomp/assets/stadiums/`. Las marcas se vieron en PC, en un estadio y con buen tiempo; el césped del Camp Nou no se verificó en partido. Sin probar en dispositivo.
+Probado en PC en un partido amistoso; la lluvia y el barro se forzaron con clima de lluvia. Sin probar: Liga Máster, entrenamiento, días secos, rendimiento y dispositivo. `PES11_MUGRE=0` en `env.txt` apaga las marcas y el barro.

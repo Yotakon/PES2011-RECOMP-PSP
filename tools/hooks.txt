@@ -21,3 +21,5 @@
 
 # Clima (runtime/common/ge_clima.c): antes de que 0x08914A44 lea el tipo de entrada (lbu a1,1(a1)).
 08914A44 clima_tipo site
+# Clima: tras el sb zero,1(a0) de 0x08915C98 se copia el clima de entrada, como hace PES 2011 PS2.
+08915C9C clima_entrada site
