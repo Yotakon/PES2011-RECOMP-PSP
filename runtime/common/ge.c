@@ -1948,6 +1948,8 @@ static void draw_prim(uint32_t arg);
 void (*psp_site_clima_tipo)(void);
 void (*psp_site_clima_entrada)(void);
 void (*psp_site_mano_marca)(void);      /* sin Vulkan no hay cuerpo PS2 */
+void (*psp_site_modelo_marca)(void);
+void (*psp_site_modelo_fin)(void);
 #endif
 
 /* PES11_SLOW_LOG: en qué se va el hilo de dibujo, por clase de primitiva. Cada 10 s: ms por cuadro de

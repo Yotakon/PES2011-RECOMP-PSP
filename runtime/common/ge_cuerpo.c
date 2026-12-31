@@ -11,7 +11,7 @@
 
 #include <dirent.h>
 
-enum { CP_NFORMAS = 9, CP_MARCAS = 256, CP_MARCA = 0xC50000, CP_CLASES = 4, CP_MANO = 0x100, CP_RETEN = 256, CP_MAX = 512, CP_PAL = CP_MAX / 64, CP_MODELOS = 128 };
+enum { CP_NFORMAS = 9, CP_MARCAS = 256, CP_MARCA = 0xC50000, CP_MODELO = 0xC60000, CP_CLASES = 4, CP_MANO = 0x100, CP_RETEN = 256, CP_MAX = 512, CP_PAL = CP_MAX / 64, CP_MODELOS = 128 };
 /* Los dorsales y escudos copian vertices de la superficie PSP; la camiseta PS2, con otra
  * triangulacion y otros pesos, sobresale de ella en algunas poses (medido en partido: el 99,7 %
  * de los puntos por debajo de 24 unidades de modelo, ~2,7 mm cada una). Se adelantan esto y no
@@ -61,15 +61,36 @@ static struct {
     uint8_t hay_propio[CP_MAX];
     float pesos[2 * CP_NFORMAS];       /* del jugador en curso: hueso 17 y hueso 18 */
     uint32_t nodo;                     /* nodo del juego del jugador en curso (0 sin marca) */
+    uint32_t modelo;                   /* modelo que el juego esta dibujando */
     struct { __typeof__(S) s; uint32_t arg; int calco; } ret[CP_RETEN];
     int nret, repitiendo;
 } CP;
 
+/* Resumen de 64 bits de un vertice: de 8 en 8 bytes y con mezcla final, para que los bits bajos (los que
+ * eligen la casilla) no se amontonen. Solo se compara con resumenes hechos con esta misma funcion. */
 static uint64_t cp_fnv(const uint8_t *p, uint32_t n) {
-    uint64_t h = 1469598103934665603ull ^ n;
-    for (uint32_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
+    uint64_t h = 1469598103934665603ull ^ n, w;
+    for (; n >= 8; p += 8, n -= 8) {
+        memcpy(&w, p, 8);
+        h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 29;
+    }
+    if (n) {
+        w = 0;
+        memcpy(&w, p, n);
+        h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+    }
+    h ^= h >> 32;
+    h *= 0xD6E8FEB86659FD93ull;
+    h ^= h >> 32;
     return h ? h : 1;
 }
+
+/* Un bit por resumen conocido (64 KiB): los vertices que no son de ningun trozo se descartan sin tocar la
+ * tabla. No puede dar falsos negativos. */
+static uint8_t cp_filtro[1 << 16];
+static void cp_anotar(uint64_t h) { cp_filtro[h >> 48] |= (uint8_t)(1u << (h >> 45 & 7)); }
+static int cp_quiza(uint64_t h) { return cp_filtro[h >> 48] >> (h >> 45 & 7) & 1; }
 
 static cp_hash *cp_slot(uint64_t h) {
     for (uint32_t i = (uint32_t)h & (CP.tabla_n - 1);; i = (i + 1) & (CP.tabla_n - 1))
@@ -299,6 +320,7 @@ static int cp_cargar(const char *dir) {
                 for (uint32_t i = 0; i < nv; i++) {
                     const uint8_t *raw = reg + 28 + nslots * 52 + (size_t)i * vsz;
                     cp_hash *e = cp_slot(cp_fnv(raw, vsz));
+                    cp_anotar(cp_fnv(raw, vsz));
                     if (!e->h) { e->h = cp_fnv(raw, vsz); if (++usados > CP.tabla_n / 2) goto mal; }
                     e->mask[k >> 6] |= 1ull << (k & 63);
                     /* posicion (int16 x3, al final del vertice): los dorsales y escudos la copian */
@@ -962,6 +984,19 @@ static void cp_flush_(void) {
     pull_cache_drop();
 }
 
+/* Que trozos casan con una primitiva, ya resuelto. Buscar sus vertices uno a uno en la tabla (72 bytes por
+ * casilla) fallaba la cache del procesador en cada jugador y cuadro; basta comprobar que los indices y el
+ * tramo de vertices siguen siendo los mismos bytes (lectura seguida). */
+typedef struct {
+    uint32_t vt, count, min, n;      /* sin direcciones: el juego puede mover los datos de un cuadro a otro */
+    uint64_t hi, hv, mask[CP_PAL];
+} cp_memo;
+static cp_memo cp_memos[4096];
+/* Lo mismo, cuando el juego dice que modelo dibuja: basta el modelo, la direccion de los datos, el formato
+ * y el primer vertice (por si el juego carga otro modelo en la misma direccion). */
+typedef struct { uint32_t modelo, vaddr, vt, count; uint64_t h0, mask[CP_PAL]; } cp_id;
+static cp_id cp_ids[16384];
+
 /* 1 si la primitiva es un trozo del cuerpo PSP que se sustituye (no hay que dibujarla). */
 static int cp_prim(uint32_t type, uint32_t count) {
     const uint32_t vt = S.cmd[C_VTYPE];
@@ -978,7 +1013,38 @@ static int cp_prim(uint32_t type, uint32_t count) {
     uint32_t x = 0;
     while (x < CP.nvtipos && CP.vtipos[x] != vt) x++;
     es = es && x < CP.nvtipos;
-    for (uint32_t i = 0; es && i < count; i++) {
+    const uint32_t largo_ix = f.idx ? count * (f.idx == 1 ? 1u : f.idx == 2 ? 2u : 4u) : 0;
+    cp_memo *me = NULL;
+    cp_id *id = NULL;
+    uint64_t h0 = 0;
+    int por_id = 0;
+    uint64_t hi = 0;
+    int sabido = 0;
+    if (es && CP.modelo && f.idx != 4) {
+        const uint32_t i0 = f.idx == 1 ? ip[0] : f.idx == 2 ? (uint32_t)rdu16(ip) : 0u;
+        const uint8_t *v0 = ge_host_ptr(S.vaddr + i0 * stride, (uint32_t)f.size);
+        if (v0) {
+            h0 = cp_fnv(v0, (uint32_t)f.size);
+            id = &cp_ids[(((uint64_t)CP.modelo << 32 ^ S.vaddr ^ h0 ^ count) * 0x9E3779B97F4A7C15ull) >> 50];
+            por_id = id->modelo == CP.modelo && id->vaddr == S.vaddr && id->vt == vt && id->count == count && id->h0 == h0;
+            if (por_id) { memcpy(mask, id->mask, sizeof mask); sabido = 1; }
+        }
+    }
+    if (es && !por_id) {                        /* casilla: indices, formato y primer vertice */
+        const uint32_t i0 = f.idx == 1 ? ip[0] : f.idx == 2 ? (uint32_t)rdu16(ip) : 0u;
+        const uint8_t *v0 = f.idx == 4 ? NULL : ge_host_ptr(S.vaddr + i0 * stride, (uint32_t)f.size);
+        if (v0) {
+            hi = largo_ix ? cp_fnv(ip, largo_ix) : 0;
+            me = &cp_memos[(cp_fnv(v0, (uint32_t)f.size) ^ hi ^ vt ^ count) & 4095u];
+        }
+    }
+    if (!por_id && me && me->count == count && me->vt == vt && me->hi == hi) {
+        const uint8_t *tramo = ge_host_ptr(S.vaddr + me->min * stride, me->n * stride);
+        sabido = tramo && cp_fnv(tramo, me->n * stride) == me->hv;
+        if (sabido) memcpy(mask, me->mask, sizeof mask);
+    }
+    uint32_t imin = ~0u, imax = 0;
+    for (uint32_t i = 0; es && !sabido && i < count; i++) {
         uint32_t idx = i;
         if (f.idx == 1) idx = ip[i];
         else if (f.idx == 2) idx = (uint32_t)rdu16(ip + i * 2);
@@ -986,11 +1052,28 @@ static int cp_prim(uint32_t type, uint32_t count) {
         const uint8_t *v = ge_host_ptr(S.vaddr + idx * stride, (uint32_t)f.size);
         if (!v) { es = 0; break; }
         const uint64_t h = cp_fnv(v, (uint32_t)f.size);
-        const cp_hash *e = cp_slot(h);
-        if (e->h != h) { es = 0; break; }
+        const cp_hash *e = cp_quiza(h) ? cp_slot(h) : NULL;
+        if (!e || e->h != h) { es = 0; break; }
         uint64_t queda = 0;
         for (int w = 0; w < CP_PAL; w++) queda |= mask[w] &= e->mask[w];
         es = queda != 0;
+        if (idx < imin) imin = idx;
+        if (idx > imax) imax = idx;
+    }
+    if (es && id && !por_id) {
+        id->modelo = CP.modelo; id->vaddr = S.vaddr; id->vt = vt; id->count = count; id->h0 = h0;
+        memcpy(id->mask, mask, sizeof mask);
+    }
+    if (es && me && !sabido && (uint64_t)(imax - imin + 1) * stride <= 0x10000u) {
+        const uint32_t n = imax - imin + 1;
+        const uint8_t *tramo = ge_host_ptr(S.vaddr + imin * stride, n * stride);
+        if (tramo) {
+            me->vt = vt; me->count = count;
+            me->min = imin; me->n = n;
+            me->hi = hi;
+            me->hv = cp_fnv(tramo, n * stride);
+            memcpy(me->mask, mask, sizeof mask);
+        }
     }
     /* Trozos con estos vertices y este formato: uno o varios (variantes entre modelos). */
     int cand[CP_MAX], ncand = 0;
@@ -1105,8 +1188,28 @@ static void cp_mano_marca(void) {
     psp_write32(lista + 8, cur + 4);
 }
 
+/* El juego dice que modelo va a dibujar (enganches "site" en la llamada 0x08824A08 -> 0x088128EC, con el
+ * modelo en $a0, y justo despues). Con eso cada primitiva se conoce sin recorrer sus vertices. */
+static uint32_t cp_modelos_marca[CP_MARCAS];
+static void cp_poner_modelo(uint32_t modelo) {
+    static unsigned n;
+    if (!cp_on()) return;
+    const uint32_t lista = psp_read32(0x08BB7EC0u);
+    const uint32_t cur = lista ? psp_read32(lista + 8) : 0;
+    if (!cur) return;
+    const unsigned r = n++ % CP_MARCAS;
+    cp_modelos_marca[r] = modelo;
+    psp_write32(cur, CP_MODELO | r);
+    psp_write32(lista + 8, cur + 4);
+}
+static void cp_modelo_ini(void) { cp_poner_modelo(psp_cpu.r[PSP_REG_A0]); }
+static void cp_modelo_fin(void) { cp_poner_modelo(0); }
+void (*psp_site_modelo_marca)(void) = cp_modelo_ini;
+void (*psp_site_modelo_fin)(void) = cp_modelo_fin;
+
 /* Lado del dibujo: la marca cierra el jugador anterior y fija los pesos del siguiente. */
 static void cp_marca(uint32_t arg) {
+    if ((arg & 0xFF0000u) == CP_MODELO && cp_on()) { CP.modelo = cp_modelos_marca[arg & 0xFF]; return; }
     if ((arg & 0xFF0000u) != CP_MARCA || !cp_on()) return;
     cp_flush();
     memcpy(CP.pesos, cp_marcas[arg & 0xFF], sizeof CP.pesos);
