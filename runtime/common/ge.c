@@ -267,7 +267,11 @@ static inline uint32_t tex_fetch(const texture *t, int x, int y) {
  * 8-byte samples of its texels, and its palette. Worked out once per draw. The palette's hash
  * follows g_clut_gen. */
 #ifdef PES11_USE_VK
+static float g_campo[12];   /* matriz del campo (mundo->camara) del ultimo cesped */
+static void mg_reset(void);
+static int wx_forzado(void);                              /* ge_clima.c */
 #include "ge_cesped.c"
+#include "ge_mugre.c"
 #endif
 
 static void tex_hash(texture *t) {
@@ -2039,11 +2043,61 @@ static void cs_malla(const draw_ctx *c, uint32_t fi, uint32_t ni, float uvk, flo
 
 static int wx_forzado(void);                              /* ge_clima.c */
 
+/* Las marcas de barrida, encima del cesped y sus capas: cinta de tierra cafe con los bordes difuminados. */
+static void mg_dibujar(const draw_ctx *base, int mal) {
+    if (!MG.nm || !mg_on()) return;
+    enum { PASO = 24 };
+    draw_ctx c = *base;
+    c.textured = 0; c.atest = 0; c.zwrite = 0; c.gouraud = 1;
+    c.blend = 1; c.blend_a = 2; c.blend_b = 3; c.blend_eq = 0;
+    vformat f;
+    vformat_decode(S.cmd[C_VTYPE], &f);
+    vshared sh;
+    memset(&sh, 0, sizeof sh);
+    sh.su = sh.sv = 1.0f; sh.nsign = 1.0f; sh.tw = sh.th = 1.0f;
+    sh.fog = c.fog;
+    if (c.fog) {
+        for (int k = 0; k < 4; k++)
+            sh.fog_z[k] = S.view[2] * S.world[k * 3] + S.view[5] * S.world[k * 3 + 1] +
+                          S.view[8] * S.world[k * 3 + 2] + (k == 3 ? S.view[11] : 0.0f);
+        sh.fog_end = f24(S.cmd[C_FOGEND]);
+        sh.fog_scale = f24(S.cmd[C_FOGSCALE]);
+    }
+    vshared_matrix(&sh);
+    g_xf_prim = 0;
+    g_xf_bone = -1;
+    pull_cache_drop();
+    S.cmd[C_CULLENABLE] &= ~1u;                          /* la cinta se ve por las dos caras */
+    const uint32_t col = mal ? 0x1A2A38u : 0x2E4A66u;     /* tierra (ABGR); mojada, mas oscura */
+    int n = 0;
+    for (int i = 0; i < MG.nm; i++) {
+        const mg_marca *m = &MG.m[i];
+        float dx = m->x1 - m->x0, dz = m->z1 - m->z0;
+        const float l = sqrtf(dx * dx + dz * dz);
+        if (l <= 0.0f) continue;
+        const float px = -dz / l * m->ancho, pz = dx / l * m->ancho;
+        /* extremo (0 o 1) y lado (-1, 0, 1) de los 12 vertices: dos bandas, opacas en el centro */
+        static const int8_t q[12][2] = { {0,-1}, {1,-1}, {1,0}, {0,-1}, {1,0}, {0,0},
+                                         {0,0}, {1,0}, {1,1}, {0,0}, {1,1}, {0,1} };
+        for (int k = 0; k < 12; k++) {
+            uint8_t raw[PASO];
+            const float uv[2] = { 0, 0 };
+            const float pos[3] = { (q[k][0] ? m->x1 : m->x0) + px * q[k][1], -1.6f,
+                                   (q[k][0] ? m->z1 : m->z0) + pz * q[k][1] };
+            const uint32_t cv = col | (q[k][1] ? 0u : 0xB4u << 24);
+            memcpy(raw, uv, 8); memcpy(raw + 8, &cv, 4); memcpy(raw + 12, pos, 12);
+            vertex_transform(&f, raw, &sh, 0, &g_verts[n++]);
+        }
+        if (n + 12 > MAX_VERTS) { gl_draw(&c, 3, n); n = 0; }
+    }
+    if (n) gl_draw(&c, 3, n);
+}
+
 static void cs_corte_dibujar(void) {
     const int g = CS.actual;
     CSC.pendiente = 0;
     CSC.cuadro = psp_display_vblanks();
-    if (g < 0 || CS.grupo[g].mascara < 0) return;
+    if (g < 0) return;
     memcpy(&CSC.actual, &S, sizeof S);
     memcpy(&S, &CSC.ge, sizeof S);
     S.cmd[C_VTYPE] = 0x19F;
@@ -2055,9 +2109,13 @@ static void cs_corte_dibujar(void) {
     c.textured = 1; c.tex_func = 0;
     c.atest = 0; c.zwrite = 0;
     c.tex.clamp_u = c.tex.clamp_v = 0;
-    /* Con lluvia o nieve, el cesped de la variante de mal tiempo de PS2 (sus colores de vertice). La
-     * textura es la misma de PS2 ya subida (2x2), por eso sus UV van a la mitad. */
-    if (mal && CS.grupo[g].mal_ni && c.tex.cesped > 0) cs_malla(&c, CS.grupo[g].mal_fi, CS.grupo[g].mal_ni, 0.5f, 0.002f, 1);
+    /* El cesped de PS2 con sus colores de vertice (tonos y tierra): el de la variante de mal tiempo con
+     * lluvia o nieve. La textura es la misma de PS2 ya subida (2x2), por eso sus UV van a la mitad. */
+    const uint32_t cfi = mal ? CS.grupo[g].mal_fi : CS.grupo[g].seco_fi, cni = mal ? CS.grupo[g].mal_ni : CS.grupo[g].seco_ni;
+    memcpy(g_campo, S.world, sizeof g_campo);
+    MG.campo_vb = CSC.cuadro;
+    if (CS.grupo[g].mascara < 0) { mg_dibujar(&CSC.c, mal); memcpy(&S, &CSC.actual, sizeof S); return; }
+    if (cni && c.tex.cesped > 0) cs_malla(&c, cfi, cni, 0.5f, 0.002f, 1);
 
     c.tex.cesped = CS_CORTE + CS.grupo[g].mascara;
     c.tex.w = c.tex.h = CS_MASCARA;
@@ -2085,6 +2143,7 @@ static void cs_corte_dibujar(void) {
             cs_malla(&c, CS.nieve[noche][k].fi, CS.nieve[noche][k].ni, 1.0f, 0.005f + 0.001f * (float)k, 1);
         }
     }
+    mg_dibujar(&CSC.c, mal);
     memcpy(&S, &CSC.actual, sizeof S);
 }
 #endif

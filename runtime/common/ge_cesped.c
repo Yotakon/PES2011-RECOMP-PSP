@@ -21,7 +21,7 @@ static struct {
     const uint8_t *mascara[CS_MASCARAS];                  /* cadena RGBA8 128..1 */
     const uint8_t *verts, *indices;                       /* malla del corte (GEOM) */
     int itam;
-    struct { int clase, mascara; uint32_t fi, ni, mal_fi, mal_ni; } grupo[CS_GRUPOS];   /* corte y cesped mojado */
+    struct { int clase, mascara; uint32_t fi, ni, mal_fi, mal_ni, seco_fi, seco_ni; } grupo[CS_GRUPOS];   /* corte y cespedes */
     uint8_t lim[2][2][2];                                 /* [estacion][mal tiempo]{lo, hi} del corte */
     uint8_t lv[3];                                        /* intensidad de cada grupo en este cuadro */
     struct { int tex; uint32_t fi, ni; } nieve[2][CS_CAPAS];   /* [dia / noche] */
@@ -65,6 +65,10 @@ static void cs_cargar(void) {
                     const uint8_t *q = p + 24 + vb + ib + (size_t)i * 32;
                     const uint32_t m = cs_u32(q), fi = cs_u32(q + 4), c = cs_u32(q + 8), g = cs_u32(q + 24), chunk = cs_u32(q + 28);
                     if (fi > ni || c > ni - fi) continue;
+                    if (chunk == 6) {                  /* el cesped de buen tiempo */
+                        if (g < CS_GRUPOS) { CS.grupo[g].seco_fi = fi; CS.grupo[g].seco_ni = c; }
+                        continue;
+                    }
                     if (chunk >= 2) {
                         if (chunk < 2 + CS_CAPAS && g < 2 && m < CS_NTEX) {
                             CS.nieve[g][chunk - 2].tex = (int)m; CS.nieve[g][chunk - 2].fi = fi; CS.nieve[g][chunk - 2].ni = c;

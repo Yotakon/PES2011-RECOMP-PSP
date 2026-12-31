@@ -6,6 +6,7 @@ Uso: estadio_ps2_cesped.py <0TEXT.cpk de PSP> <0_text.afs de PS2> <salida.p11m> 
 Con los dos ultimos se anyaden las capas blancas de nieve del cesped de PES 6 PS2 (Nou Camp, variantes
 de dia y de noche), en el orden en que las dibuja la PS2. El campo mide lo mismo: sus unidades son
 las de PES 2011 por 256. GEOM: chunk 2 + capa, slot = 0 dia / 1 noche.
+El chunk 6 es el cesped de buen tiempo de cada estadio.
 
 Cada estadio de PSP se empareja con el de PS2 que comparte su geometria (posiciones de los
 vertices, sin el cesped). El port reconoce el estadio cargado por sus texturas, asi que META
@@ -23,6 +24,9 @@ import estadio_ps2_a_p11m as ps2
 
 CESPED = 0x2710
 CORTE = 0x2718          # capa de PS2 con el dibujo del corte: negro, la forma va en el alfa
+# La malla del corte del Camp Nou (8959 + 9k) no trae la mitad de estos dos cuadros (delante de cada
+# porteria): se cierran con los vertices que ya tiene. (x, z) de las tres esquinas que faltan.
+HUECOS = {8959: (((-10.24, -1.28), (-10.24, 1.28), (-7.68, 1.28)), ((7.68, -1.28), (10.24, -1.28), (10.24, 1.28)))}
 NIEVE = (0x273D, 0x2712, 0x2713, 0x273C)        # orden de dibujo del volcado GS (docs/52 de PES 6)
 PS2_IDS = [8914] + list(range(8923, 9815, 9))
 PSP_IDS = range(8879, 9036)
@@ -128,6 +132,20 @@ def dibujo(malla, mascara):
     return out
 
 
+def cerrar_huecos(q, malla):
+    for esquinas in HUECOS.get(q, ()):
+        s = malla[0]
+        ids = [next(i for i, v in enumerate(s["verts"]) if abs(v[0][0] - x) < 0.01 and abs(v[0][2] - z) < 0.01)
+               for x, z in esquinas]
+        # mismo sentido de giro que el resto de la malla (normal hacia abajo)
+        a, b, c = (np.array(s["verts"][i][0]) for i in ids)
+        if np.cross(b - a, c - a)[1] > 0:
+            ids[1], ids[2] = ids[2], ids[1]
+        assert not any(set(t) == set(ids) for t in s["tris"]), "el hueco ya esta cubierto"
+        s["tris"].append(tuple(ids))
+    return malla
+
+
 def capas_nieve(pak, repo, verts, indices, secciones, texs, mats):
     """Anyade a verts/indices/secciones las capas de nieve (planas, y = 0) del campo de PES 6."""
     sys.path[:0] = [os.path.join(repo, "tools"), os.path.join(repo, "tools", "p6m")]
@@ -186,6 +204,7 @@ def main():
                     lista.append(clave)
                 de[r] = lista.index(clave)
         mallas[r] = [s for s in subs if s["tid"] == CORTE and max(abs(v[0][1]) for v in s["verts"]) < 0.3]
+        cerrar_huecos(r, mallas[r])
 
     estadios, texturas, psp_cesped = {}, {}, set()
     limites = {}
@@ -247,6 +266,14 @@ def main():
             verts += [(*v[0], *v[1], *v[3]) for v in s["verts"]]
             indices += [base + i for t in s["tris"] for i in t]
         secciones.append((corte_de[q], fi, len(indices) - fi, fv, len(verts) - fv, 3, g, 0))
+        # chunk 6: el cesped de buen tiempo, cuyos colores de vertice traen los tonos y la tierra del estadio
+        fv, fi = len(verts), len(indices)
+        for s in ps2.reconstruir_geometria(f.afs, q, f)[0]:
+            if s["tid"] == CESPED:
+                base = len(verts)
+                verts += [(*v[0], *v[1], *v[3]) for v in s["verts"]]
+                indices += [base + i for t in s["tris"] for i in t]
+        secciones.append((0, fi, len(indices) - fi, fv, len(verts) - fv, 3, g, 6))
         if q == 8914:           # Club House: el cesped no cambia con el clima
             continue
         mal = 8923 + 9 * (((q - 8923) // 9) | 1)      # la variante de mal tiempo del mismo dia o noche

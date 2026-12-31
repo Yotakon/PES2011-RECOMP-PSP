@@ -639,6 +639,56 @@ static void cp_retenida(int i) {
 /* Dibuja las piezas pedidas del jugador en curso y lo cierra: camiseta y pantalon (0x68), sus
  * calcos, el resto de piezas y las demas primitivas retenidas. */
 static void cp_flush_(void);
+/* Vertices (uno de cada seis) que tocan el cesped: si el jugador avanza, marcan. */
+static void cp_contacto(uint32_t nodo, uint32_t npiezas) {
+    const uint32_t vb = psp_display_vblanks();
+    mg_jug *j = mg_jugador(nodo, 1);
+    if (!j || j->vblank == vb) return;
+    j->vblank = vb;
+    const float *g = g_campo;
+    float sx = 0, sz = 0, min = 1e9f, x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+    int n = 0;
+    for (uint32_t i = 0; i < npiezas; i++) {
+        if (!CP.quiero[i]) continue;
+        for (uint32_t k = 0; k < CP.p[i].nverts; k += 6) {
+            const cp_vert *v = &CP.p[i].v[k];
+            int d = 0;
+            for (int a = 1; a < 4; a++) if (v->w[a] > v->w[d]) d = a;
+            const uint32_t b = v->j[d];
+            if (b >= MG_HUESOS || !(CP.hay_hueso >> b & 1)) continue;
+            const float *h = CP.hueso[b];
+            float q[3];
+            for (int r = 0; r < 3; r++) q[r] = h[r*4]*v->p[0] + h[r*4+1]*v->p[1] + h[r*4+2]*v->p[2] + h[r*4+3] - g[9+r];
+            const float alto = -(g[3]*q[0] + g[4]*q[1] + g[5]*q[2]);
+            if (alto < min) min = alto;
+            if (alto > MG_TOCA || MG_PIES >> b & 1) continue;
+            const float x = g[0]*q[0] + g[1]*q[1] + g[2]*q[2], z = g[6]*q[0] + g[7]*q[1] + g[8]*q[2];
+            sx += x; sz += z; n++;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (z < z0) z0 = z;
+            if (z > z1) z1 = z;
+        }
+    }
+    /* Una barrida es una sola raya recta, de donde empezo el contacto a donde va. El contacto puede
+     * faltar unos cuadros (cambia la parte del cuerpo que roza) sin que sea otra barrida. */
+    if (!n || min < MG_HUNDIDO) { if (vb - j->visto > 8) j->tocando = 0; return; }
+    const float x = sx / (float)n, z = sz / (float)n;
+    const float e = x1 - x0 < z1 - z0 ? x1 - x0 : z1 - z0;
+    const float sdx = x - j->x, sdz = z - j->z;
+    if (!j->tocando || sdx*sdx + sdz*sdz > 1600.0f) {              /* empieza otra, o salto de toma */
+        j->tocando = 1; j->marca = -1;
+        j->ix = x; j->iz = z; j->ancho = 5.6f;
+    }
+    j->x = x; j->z = z; j->visto = vb;
+    const float dx = x - j->ix, dz = z - j->iz;
+    if (dx*dx + dz*dz < 64.0f) return;                             /* sin recorrido no hay marca */
+    const float w = e < 8.0f ? 5.6f : e < 14.0f ? e * 0.7f : 9.8f;
+    if (w > j->ancho) j->ancho = w;
+    if (j->marca < 0) j->marca = mg_marcar(j->ix, j->iz, x, z, j->ancho);
+    else MG.m[j->marca] = (mg_marca){ j->ix, j->iz, x, z, j->ancho };
+}
+
 static void cp_flush(void) {
     GF_FASE(GF_CUERPO);
     if (!CP.activo) return;
@@ -674,6 +724,7 @@ static void cp_flush_(void) {
         }
     }
     const uint32_t npiezas = CP.npiezas;
+    if (CP.nodo && mg_campo_vale()) cp_contacto(CP.nodo, npiezas);
     CP.nodo = 0;
     for (uint32_t i = 0; i < npiezas; i++)
         if (CP.quiero[i] && CP.p[i].nodo == 0x68) cp_pieza_dibujar(i);

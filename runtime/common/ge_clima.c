@@ -58,6 +58,7 @@ static int wx_forzado(void) {
  * salen coherentes con lo que se dibuja. */
 void (*psp_site_clima_tipo)(void);
 static void wx_tipo_hook(void) {
+    mg_reset();                                          /* partido nuevo: sin marcas de barrida */
     const int f = wx_forzado();
     const int menu = psp_read8(WX_ADDR_MENU);
     const int t = f >= 0 ? f : (menu >= 1 && menu <= 3) ? menu : -1;
